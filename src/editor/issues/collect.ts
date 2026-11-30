@@ -16,16 +16,18 @@ import { fileErrors } from '../requests/file-errors.ts'
 import { screenRendered, sitesIn } from '../selection/pick.ts'
 import { useTokenFile } from '../tokens/token-store.ts'
 import { frameTokens } from '../tokens/frame-tokens.ts'
-import { readStyles } from '../tokens/read-styles.ts'
+import { passHolds, readStyles, stylePass, type StylePass } from '../tokens/read-styles.ts'
 import { overflowText, screenIssues, type Crossing, type IssueElement } from './model.ts'
+import { createScheduler, messageLater, type Reading, type Scheduler } from './schedule.ts'
 import { issues } from './store.ts'
 
 // Reads the Issues list of a screen from its frame document: the screen
 // elements (the first copy of each place in the code), their styles with the
 // open previews applied, and the text of a render error. The list is read
-// again 500 ms after the last change of the frame document: a load, a render,
-// and each change of the preview write into the document. The list goes to
-// the issues store (`store.ts`).
+// again `collectDelay` ms after the last change of the frame document: a
+// load, a render, and each change of the preview write into the document. The
+// reading runs in slices (`schedule.ts`), and the list goes to the issues
+// store (`store.ts`) when the reading ended.
 
 // A place in the code: the first DOM node of its first visible copy, its
 // site, and the count of its copies. `inner` is true when the place is the
@@ -126,16 +128,24 @@ export function brokenLinks<N extends LinkNode>(
 }
 
 // The issues of a screen from its frame document, with the edits of the
-// screen applied as a preview. `ids` are the ids of the list of screens, for
-// the links; `relation` is the cause of a broken relation of the screen, or
-// null. Null while the screen is not rendered yet and shows no error.
-export function collectIssues(
+// screen applied as a preview, in steps: the first step reads the elements of
+// the screen, each next one the styles of one element, and the last one gives
+// the list. `ids` are the ids of the list of screens, for the links;
+// `relation` is the cause of a broken relation of the screen, or null. The
+// list is null while the screen is not rendered yet and shows no error.
+// `pass` (`stylePass` of the document) is shared by the steps: the parents
+// that the elements share are read one time. The steps write nothing; between
+// two of them the
+// document can change, thus a caller that runs them in more than one task
+// tests `passHolds(pass)` and watches the nodes (`issuesReading`).
+export function* issueSteps(
   document: Document,
   items: readonly Item[],
   tokens: readonly Token[],
   ids: readonly string[],
   relation: string | null,
-): Issue[] | null {
+  pass: StylePass,
+): Generator<void, Issue[] | null> {
   const error = document.documentElement.getAttribute(renderErrorAttribute)
   if (error === null && !screenRendered(document)) return null
   const hidden = hiddenIn(items)
@@ -143,13 +153,18 @@ export function collectIssues(
   const innerOf = innerLocs<Element>(sites)
   const links = brokenLinks(sites, Array.from(document.querySelectorAll(screenLinkSelector)), ids, hidden, innerOf)
   const places = placesOf(sites, hidden, innerOf)
-  const elements: IssueElement[] = places.map((place) => ({
-    target: targetOf(place.site, place.node.tagName.toLowerCase(), place.copies, codeText(place.node)),
-    rows: place.inner ? inspectorModel(readStyles(place.node), tokens).sections.flatMap((section) => section.rows) : [],
-    links: links.get(place.site.loc) ?? [],
-    set: place.site.set === true,
-    ...(place.site.values ? { values: place.site.values } : {}),
-  }))
+  const elements: IssueElement[] = []
+  for (const place of places) {
+    yield
+    elements.push({
+      target: targetOf(place.site, place.node.tagName.toLowerCase(), place.copies, codeText(place.node)),
+      rows: place.inner ? inspectorModel(readStyles(place.node, pass), tokens).sections.flatMap((section) => section.rows) : [],
+      links: links.get(place.site.loc) ?? [],
+      set: place.site.set === true,
+      ...(place.site.values ? { values: place.site.values } : {}),
+    })
+  }
+  yield
   // The content against the width of the screen. A scroll to the side is
   // what an agent cannot see in its code. A screen with a render error shows
   // the message of the frame, not the screen: its width says nothing.
@@ -168,9 +183,81 @@ export function collectIssues(
   return screenIssues(elements, error, relation, layout)
 }
 
+// The reading of the Issues list of a frame document for the scheduler
+// (`schedule.ts`). `steps` gives the steps of one reading with its pass
+// (`issueSteps`), and `report` takes the result or the error. A frame that
+// started to load again has nothing to read: its new document reads its
+// list. The steps go on while their pass holds (`passHolds`), and end with no
+// result when the document lost its window.
+export function issuesReading<T>(
+  document: Document,
+  steps: (pass: StylePass) => Iterator<unknown, T>,
+  report: Pick<Reading<T>, 'done' | 'failed'>,
+): Reading<T> {
+  return {
+    begin: () => {
+      if (!frameWindowOf(document)) return null
+      const pass = stylePass(document)
+      const iterator = steps(pass)
+      return { next: () => iterator.next(), holds: () => passHolds(pass), live: () => frameWindowOf(document) !== null }
+    },
+    done: report.done,
+    failed: report.failed,
+  }
+}
+
 // The time after the last change of a frame document before its issues are
 // read again.
-const collectDelay = 500
+export const collectDelay = 500
+
+// The timers that `issuesWatch` uses.
+export type Timers = {
+  set: (run: () => void, ms: number) => unknown
+  clear: (timer: unknown) => void
+}
+
+// What a change of a frame document does to the reading of its list. A
+// `change` holds a reading that runs or waits (it read the old nodes; it
+// keeps its place in the sequence of the scheduler, `hold`), and starts it
+// again `collectDelay` ms after the last change. `dispose` stops the reading
+// and the timer for good.
+export function issuesWatch<T>(
+  readings: Scheduler,
+  key: string,
+  reading: Reading<T>,
+  timers: Timers,
+): { change: () => void; dispose: () => void } {
+  let timer: unknown
+  const run = () => {
+    timer = undefined
+    readings.start(key, reading)
+  }
+  return {
+    change: () => {
+      readings.hold(key)
+      if (timer !== undefined) timers.clear(timer)
+      timer = timers.set(run, collectDelay)
+    },
+    dispose: () => {
+      if (timer !== undefined) timers.clear(timer)
+      timer = undefined
+      readings.stop(key)
+    },
+  }
+}
+
+// One scheduler for the screens of the canvas: their readings run one after
+// the other, in slices of their own tasks. The slices are messages, not
+// timers: a hidden tab runs them too (see `messageLater`).
+const readings = createScheduler({
+  now: () => performance.now(),
+  later: messageLater(() => new MessageChannel()),
+})
+
+const browserTimers: Timers = {
+  set: (run, ms) => setTimeout(run, ms),
+  clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+}
 
 // Keeps the Issues list of a screen in the issues store. A screen whose file
 // cannot be read (an `error` in the list of screens) has no frame document:
@@ -190,27 +277,27 @@ export function useIssues(screen: ScreenEntry, document: Document | null, ids: r
     const frameWindow = frameWindowOf(document)
     if (!document || !frameWindow) return
 
-    let timer: ReturnType<typeof setTimeout> | undefined
     // An error of the reading shows in the toolbar, as an error of a save:
     // the Issues list and its file then stay old.
     const errorKey = `collect:${id}`
-    const run = () => {
-      timer = undefined
-      // A frame that started to load again: the new document reads its list.
-      if (!frameWindowOf(document)) return
-      try {
-        const list = collectIssues(document, edits.get(id), frameTokens(tokenFile.tokens ?? [], document), ids, relation)
-        if (list) issues.set(id, list)
-        fileErrors.report(errorKey, null)
-      } catch (error) {
-        console.error(error)
-        fileErrors.report(errorKey, `Cannot read the issues of ${id}: ${messageOf(error)}`)
-      }
-    }
-    const schedule = () => {
-      clearTimeout(timer)
-      timer = setTimeout(run, collectDelay)
-    }
+    const reading = issuesReading(
+      document,
+      (pass) => issueSteps(document, edits.get(id), frameTokens(tokenFile.tokens ?? [], document), ids, relation, pass),
+      {
+        done: (list) => {
+          if (list) issues.set(id, list)
+          fileErrors.report(errorKey, null)
+        },
+        failed: (error) => {
+          console.error(error)
+          fileErrors.report(errorKey, `Cannot read the issues of ${id}: ${messageOf(error)}`)
+        },
+      },
+    )
+    // A change of the document holds a reading that runs: it read the old
+    // nodes. The reading starts again after the delay.
+    const watch = issuesWatch(readings, id, reading, browserTimers)
+    const schedule = watch.change
 
     const observer = new frameWindow.MutationObserver(schedule)
     observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
@@ -223,7 +310,7 @@ export function useIssues(screen: ScreenEntry, document: Document | null, ids: r
       observer.disconnect()
       document.removeEventListener('load', schedule, true)
       document.fonts?.removeEventListener('loadingdone', schedule)
-      clearTimeout(timer)
+      watch.dispose()
       fileErrors.report(errorKey, null)
     }
   }, [id, error, relation, document, tokenFile, ids])

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Change, Edit, Target } from '../../requests/format.ts'
 import type { Item, PlacedEdit } from '../edits/model.ts'
-import { editMarks, markPoint } from './edit-marks.ts'
+import { editMarks, markPoint, marked, replyMarked } from './edit-marks.ts'
 import type { Rect } from './viewport.ts'
 
 function target(line: number, column = 5): Target {
@@ -21,6 +21,7 @@ const style: Change = {
 }
 const remove: Change = { kind: 'remove' }
 const comment: Change = { kind: 'comment', text: 'Make it shorter' }
+const reply = { status: 'needs-library-change', text: 'The component has no prop for it.' } as const
 
 function rectAt(line: number): Rect {
   return { x: 10, y: line * 10, width: 100, height: 20 }
@@ -36,7 +37,7 @@ describe('editMarks', () => {
 
   test('two edits on one element are one mark with their count', () => {
     const items = [item('e1', target(7), text('New')), item('e2', target(7), style)]
-    expect(editMarks(items, found)).toEqual([{ key: 'screens/a.tsx:7:5', count: 2, rect: rectAt(7) }])
+    expect(editMarks(items, found)).toEqual([{ key: 'screens/a.tsx:7:5', count: 2, replied: 0, rect: rectAt(7) }])
   })
 
   test('each element gets its own mark, in the order of its first edit', () => {
@@ -47,13 +48,40 @@ describe('editMarks', () => {
     ])
   })
 
-  test('a stale edit and an edit with a reply have no preview and give no mark', () => {
+  test('a stale edit has no preview and gives no mark', () => {
+    const items = [item('e1', target(4), style, { stale: true }), item('e3', target(5), style)]
+    expect(editMarks(items, found)).toEqual([{ key: 'screens/a.tsx:5:5', count: 1, replied: 0, rect: rectAt(5) }])
+  })
+
+  test('an item with a reply has no preview and counts apart, also on an element with no other edit', () => {
     const items = [
-      item('e1', target(4), style, { stale: true }),
-      item('e2', target(5), text('New'), {}, { reply: { status: 'conflict', text: 'The code has a newer text.' } }),
-      item('e3', target(5), style),
+      item('e1', target(5), text('New'), {}, { reply }),
+      item('e2', target(5), style),
+      item('e3', target(9), remove, {}, { reply }),
+      item('e4', target(11), { kind: 'options', count: 3, note: '' }, {}, { reply }),
     ]
-    expect(editMarks(items, found)).toEqual([{ key: 'screens/a.tsx:5:5', count: 1, rect: rectAt(5) }])
+    expect(editMarks(items, found)).toEqual([
+      { key: 'screens/a.tsx:5:5', count: 1, replied: 1, rect: rectAt(5) },
+      { key: 'screens/a.tsx:9:5', count: 0, replied: 1, rect: rectAt(9) },
+      { key: 'screens/a.tsx:11:5', count: 0, replied: 1, rect: rectAt(11) },
+    ])
+  })
+
+  test('a comment with a reply (its pin has the mark), a stale item with a reply and a keep with a reply give no mark', () => {
+    const items = [
+      item('e1', target(4), comment, {}, { reply }),
+      item('e2', target(6), style, { stale: true }, { reply }),
+      item('e3', null, { kind: 'keep', option: 'a-option-1' }, {}, { reply }),
+    ]
+    expect(editMarks(items, found)).toEqual([])
+    expect(items.map(replyMarked)).toEqual([false, false, false])
+  })
+
+  test('marked takes an edit with a preview and an item with a reply mark', () => {
+    expect(marked(item('e1', target(4), style))).toBe(true)
+    expect(marked(item('e2', target(4), style, {}, { reply }))).toBe(true)
+    expect(marked(item('e3', target(4), comment))).toBe(false)
+    expect(marked(item('e4', target(4), style, { stale: true }))).toBe(false)
   })
 
   test('a comment, an options item and a keep item give no mark', () => {
@@ -70,7 +98,7 @@ describe('editMarks', () => {
     const items = [item('e1', target(4), text('New')), item('e2', target(4), remove), item('e3', target(8), style)]
     // The preview hides the removed element: its node gives no rectangle.
     const rectOf = (edit: PlacedEdit) => (edit.target.line === 4 ? null : rectAt(edit.target.line))
-    expect(editMarks(items, rectOf)).toEqual([{ key: 'screens/a.tsx:8:5', count: 1, rect: rectAt(8) }])
+    expect(editMarks(items, rectOf)).toEqual([{ key: 'screens/a.tsx:8:5', count: 1, replied: 0, rect: rectAt(8) }])
   })
 
   test('rectOf is called once for each place', () => {

@@ -41,6 +41,16 @@ One example of each change kind, with `id`, `target` and `width` left out. `pack
 
   Where the code has `primary.main`, write `secondary.main`, in the form that the library uses. A spacing change with `"properties": ["padding-left"]` from `spacing.4` (code `4`) to `spacing.3` (code `3`) on an element whose code sets all four sides with one shorthand: split the shorthand into the sides, and change the left one; do not add a longhand for the left side after the shorthand. A shorthand for two sides (top and bottom) is split in the same way, into its two sides. Keep a shorthand for the sides that stay equal. The browser cannot give the text of a shorthand with a theme variable when a longhand follows it, thus the editor would show the other sides with no token link.
 
+- `style`, "None": the `after` is zero with no token, `0px` for a spacing or a radius, `none` for a shadow. The user removed the spacing.
+
+  ```json
+  { "kind": "style", "properties": ["row-gap", "column-gap"],
+    "before": { "value": "16px", "token": { "id": "spacing.2", "name": "spacing.2", "code": 2 } },
+    "after": { "value": "0px" } }
+  ```
+
+  Remove the value: take away the prop or the attribute that sets it, when the element has no value of its own without it. When the element has one (a component of the library with a default padding), set the value to zero with the prop of the library, in the form that the library uses for zero. Write no raw `0px`. The other way round, a `before` of `"0px"` with `observed: true` and an `after` with a token adds a spacing where none was: add the prop with the `code` of the token. A `before` with the token of the value zero of the library (a group with such a token shows it in the place of "None") is the same case: the code can have that token or no value at all; write the prop with the `code` of the token of `after`.
+
 - `style`, a layout keyword, here with `media`:
 
   ```json

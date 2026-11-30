@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { TextStyle, Token } from '../../tokens/format.ts'
-import { matchTextStyle, matchValue, previewedStyle } from './match.ts'
+import { emptyValue, matchTextStyle, matchValue, previewedStyle } from './match.ts'
 
 const primary: Token = {
   id: 'palette.primary.main',
@@ -317,6 +317,23 @@ describe('matchValue: no state', () => {
   test('a value that cannot be read has no state', () => {
     expect(matchValue('spacing', 'auto', [], tokens)).toBeNull()
     expect(matchValue('color', '', [], tokens)).toBeNull()
+  })
+})
+
+describe('emptyValue', () => {
+  test('a zero length with or with no unit, no shadow, a transparent color', () => {
+    expect(emptyValue('spacing', '0px')).toBe(true)
+    expect(emptyValue('spacing', '0')).toBe(true)
+    expect(emptyValue('radius', '-0px')).toBe(true)
+    expect(emptyValue('shadow', 'none')).toBe(true)
+    expect(emptyValue('color', 'rgba(0, 0, 0, 0)')).toBe(true)
+  })
+
+  test('not a length that is not zero, a length in rem (the tokens give px), or a text that cannot be read', () => {
+    expect(emptyValue('spacing', '1px')).toBe(false)
+    expect(emptyValue('spacing', '0rem')).toBe(false)
+    expect(emptyValue('stroke', 'thin')).toBe(false)
+    expect(emptyValue('shadow', '0px 1px 2px 0px rgba(0, 0, 0, 0.1)')).toBe(false)
   })
 })
 

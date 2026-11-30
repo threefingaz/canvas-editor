@@ -7,6 +7,7 @@ import { hiddenIn } from '../preview/css.ts'
 import { onPreviewApplied } from '../preview/use-preview.ts'
 import { nodesByLoc, screenRendered } from '../selection/pick.ts'
 import { linkRects, linkRectsOf } from './link-rects.ts'
+import { requestMeasure } from './measure-queue.ts'
 import { partRectOf, partRects, wholeShown } from './part.ts'
 import { currentRects, measured, rectsOf, rectsResult, screenRects, targetNodes } from './screen-rects.ts'
 import type { Rect } from './viewport.ts'
@@ -15,9 +16,10 @@ import type { Rect } from './viewport.ts'
 
 // Measures the targets of the edits of one screen in its frame document and
 // writes them to the store; one part of each frame calls it (`Frame.tsx`).
-// With a screen that has no comment on an element and no edit with a
-// preview, or while it is off (`enabled` false: the Preview switch is on),
-// no target is measured and the store has no entry.
+// With a screen that has no comment on an element, no edit with a preview
+// and no item with a reply of the agent (`measured`), or while it is off
+// (`enabled` false: the Preview switch is on), no target is measured and the
+// store has no entry.
 //
 // The rectangles are measured again after each change of the list, after
 // each application of the preview, after a new size of a target or of the
@@ -25,13 +27,18 @@ import type { Rect } from './viewport.ts'
 // after a change of the nodes, the attributes or the text of the frame
 // document (the screen renders after the load of the frame, a hot update
 // renders it again, a sibling gets wider), and after a font or an image
-// loads. At most once for each animation frame. A new view does not measure
+// loads. At most once for each animation frame, through the queue of the
+// measures (`measure-queue.ts`): the frames that render together are measured
+// in a few animation frames, not in one long task. A new view does not measure
 // again: each mark places the rectangles in its own coordinates, thus a pan
 // or a zoom with many frames walks no frame document. The document is walked
 // only after a change of the list or of the nodes.
 //
-// The measure runs before the paint (a layout effect), thus a new list never
-// paints the marks of the old one.
+// The first measure of a list (when the frame mounts, and after each change
+// of the edits of the screen) runs before the paint, in the layout effect,
+// not through the queue: a new list never paints the marks of the old one,
+// and the marks do not go away for an animation frame. Only the measures
+// after a change of the frame wait in the queue.
 //
 // The same measure reads the links of the screen for the arrows of the
 // canvas (`link-rects.ts`): the rectangle of the first visible link element
@@ -103,13 +110,13 @@ export function useMeasureRects(
       for (const node of block) resize.observe(node)
     }
 
-    let pending = 0
+    let cancel: (() => void) | null = null
     let walk = false
     const schedule = (again: boolean) => {
       walk ||= again
-      if (pending !== 0) return
-      pending = requestAnimationFrame(() => {
-        pending = 0
+      if (cancel !== null) return
+      cancel = requestMeasure(() => {
+        cancel = null
         // A frame that started to load again has a document with no window:
         // its nodes have no size until the new document comes (`onLoad`).
         if (!frameWindowOf(document)) return
@@ -142,7 +149,7 @@ export function useMeasureRects(
       stopPreview()
       document.removeEventListener('load', loaded, true)
       document.fonts?.removeEventListener('loadingdone', loaded)
-      if (pending !== 0) cancelAnimationFrame(pending)
+      cancel?.()
     }
   }, [screenId, watched, targets, linked, parted, document, items, links, part])
 

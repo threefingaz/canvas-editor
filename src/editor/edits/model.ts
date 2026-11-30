@@ -50,6 +50,21 @@ export function isLive(item: Item): item is PreviewItem {
   return !item.stale && !item.edit.reply && !isTask(item.edit.change)
 }
 
+// An item that the agent did not apply: it has a reply of the agent.
+export function isReplied(item: Item): boolean {
+  return item.edit.reply !== undefined
+}
+
+// The count of the items with a reply of the agent in the lists of the
+// screens, also a stale one and a comment: the toolbar shows it next to the
+// count of the changes, because such an item has no preview and looks like
+// an applied one on the canvas.
+export function repliedCount(screens: Readonly<Record<string, readonly Item[]>>): number {
+  let count = 0
+  for (const list of Object.values(screens)) for (const item of list) if (isReplied(item)) count++
+  return count
+}
+
 // The same value and the same token id. A value that gets a token is a change.
 function sameValue(a: EditValue, b: EditValue): boolean {
   return a.value === b.value && a.token?.id === b.token?.id

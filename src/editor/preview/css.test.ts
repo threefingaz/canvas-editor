@@ -43,6 +43,7 @@ const tokens: Token[] = [
     cssVar: '--mui-palette-primary-main',
     code: 'primary.main',
   },
+  { id: 'stroke.1', group: 'stroke', name: 'stroke.1', value: '1px', cssVar: '--stroke-1', code: 'stroke-1' },
   {
     id: 'typography.body1',
     group: 'textStyle',
@@ -90,6 +91,21 @@ describe('previewRules', () => {
     ])
   })
 
+  test('takes the width and the color of a border, for four sides and for one side', () => {
+    const widths = ['top', 'right', 'bottom', 'left'].map((side) => `border-${side}-width`)
+    const items = [
+      style('e1', widths, linked('stroke.1', '1px')),
+      style('e2', ['border-left-color'], linked('palette.primary.main', '#1F4FD8'), other),
+    ]
+    expect(previewRules(items, tokens)).toEqual({
+      rules: [
+        `[data-canvas-edit~="e1"] { ${widths.map((property) => `${property}: var(--stroke-1) !important`).join('; ')} }`,
+        '[data-canvas-edit~="e2"] { border-left-color: var(--mui-palette-primary-main) !important }',
+      ],
+      problems: [],
+    })
+  })
+
   test('gives one rule for each style edit', () => {
     const items = [
       style('e1', ['padding-top'], linked('spacing.2', '16px')),
@@ -103,6 +119,21 @@ describe('previewRules', () => {
     expect(previewRules(items, tokens).rules).toEqual([
       '[data-canvas-edit~="e1"] { flex-direction: column !important }',
     ])
+  })
+
+  test('"None" (a value to zero with no token): four sides of padding to 0px, and a shadow to none', () => {
+    const items = [
+      style('e1', ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'], { value: '0px' }),
+      style('e2', ['box-shadow'], { value: 'none' }, other),
+    ]
+    expect(previewRules(items, tokens)).toEqual({
+      rules: [
+        '[data-canvas-edit~="e1"] { padding-top: 0px !important; padding-right: 0px !important; ' +
+          'padding-bottom: 0px !important; padding-left: 0px !important }',
+        '[data-canvas-edit~="e2"] { box-shadow: none !important }',
+      ],
+      problems: [],
+    })
   })
 
   test('a token id that is not in the list gives no rule and a problem', () => {

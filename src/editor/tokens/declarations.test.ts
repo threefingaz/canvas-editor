@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  chainedRules,
   declaredValue,
   factorsOf,
   matchingSelector,
@@ -10,38 +11,13 @@ import {
   shorthandsOf,
   specificity,
   variablesIn,
-  walkRules,
   winner,
   type DeclarationSource,
-  type DeclarationsLike,
   type RuleEntry,
   type RuleLike,
   type StyleSource,
 } from './declarations.ts'
-
-// A plain object in place of a `CSSStyleDeclaration`. A name in `important`
-// has the priority `important`.
-function declarations(values: Record<string, string>, important: string[] = []): DeclarationsLike {
-  return {
-    getPropertyValue: (name) => values[name] ?? '',
-    getPropertyPriority: (name) => (important.includes(name) && values[name] ? 'important' : ''),
-  }
-}
-
-// A plain object whose constructor has the name of a CSS rule class, as a
-// rule of a frame document has.
-function cssRule(name: string, fields: RuleLike): RuleLike {
-  const named = { [name]: class {} }[name]
-  return Object.assign(new named(), fields)
-}
-
-function styleRule(selectorText: string, values: Record<string, string> = {}): RuleLike {
-  return cssRule('CSSStyleRule', { selectorText, style: declarations(values) })
-}
-
-function mediaRule(mediaText: string, cssRules: RuleLike[]): RuleLike {
-  return cssRule('CSSMediaRule', { media: { mediaText }, cssRules })
-}
+import { cssRule, declarations, mediaRule, styleRule } from './rule-fixtures.ts'
 
 describe('shorthandsOf', () => {
   test('a side of the padding gives the shorthand, the axis and the logical side', () => {
@@ -196,8 +172,11 @@ describe('shorthandPart', () => {
   })
 })
 
-describe('walkRules', () => {
+describe('chainedRules: the walk', () => {
   const always = () => true
+  // The chained rules whose chain applies, as a reader takes them.
+  const applying = (rules: ArrayLike<RuleLike>, applies: (rule: RuleLike) => boolean, outer?: readonly string[]) =>
+    chainedRules(rules, outer).filter((entry) => entry.chain.every(applies))
   const selectors = (entries: RuleEntry[]) => entries.map((entry) => entry.rule.selectorText)
 
   test('gives the condition of the media rules and import rules that hold a rule', () => {
@@ -209,7 +188,7 @@ describe('walkRules', () => {
       imported,
       mediaRule('', [styleRule('.e')]),
     ]
-    expect(walkRules(rules, always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
+    expect(applying(rules, always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
       ['.a', undefined],
       ['.b', '(min-width: 900px)'],
       ['.c', '(min-width: 900px) and (max-width: 1200px)'],
@@ -220,7 +199,7 @@ describe('walkRules', () => {
 
   test('the conditions around the list (the media of the sheet) come first', () => {
     const rules = [styleRule('.a'), mediaRule('(min-width: 900px)', [styleRule('.b')])]
-    expect(walkRules(rules, always, ['print']).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
+    expect(applying(rules, always, ['print']).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
       ['.a', 'print'],
       ['.b', 'print and (min-width: 900px)'],
     ])
@@ -232,7 +211,7 @@ describe('walkRules', () => {
       mediaRule('all', [styleRule('.b')]),
       cssRule('CSSImportRule', { media: { mediaText: 'ALL' }, styleSheet: { cssRules: [styleRule('.c')] } }),
     ]
-    expect(walkRules(rules, always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
+    expect(applying(rules, always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
       ['.a', 'screen and (width < 768px), print and (width < 768px)'],
       ['.b', undefined],
       ['.c', undefined],
@@ -241,24 +220,24 @@ describe('walkRules', () => {
 
   test('gives the style rules in sequence', () => {
     const rules = [styleRule('.a'), styleRule('.b')]
-    expect(selectors(walkRules(rules, always))).toEqual(['.a', '.b'])
+    expect(selectors(applying(rules, always))).toEqual(['.a', '.b'])
   })
 
   test('goes into a media rule that applies', () => {
     const rules = [styleRule('.a'), mediaRule('(min-width: 900px)', [styleRule('.b')]), styleRule('.c')]
-    expect(selectors(walkRules(rules, always))).toEqual(['.a', '.b', '.c'])
+    expect(selectors(applying(rules, always))).toEqual(['.a', '.b', '.c'])
   })
 
   test('leaves out a media rule that does not apply', () => {
     const rules = [styleRule('.a'), mediaRule('(min-width: 900px)', [styleRule('.b')])]
     const applies = (rule: RuleLike) => rule.media?.mediaText !== '(min-width: 900px)'
-    expect(selectors(walkRules(rules, applies))).toEqual(['.a'])
+    expect(selectors(applying(rules, applies))).toEqual(['.a'])
   })
 
   test('goes into group rules in group rules, and into supports rules', () => {
     const supports = cssRule('CSSSupportsRule', { conditionText: '(display: grid)', cssRules: [styleRule('.c')] })
     const rules = [mediaRule('screen', [mediaRule('(min-width: 1px)', [styleRule('.b')]), supports])]
-    expect(selectors(walkRules(rules, always))).toEqual(['.b', '.c'])
+    expect(selectors(applying(rules, always))).toEqual(['.b', '.c'])
   })
 
   test('reads the kind of a rule from the constructor name', () => {
@@ -268,13 +247,13 @@ describe('walkRules', () => {
     expect(ruleKind(layer)).toBe('group')
     expect(ruleKind(keyframes)).toBe('other')
     expect(ruleKind({ selectorText: '.plain' })).toBe('other')
-    expect(selectors(walkRules([layer, container, keyframes], always))).toEqual(['.in-layer', '.in-container'])
+    expect(selectors(applying([layer, container, keyframes], always))).toEqual(['.in-layer', '.in-container'])
   })
 
   test('goes into the sheet of an import rule that applies', () => {
     const imported = cssRule('CSSImportRule', { media: { mediaText: '' }, styleSheet: { cssRules: [styleRule('.d')] } })
-    expect(selectors(walkRules([imported], always))).toEqual(['.d'])
-    expect(walkRules([cssRule('CSSImportRule', { styleSheet: null })], always)).toEqual([])
+    expect(selectors(applying([imported], always))).toEqual(['.d'])
+    expect(applying([cssRule('CSSImportRule', { styleSheet: null })], always)).toEqual([])
   })
 
   test('skips the sheet of an import rule whose rules cannot be read (a different origin)', () => {
@@ -284,16 +263,16 @@ describe('walkRules', () => {
       },
     }
     const imported = cssRule('CSSImportRule', { media: { mediaText: '' }, styleSheet: remote })
-    expect(selectors(walkRules([imported, styleRule('.after')], always))).toEqual(['.after'])
+    expect(selectors(applying([imported, styleRule('.after')], always))).toEqual(['.after'])
   })
 
   test('skips rules that are not style rules or group rules', () => {
     const fontFace = cssRule('CSSFontFaceRule', { style: declarations({}) })
-    expect(walkRules([fontFace, cssRule('CSSKeyframesRule', { cssRules: [styleRule('50%')] })], always)).toEqual([])
+    expect(applying([fontFace, cssRule('CSSKeyframesRule', { cssRules: [styleRule('50%')] })], always)).toEqual([])
   })
 
   test('an empty list gives an empty list', () => {
-    expect(walkRules([], always)).toEqual([])
+    expect(applying([], always)).toEqual([])
   })
 
   test('goes into nested rules after the rule, with absolute selectors', () => {
@@ -306,7 +285,7 @@ describe('walkRules', () => {
         cssRule('CSSNestedDeclarations', { style: declarations({ color: 'red' }) }),
       ],
     })
-    const entries = walkRules([nested], always)
+    const entries = applying([nested], always)
     expect(entries.map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
       ['.button', undefined],
       [':is(.button).S', undefined],
@@ -327,7 +306,7 @@ describe('walkRules', () => {
       ],
     })
     const outer = cssRule('CSSStyleRule', { selectorText: '.a', style: declarations({}), cssRules: [inner] })
-    expect(selectors(walkRules([outer], always))).toEqual([
+    expect(selectors(applying([outer], always))).toEqual([
       '.a',
       ':is(.a) .b',
       ':is(:is(.a) .b):hover',
@@ -350,7 +329,7 @@ describe('walkRules', () => {
         cssRule('CSSLayerBlockRule', { cssRules: [mediaRule('(min-width: 900px)', [styleRule('&.L')])] }),
       ],
     })
-    expect(walkRules([nested], always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
+    expect(applying([nested], always).map((entry) => [entry.rule.selectorText, entry.media])).toEqual([
       ['.button', undefined],
       [':is(.button) svg', undefined],
       ['.button', undefined],
@@ -359,7 +338,32 @@ describe('walkRules', () => {
   })
 
   test('declarations of a nested rule outside a style rule are skipped', () => {
-    expect(walkRules([cssRule('CSSNestedDeclarations', { style: declarations({ color: 'red' }) })], always)).toEqual([])
+    expect(applying([cssRule('CSSNestedDeclarations', { style: declarations({ color: 'red' }) })], always)).toEqual([])
+  })
+})
+
+describe('chainedRules', () => {
+  test('gives each style rule with the chain of its group rules, and tests no condition', () => {
+    const supports = cssRule('CSSSupportsRule', { conditionText: '(display: grid)', cssRules: [styleRule('.c')] })
+    const inner = mediaRule('(max-width: 1200px)', [supports])
+    const outer = mediaRule('(min-width: 900px)', [styleRule('.b'), inner])
+    const imported = cssRule('CSSImportRule', { media: { mediaText: 'screen' }, styleSheet: { cssRules: [styleRule('.d')] } })
+    const entries = chainedRules([styleRule('.a'), outer, imported])
+    expect(entries.map((entry) => [entry.rule.selectorText, entry.media, entry.chain])).toEqual([
+      ['.a', undefined, []],
+      ['.b', '(min-width: 900px)', [outer]],
+      ['.c', '(min-width: 900px) and (max-width: 1200px)', [outer, inner, supports]],
+      ['.d', 'screen', [imported]],
+    ])
+  })
+
+  test('a nested rule in a group rule of a style rule has that group rule in its chain', () => {
+    const media = mediaRule('(width < 767px)', [styleRule('& svg')])
+    const entries = chainedRules([cssRule('CSSStyleRule', { selectorText: '.button', style: declarations({}), cssRules: [media] })])
+    expect(entries.map((entry) => [entry.rule.selectorText, entry.chain])).toEqual([
+      ['.button', []],
+      [':is(.button) svg', [media]],
+    ])
   })
 })
 
@@ -546,6 +550,17 @@ describe('matchingSelector', () => {
 
   test('a selector with no list is tested as it is', () => {
     expect(matchingSelector(' .a ', matches)).toEqual([0, 1, 0])
+  })
+
+  test('only ASCII white space is trimmed: a no-break space at the end is a part of the name, as in a list', () => {
+    const tested: string[] = []
+    const record = (part: string) => {
+      tested.push(part)
+      return false
+    }
+    matchingSelector('.a\u00a0 ', record)
+    matchingSelector('.a\u00a0 , .b', record)
+    expect(tested).toEqual(['.a\u00a0', '.a\u00a0', '.b'])
   })
 
   test('no part that matches gives null', () => {

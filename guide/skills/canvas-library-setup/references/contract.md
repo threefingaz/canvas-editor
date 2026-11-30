@@ -98,6 +98,7 @@ The section "Requests" of `packs/<name>/AGENTS.md` must answer these cases, each
 - **The places of section 6**, where the override does not apply: what the agent writes there, or that it replies `needs-library-change`.
 - **A part inside a component**, which the screen does not write (the label and the help line of a field, the icon of a notice): an edit is about the first DOM node of the element only. Say what the agent replies when the `before` of an edit does not agree with that node.
 - **A text that is a prop**, not a child (the label of a field, of a status): which props hold a text.
+- **A value to zero and back** ("None"): how a spacing, a radius and a shadow are removed (the prop taken away, or the zero form of the library when a component has a default), and how a spacing is added where the code has none.
 - **An override that is not a literal** (a variable, a function, a list): if the agent can change it, or replies `unclear`.
 
 ## How to fill it

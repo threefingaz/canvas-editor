@@ -4,9 +4,11 @@ import {
   addEdit,
   discard,
   editsOf,
+  isReplied,
   liveItems,
   locOf,
   optionsAsked,
+  repliedCount,
   replaceComment,
   sameComment,
   sameTarget,
@@ -115,6 +117,34 @@ describe('addEdit', () => {
     // change.
     list = addEdit(list, style('e3', sides, px('24px'), px('8px')))
     expect(list.map((item) => item.edit)).toEqual([style('e3', ['padding-top', 'padding-bottom', 'padding-left'], px('16px'), px('8px'))])
+  })
+
+  test('the width of a border merges as the padding: one side over four sides, and four over one', () => {
+    const widths = ['top', 'right', 'bottom', 'left'].map((side) => `border-${side}-width`)
+    const stroke = (id: string, value: string): EditValue => ({ value, token: { id, name: id, code: id } })
+    // Four sides from 3px to stroke.1, then the left side to stroke.2.
+    let list = addEdit([], style('e1', widths, px('3px'), stroke('stroke.1', '1px')))
+    list = addEdit(list, style('e2', ['border-left-width'], stroke('stroke.1', '1px'), stroke('stroke.2', '2px')))
+    expect(list.map((item) => item.edit)).toEqual([
+      style('e1', widths.slice(0, 3), px('3px'), stroke('stroke.1', '1px')),
+      style('e2', ['border-left-width'], px('3px'), stroke('stroke.2', '2px')),
+    ])
+    // The code has 2px on the left and 3px on the other sides: the left side
+    // to 3px, then all four sides to stroke.1 gives one edit for each before.
+    list = addEdit([], style('e3', ['border-left-width'], px('2px'), px('3px')))
+    list = addEdit(list, style('e4', widths, px('3px'), stroke('stroke.1', '1px')))
+    expect(list.map((item) => item.edit)).toEqual([
+      style('e4', widths.slice(0, 3), px('3px'), stroke('stroke.1', '1px')),
+      style('e4-2', ['border-left-width'], px('2px'), stroke('stroke.1', '1px')),
+    ])
+    // The color of one side over the four sides of the color.
+    const colors = ['top', 'right', 'bottom', 'left'].map((side) => `border-${side}-color`)
+    list = addEdit([], style('e5', colors, px('#101828'), stroke('palette.primary.main', '#1F4FD8')))
+    list = addEdit(list, style('e6', ['border-top-color'], stroke('palette.primary.main', '#1F4FD8'), px('#6941C6')))
+    expect(list.map((item) => item.edit)).toEqual([
+      style('e5', colors.slice(1), px('#101828'), stroke('palette.primary.main', '#1F4FD8')),
+      style('e6', ['border-top-color'], px('#101828'), px('#6941C6')),
+    ])
   })
 
   test('a second edit of a value of a media rule keeps the media of the first one', () => {
@@ -488,5 +518,31 @@ describe('optionsAsked', () => {
   test('a request with a reply of the agent is still open in the file, thus it counts', () => {
     const replied: Item = { edit: { ...options('o1', 3, null).edit, reply: { status: 'unclear', text: 'Which part?' } } }
     expect(optionsAsked([replied])).toEqual({ requests: 1, options: 3 })
+  })
+})
+
+describe('repliedCount', () => {
+  const reply = { status: 'needs-library-change', text: 'The component has no prop for it.' } as const
+  const replied = (id: string, change: Change, at: Target | null = target): Item => ({
+    edit: { id, target: at, width: 390, change, reply },
+  })
+  const padding = { kind: 'style', properties: sides, before: px('8px'), after: token('spacing.4', '16px') } as const
+
+  test('no screen and no reply give zero', () => {
+    expect(repliedCount({})).toBe(0)
+    expect(repliedCount({ 'a/one': [{ edit: edit('e1', padding) }], 'a/two': [] })).toBe(0)
+  })
+
+  test('each item with a reply counts, in each screen: an edit, a stale one, a comment and a task', () => {
+    const screens = {
+      'a/one': [{ edit: edit('e1', padding) }, replied('e2', padding), { ...replied('e3', { kind: 'remove' }, other), stale: true as const }],
+      'a/two': [replied('c1', { kind: 'comment', text: 'Shorter' }, null), replied('k1', { kind: 'keep', option: 'a/two-option-1' }, null)],
+    }
+    expect(repliedCount(screens)).toBe(4)
+  })
+
+  test('isReplied reads only the reply', () => {
+    expect(isReplied(replied('e1', padding))).toBe(true)
+    expect(isReplied({ edit: edit('e2', padding), stale: true })).toBe(false)
   })
 })

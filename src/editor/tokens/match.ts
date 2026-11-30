@@ -112,6 +112,15 @@ const kinds: Record<ValueGroup, Kind<unknown>> = {
   shadow: shadowKind as Kind<unknown>,
 }
 
+// True for a text of a value with no state (see `empty` of `Kind`): a
+// transparent color, a zero length, no shadow. A text that cannot be read is
+// not one.
+export function emptyValue(group: ValueGroup, text: string): boolean {
+  const kind = kinds[group]
+  const parsed = kind.parse(text)
+  return parsed !== null && kind.empty(parsed)
+}
+
 // True when a declared text has the variable of the token with its factor (1
 // for a token with no factor), times `sign`.
 function declares(token: Token, declared: readonly string[], sign: 1 | -1): boolean {

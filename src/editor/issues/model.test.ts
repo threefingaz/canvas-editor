@@ -172,6 +172,25 @@ describe('screenIssues', () => {
     ])
   })
 
+  test('a zero row gives no issue, also from the inline style and at a written value', () => {
+    const box = target(12, 5, { tag: 'Box' })
+    const zero = { value: '0px', state: { state: 'empty' as const, token: null } }
+    const issues = screenIssues(
+      [
+        {
+          target: box,
+          links: [],
+          set: true,
+          values: ['0'],
+          rows: [row('Padding', padding, { ...zero, inline: true }), row('Gap', gap, zero)],
+        },
+      ],
+      null,
+      null,
+    )
+    expect(issues).toEqual([])
+  })
+
   test('an element with the origin host or local gives not-library; library gives nothing', () => {
     const div = target(76, 7, { tag: 'div', origin: 'host' })
     const local = target(20, 7, { tag: 'Feature', origin: 'local' })

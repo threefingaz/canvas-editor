@@ -1,9 +1,9 @@
 import { commentLimit, labelOf, optionCounts, tokenRef, type Edit, type EditValue, type Target } from '../../requests/format.ts'
-import type { TextStyle, Token } from '../../tokens/format.ts'
+import type { TextStyle, Token, TokenGroup } from '../../tokens/format.ts'
 import { isPlaced, liveItems, locOf, type Item, type PlacedItem } from '../edits/model.ts'
 import type { Site } from '../locate/fiber.ts'
 import type { Siblings } from '../selection/pick.ts'
-import { colorText, textStyleText, type InspectorRow } from './model.ts'
+import { colorText, textStyleText, zeroLength, zeroToken, type InspectorRow } from './model.ts'
 
 // From a change of a control in the inspector to an edit for the edits store,
 // and the pure display rules of a row (which control it has, what its value
@@ -34,44 +34,81 @@ export function targetOf(site: Site, element: string, copies: number, label: str
   }
 }
 
-// The token where the control of a row stands: the token of a linked or equal
-// value, else the nearest token. Null for a row with no state or no nearest
-// token.
-export function activeToken(row: InspectorRow): Token | null {
-  const state = row.state
-  if (state === null) return null
-  return state.state === 'none' ? state.nearest : state.token
+// The control of a row: a select of the tokens of its group, with a list of
+// its own for each kind (a color with a swatch, a text style with its size, a
+// length with its value, a shadow with its name). One rule for each section:
+// a row with a state and one token or more of its group has the select. Null
+// for a row that stays read-only: no tokens of its group, no state, a negative
+// value (a token gives a positive value), or a layout value. The select stands
+// in the place of the value line of its row (the `value` slot of `ValueRow`).
+export function controlOf(row: InspectorRow): TokenGroup | null {
+  if (row.group === null || row.tokens.length === 0 || row.state === null || row.state.negative) return null
+  return row.group
 }
 
-// The name next to the step control of a row: the name of the token at
-// `index` while the thumb is moved to a step other than `start` (the step of
-// the token of the value, null for a value with no nearest token, whose
-// thumb stands at the first step); none at the starting step, because the
-// line of the value names that token. None for no step.
-export function stepName(tokens: readonly Pick<Token, 'name'>[], index: number | null, start: number | null): string | undefined {
-  return index !== null && index !== start ? tokens[index]?.name : undefined
+// The button of a row of four sides (padding, margin, the width of a border,
+// the corners): `split` gives one row for each side, `join` one row for all.
+// A row with no control has no split, because four read-only rows change
+// nothing; a split row can always be joined. Null for a row with no sides.
+export function sidesAction(row: InspectorRow): 'split' | 'join' | null {
+  if (!row.sides) return null
+  if (row.sides.split) return 'join'
+  return controlOf(row) === null ? null : 'split'
 }
 
-// The control of a row: a step control for spacing, radius and shadow (with
-// two tokens or more), a select for color and for the text style. Null for a
-// row that stays read-only: no tokens, no state, a negative value, or a layout
+// The value of the item "None" in the select of a row: no spacing, no radius,
+// no shadow. A token id is never empty (`parseTokens`), thus no token has this
 // value.
-export function controlOf(row: InspectorRow): 'step' | 'color' | 'textStyle' | null {
-  if (row.tokens.length === 0 || row.state === null || row.state.negative) return null
-  if (row.group === 'color') return 'color'
-  if (row.group === 'textStyle') return 'textStyle'
-  if (row.group === 'spacing' || row.group === 'radius' || row.group === 'shadow') {
-    return row.tokens.length > 1 ? 'step' : null
-  }
+export const noneItem = ''
+
+// The text of the item "None", in the list and in the value of a zero row.
+export const noneLabel = 'None'
+
+// The groups whose select has the item "None" (`noneEdit`).
+const noneGroups: ReadonlySet<TokenGroup> = new Set(['spacing', 'radius', 'shadow'])
+
+function isNoneGroup(group: TokenGroup | null): group is 'spacing' | 'radius' | 'shadow' {
+  return group !== null && noneGroups.has(group)
+}
+
+// True when the select of a row has the item "None": a spacing, a radius or a
+// shadow whose group has no token with the value zero (`zeroToken`). A group
+// with such a token has that token in the place of "None", thus the agent
+// writes a token.
+export function hasNone(row: InspectorRow): boolean {
+  return isNoneGroup(row.group) && zeroToken(row.group, row.tokens) === null
+}
+
+// The items of the select of a row, in their sequence: "None" first (`hasNone`,
+// `token: null`), then the tokens of the row.
+export function selectItems(row: InspectorRow): { value: string; token: Token | null }[] {
+  const tokens = row.tokens.map((token) => ({ value: token.id, token }))
+  return hasNone(row) ? [{ value: noneItem, token: null }, ...tokens] : tokens
+}
+
+// The value of the item of the select of a row that shows as the current one:
+// the token of a linked value, and for a zero value (`empty`) its zero token
+// or "None". A value that is equal to a token, or near one, has no current
+// item, thus a pick of that token is a change: it links the value, as "Link"
+// and "Use nearest" do.
+export function currentItem(row: InspectorRow): string | null {
+  const state = row.state
+  if (state?.state === 'linked') return state.token.id
+  if (state?.state === 'empty') return state.token?.id ?? noneItem
   return null
 }
 
-// A select of a color or a text style stands in the place of the value line
-// of its row (the `value` slot of `ValueRow`); the step control shows below
-// it.
-export function inlineControl(row: InspectorRow): boolean {
-  const kind = controlOf(row)
-  return kind === 'color' || kind === 'textStyle'
+// What a pick in the select of a row gives: a token, or `none`, the pick of
+// the item "None" (the item with the value `noneItem`; `pickedToken`).
+export type TokenPick = Token | 'none'
+
+// What a pick of the item `value` in the select of a row gives: each item of
+// the row but the current one (`currentItem`). Null for the current item and
+// for a value that is not an item of the row.
+export function pickedToken(row: InspectorRow, value: string | null): TokenPick | null {
+  if (value === null || value === currentItem(row)) return null
+  if (value === noneItem) return hasNone(row) ? 'none' : null
+  return row.tokens.find((token) => token.id === value) ?? null
 }
 
 // The label of the select of a row: the name of the row and the full text of
@@ -82,41 +119,54 @@ export function selectLabel(row: InspectorRow): string {
 
 // What the value of a row says (`valueSummary`): `main` is the main text,
 // `hint` the mark at the end with its text and tone, `linked` whether the
-// value is linked to a token, and `title` the full text, for the title and
-// the label of the row.
+// value is linked to a token, `empty` whether it is a zero value (the view
+// shows its main text in the muted tone: it is no value), and `title` the full
+// text, for the title and the label of the row.
 export type ValueSummary = {
   main: string
   hint: { mark: 'equal' | 'none'; text: string; tone: 'attention' | 'muted' } | null
   linked: boolean
+  empty: boolean
   title: string
 }
 
 // What the value of a row says, for the value line and for the closed select
-// of a color or a text style, thus the two say the same:
+// of the row, thus the two say the same:
 // - linked: the token name;
 // - equal: the raw value, the mark `equal` and the token with that value;
 // - none: the raw value, the mark `none` and the nearest token, or "no token";
+// - empty (a zero spacing or radius): "None", or the token with the value
+//   zero, with `empty`;
 // - a layout value (no state): the raw value.
-// A negative value names its token with a minus sign. The mark has the
-// attention tone when the token file has tokens of the kind (`missing`), else
-// a muted tone. The view shows the main text in mono when it is the raw value
-// (not `linked`).
+// A negative value names its token with a minus sign, and the title of a
+// negative value with a mark says why it has no control (`controlOf`). The
+// mark has the attention tone when the token file has tokens of the kind
+// (`missing`), else a muted tone; the title of a group with no tokens says
+// so. The view shows the main text in mono when it is the raw value (not
+// `linked`, not `empty`).
 export function valueSummary(row: InspectorRow): ValueSummary {
   const state = row.state
   const name = (token: Token) => (state?.negative ? `−${token.name}` : token.name)
   const tone = row.missing ? 'attention' : 'muted'
-  if (state === null) return { main: row.value, hint: null, linked: false, title: row.value }
+  if (state === null) return { main: row.value, hint: null, linked: false, empty: false, title: row.value }
+  if (state.state === 'empty') {
+    const text = state.token?.name ?? noneLabel
+    return { main: text, hint: null, linked: false, empty: true, title: `${text}: ${row.value}` }
+  }
   if (state.state === 'linked') {
     const text = name(state.token)
-    return { main: text, hint: null, linked: true, title: `${text}: ${row.value}` }
+    return { main: text, hint: null, linked: true, empty: false, title: `${text}: ${row.value}` }
   }
+  // Why a negative value with a mark has no select and no row action.
+  const why = state.negative ? '. A negative value has no token control: a token gives a positive value' : ''
   if (state.state === 'equal') {
     const text = name(state.token)
     return {
       main: row.value,
       hint: { mark: 'equal', text, tone },
       linked: false,
-      title: `${row.value}. Equal to ${text}, but not linked to it`,
+      empty: false,
+      title: `${row.value}. Equal to ${text}, but not linked to it${why}`,
     }
   }
   const nearest = state.nearest
@@ -129,7 +179,8 @@ export function valueSummary(row: InspectorRow): ValueSummary {
     main: row.value,
     hint: { mark: 'none', text: nearest ? `≈ ${name(nearest)}` : 'no token', tone },
     linked: false,
-    title: `${row.value}. ${reason}`,
+    empty: false,
+    title: `${row.value}. ${reason}${why}`,
   }
 }
 
@@ -155,12 +206,46 @@ function beforeOf(row: InspectorRow, value: string): EditValue {
   return state?.state === 'linked' ? { value, token: tokenRef(state.token) } : { value, observed: true }
 }
 
+// `before` of a style edit of a row: the value of its token when it is
+// linked, else the value of the page, `observed` (`0px` for a zero row).
+// A zero row of a group with a zero token has that token, as a linked row:
+// the row and the select show it as the current item (`currentItem`), thus a
+// pick of a different token and then of the zero token again gives the same
+// value and no edit, also when the code declares the variable of the zero
+// token (`matchValue` gives no state for a zero).
+function styleBefore(row: InspectorRow): EditValue {
+  const state = row.state
+  if (state?.state === 'empty' && state.token && typeof state.token.value === 'string') {
+    return { value: tokenValue(row, state.token.value), token: tokenRef(state.token) }
+  }
+  // A linked value is the value of its token, in the form of `after`, thus a
+  // change back to the token of `before` gives the same value and no edit
+  // (the row shows a color with an opacity as `#000000 60%`, and a shadow as
+  // the page computes it).
+  if (state?.state === 'linked' && typeof state.token.value === 'string') return beforeOf(row, tokenValue(row, state.token.value))
+  return beforeOf(row, state?.state === 'linked' ? row.value : observedValue(row))
+}
+
+function styleChange(row: InspectorRow, after: EditValue, target: Target, width: number, id: string): Edit {
+  return {
+    id,
+    target,
+    width,
+    change: {
+      kind: 'style',
+      properties: [...row.properties],
+      before: styleBefore(row),
+      after,
+      ...(row.media !== undefined ? { media: row.media } : {}),
+    },
+  }
+}
+
 // A style edit that sets the properties of the row to `token`. `before` is the
-// value of the row: the value of its token when it is linked, else the value
-// of the page, `observed`. Null
-// when no edit is possible: a row with no state or no token group, a token of
-// a different group, a text style (it has its own edit), or a negative value
-// (a negative margin: a token gives a positive value).
+// value of the row (`styleBefore`). Null when no edit is possible: a row with
+// no state or no token group, a token of a different group, a text style (it
+// has its own edit), or a negative value (a negative margin: a token gives a
+// positive value).
 export function styleEdit(
   row: InspectorRow,
   token: Token,
@@ -171,25 +256,17 @@ export function styleEdit(
   const state = row.state
   if (state === null || row.group === null || row.group === 'textStyle') return null
   if (token.group !== row.group || typeof token.value !== 'string' || state.negative) return null
-  // A linked value is the value of its token, in the form of `after`, thus a
-  // change back to the token of `before` gives the same value and no edit
-  // (the row shows a color with an opacity as `#000000 60%`, and a shadow as
-  // the page computes it).
-  const linkedValue = state.state === 'linked' && typeof state.token.value === 'string' ? tokenValue(row, state.token.value) : row.value
-  const before = beforeOf(row, state.state === 'linked' ? linkedValue : observedValue(row))
-  const after: EditValue = { value: tokenValue(row, token.value), token: tokenRef(token) }
-  return {
-    id,
-    target,
-    width,
-    change: {
-      kind: 'style',
-      properties: [...row.properties],
-      before,
-      after,
-      ...(row.media !== undefined ? { media: row.media } : {}),
-    },
-  }
+  return styleChange(row, { value: tokenValue(row, token.value), token: tokenRef(token) }, target, width, id)
+}
+
+// The style edit of the item "None": the properties of the row go to zero,
+// `zeroLength` for a length and `none` for a shadow, with no token. `before` is as
+// in `styleEdit`. Null for a row whose select has no "None" (`hasNone`) or
+// that has no select (`controlOf`). Whether the pick is a change is for
+// `pickedToken`: "None" is the current item of a zero row (`currentItem`).
+export function noneEdit(row: InspectorRow, target: Target, width: number, id: string = newEditId()): Edit | null {
+  if (!hasNone(row) || controlOf(row) === null) return null
+  return styleChange(row, { value: row.group === 'shadow' ? 'none' : zeroLength }, target, width, id)
 }
 
 function isTextStyle(token: Token): token is Token & { value: TextStyle } {
@@ -239,12 +316,19 @@ export function rowEdit(
     : styleEdit(row, token, target, width, id)
 }
 
+// The edit of a pick in the select of a row (`pickedToken`): "None" gives
+// `noneEdit`, a token `rowEdit`.
+export function pickEdit(row: InspectorRow, pick: TokenPick, target: Target, width: number, id: string = newEditId()): Edit | null {
+  return pick === 'none' ? noneEdit(row, target, width, id) : rowEdit(row, pick, target, width, id)
+}
+
 // The action of a row with no token link: "Link" for a value that is equal to
 // a token, "Use nearest" for a value with a nearest token. Null for a linked
-// value, a value with no nearest token, a negative value, and a layout value.
+// value, a value with no nearest token, a zero value (`empty`: it needs no
+// token), a negative value, and a layout value.
 export function rowAction(row: InspectorRow): 'link' | 'nearest' | null {
   const state = row.state
-  if (state === null || row.group === null || state.negative) return null
+  if (state === null || row.group === null || state.state === 'empty' || state.negative) return null
   if (state.state === 'equal') return 'link'
   if (state.state === 'none' && state.nearest !== null) return 'nearest'
   return null

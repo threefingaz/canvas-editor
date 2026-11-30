@@ -9,6 +9,7 @@
 
 import { joinQuery } from '../../tokens/from-css.ts'
 import { splitTop } from './normalize.ts'
+import { closeAt, nameEnd, quoteEnd, trimSpace } from './selector-text.ts'
 
 // The members of a `CSSStyleDeclaration` that the reading uses.
 // `getPropertyPriority` gives `important` or an empty text.
@@ -72,38 +73,46 @@ export function nestedSelector(parent: string, child: string): string {
     .join(', ')
 }
 
-// The style rules of a list of rules, in the sequence of the document. It goes
-// into the group rules (`@media`, `@supports`, `@layer`, `@container`,
-// `@scope`) and the sheets of `@import` rules for which `applies` is true,
-// and into the nested rules of a style rule, after the declarations of the
-// rule itself.
+// A style rule with the group rules that hold it (`@media`, `@supports`,
+// `@layer`, `@container`, `@scope`, and the `@import` rules of its sheet),
+// the outermost first, and the condition of the media rules and the import
+// rules among them, joined with `and` (see `RuleEntry`).
+export type ChainedRule = RuleEntry & { chain: readonly RuleLike[] }
+
+// The style rules of a list of rules, in the sequence of the document, each
+// with the chain of its group rules. It goes into each group rule and the
+// sheet of each `@import` rule, and tests no condition: the reader tests the
+// chain. It goes into the nested rules of a style rule after the declarations
+// of the rule itself; a nested rule has its absolute selector (see
+// `nestedSelector`).
 // `outer` are the conditions around the list: the media of the stylesheet
 // itself (`<link media="…">`, `<style media="…">`).
-export function walkRules(
-  rules: ArrayLike<RuleLike>,
-  applies: (rule: RuleLike) => boolean,
-  outer: readonly string[] = [],
-): RuleEntry[] {
-  const result: RuleEntry[] = []
-  const push = (rule: StyleRuleLike, conditions: readonly string[]) => {
-    const entry: RuleEntry = { rule }
+export function chainedRules(rules: ArrayLike<RuleLike>, outer: readonly string[] = []): ChainedRule[] {
+  const result: ChainedRule[] = []
+  const push = (rule: StyleRuleLike, conditions: readonly string[], chain: readonly RuleLike[]) => {
+    const entry: ChainedRule = { rule, chain }
     if (conditions.length > 0) entry.media = conditions.reduce(joinMedia)
     result.push(entry)
   }
   // `parent`: the absolute selector of the style rule that holds the list,
   // or null at the top level.
-  const walk = (list: ArrayLike<RuleLike>, conditions: readonly string[], parent: string | null) => {
+  const walk = (
+    list: ArrayLike<RuleLike>,
+    conditions: readonly string[],
+    chain: readonly RuleLike[],
+    parent: string | null,
+  ) => {
     for (const rule of Array.from(list)) {
       const kind = ruleKind(rule)
       if (kind === 'style') {
         if (rule.selectorText === undefined || !rule.style) continue
         const selector = parent === null ? rule.selectorText : nestedSelector(parent, rule.selectorText)
-        push(parent === null ? (rule as StyleRuleLike) : { selectorText: selector, style: rule.style }, conditions)
-        if (rule.cssRules && rule.cssRules.length > 0) walk(rule.cssRules, conditions, selector)
+        push(parent === null ? (rule as StyleRuleLike) : { selectorText: selector, style: rule.style }, conditions, chain)
+        if (rule.cssRules && rule.cssRules.length > 0) walk(rule.cssRules, conditions, chain, selector)
         continue
       }
       if (kind === 'nested') {
-        if (parent !== null && rule.style) push({ selectorText: parent, style: rule.style }, conditions)
+        if (parent !== null && rule.style) push({ selectorText: parent, style: rule.style }, conditions, chain)
         continue
       }
       // `all` holds everywhere, as no condition.
@@ -111,13 +120,13 @@ export function walkRules(
       const inner = media && media.toLowerCase() !== 'all' ? [...conditions, media] : conditions
       if (kind === 'import') {
         const sheet = importedRules(rule)
-        if (sheet && applies(rule)) walk(sheet, inner, null)
+        if (sheet) walk(sheet, inner, [...chain, rule], null)
       } else if (kind !== 'other') {
-        if (rule.cssRules && applies(rule)) walk(rule.cssRules, inner, parent)
+        if (rule.cssRules) walk(rule.cssRules, inner, [...chain, rule], parent)
       }
     }
   }
-  walk(rules, outer, null)
+  walk(rules, outer, [], null)
   return result
 }
 
@@ -364,63 +373,6 @@ const strongestOfArgument = new Set(['is', 'not', 'has'])
 
 type Read = { value: Specificity; end: number }
 
-function isNameChar(char: string): boolean {
-  return /[\w-]/.test(char) || char.charCodeAt(0) >= 0x80
-}
-
-// The index after the name that starts at `start`, with its escapes; `start`
-// when there is no name.
-function nameEnd(text: string, start: number): number {
-  let index = start
-  while (index < text.length) {
-    const char = text[index]
-    if (char === '\\') {
-      if (index + 1 >= text.length) return index
-      const hex = /^[0-9a-fA-F]{1,6}\s?/.exec(text.slice(index + 1))
-      index += 1 + (hex ? hex[0].length : 1)
-    } else if (isNameChar(char)) {
-      index += 1
-    } else {
-      break
-    }
-  }
-  return index
-}
-
-// The index of the quote that ends the quoted text that starts at `start`, with
-// each character after a backslash skipped (`"a\"b"`); -1 when it has no end.
-function quoteEnd(text: string, start: number): number {
-  const quote = text[start]
-  for (let index = start + 1; index < text.length; index += 1) {
-    if (text[index] === '\\') index += 1
-    else if (text[index] === quote) return index
-  }
-  return -1
-}
-
-// The index after the bracket or the parenthesis that closes the one at
-// `open`, with quoted texts skipped; -1 when it is not closed.
-function closeAt(text: string, open: number): number {
-  const close = text[open] === '[' ? ']' : ')'
-  let depth = 0
-  for (let index = open; index < text.length; index += 1) {
-    const char = text[index]
-    if (char === '\\') {
-      index += 1
-    } else if (char === '"' || char === "'") {
-      const end = quoteEnd(text, index)
-      if (end < 0) return -1
-      index = end
-    } else if (char === text[open]) {
-      depth += 1
-    } else if (char === close) {
-      depth -= 1
-      if (depth === 0) return index + 1
-    }
-  }
-  return -1
-}
-
 // A list of selectors from `start` to the end of the text or, when `nested`,
 // to the parenthesis that closes it (`end` is the index of that parenthesis).
 // The value is the strongest selector of the list. Null when it cannot be
@@ -565,7 +517,7 @@ export function selectorParts(selector: string): string[] {
     }
   }
   parts.push(selector.slice(start))
-  return parts.map((part) => part.trim()).filter((part) => part !== '')
+  return parts.map(trimSpace).filter((part) => part !== '')
 }
 
 // The specificity of the strongest part of a selector list that matches an
@@ -573,7 +525,7 @@ export function selectorParts(selector: string): string[] {
 // count: `.a, #b` on an element with the class `a` has the specificity of
 // `.a`.
 export function matchingSelector(selector: string, matches: (part: string) => boolean): Specificity | null {
-  const parts = selector.includes(',') ? selectorParts(selector) : [selector.trim()]
+  const parts = selector.includes(',') ? selectorParts(selector) : [trimSpace(selector)]
   const matching = parts.filter((part) => matches(part))
   return matching.length === 0 ? null : specificity(matching.join(', '))
 }

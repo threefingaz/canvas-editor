@@ -20,7 +20,8 @@ import { sameLength } from '../tokens/normalize.ts'
 //   the canvas and the Issues list name these values first. Only the first is a deviation (`isDeviation`).
 // - `override`: a row whose winning declaration is in the inline style of the
 //   element (the `style` prop), when the row gives no `no-token` issue: one
-//   value is one issue. A value from `sx` cannot be told apart from
+//   value is one issue. A zero spacing or radius (the state `empty`) gives
+//   none. A value from `sx` cannot be told apart from
 //   the rules of the component.
 // - `not-library`: an element with the origin `host` or `local`.
 // - `broken-link`: a link to a screen address whose id no screen has, on the
@@ -93,7 +94,7 @@ function rowIssues(target: Target, row: InspectorRow, set: boolean, written: boo
   const issues: Issue[] = []
   const property = rowProperty(row.properties)
   const state = row.state
-  if (row.missing && state && state.state !== 'linked') {
+  if (row.missing && state && (state.state === 'equal' || state.state === 'none')) {
     const token = state.state === 'equal' ? state.token : state.nearest
     issues.push({
       kind: 'no-token',
@@ -111,7 +112,9 @@ function rowIssues(target: Target, row: InspectorRow, set: boolean, written: boo
   // One value is one issue: a value of the inline style with no token is the
   // `no-token` issue above, which names its token; `override` is for an inline
   // value that has no such issue (a linked value, a property with no tokens).
-  if (row.inline && issues.length === 0) issues.push({ kind: 'override', target, property, value: row.value })
+  // A zero row (`empty`) is no value: it gives no issue, as before it had a
+  // row.
+  if (row.inline && issues.length === 0 && state?.state !== 'empty') issues.push({ kind: 'override', target, property, value: row.value })
   return issues
 }
 

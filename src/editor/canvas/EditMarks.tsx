@@ -1,6 +1,6 @@
-import { isLive } from '../edits/model.ts'
 import { canvasCropOf, canvasRectOf } from '../selection/geometry.ts'
-import { editMarks, markPoint, markSize, type EditMark } from './edit-marks.ts'
+import { cn } from '../ui/lib/utils.ts'
+import { editMarks, markPoint, markSize, marked, type EditMark } from './edit-marks.ts'
 import { FrameLayer } from './FrameLayer.tsx'
 import type { FrameBox } from './layout.ts'
 import { inCrop } from './part.ts'
@@ -11,9 +11,12 @@ import type { View } from './viewport.ts'
 // pins: a small dot at the bottom left corner of each element with edits that
 // have a preview (`editMarks`), away from the badge of a marker (top left),
 // the pin (top right) and the bar. `data-edit-mark-count` is the count of the
-// edits of the element. Neither the layer nor a mark gets the pointer. With
-// the Preview switch on, or with the markers switch of the toolbar off, the
-// layer draws nothing (`shown` false).
+// edits of the element. An element with an item that the agent did not apply
+// (a reply) has a dot in the color of attention, the color of the reply in
+// the Changes tab, with the count of such items in `data-edit-mark-replied`.
+// Neither the layer nor a mark gets the pointer. With the Preview switch on,
+// or with the markers switch of the toolbar off, the layer draws nothing
+// (`shown` false).
 //
 // One child for each frame reads the edits of its screen (`useScreenRects`),
 // thus an edit renders only the marks of its screen again. The rectangles
@@ -45,8 +48,9 @@ function FrameMarks({ view, box, document }: { view: View; box: FrameBox; docume
   const marks = useScreenRects(box.screen.id, {
     source: document,
     enabled: true,
-    // Only the element of an item that the preview shows gets a mark.
-    watches: isLive,
+    // Only the element of an item that the preview shows, or of one with a
+    // reply of the agent, gets a mark.
+    watches: marked,
     place: (nodeRect) => canvasRectOf(view, box, nodeRect),
     derive: editMarks,
     empty: noMarks,
@@ -62,12 +66,16 @@ function FrameMarks({ view, box, document }: { view: View; box: FrameBox; docume
         return (
           <span
             key={mark.key}
-            className="absolute rounded-full bg-[color:var(--accent)] ring-2 ring-[color:var(--background)]"
+            className={cn(
+              'absolute rounded-full ring-2 ring-[color:var(--background)]',
+              mark.replied > 0 ? 'bg-[color:var(--attention)]' : 'bg-[color:var(--accent)]',
+            )}
             style={{ left: point.x, top: point.y, width: markSize, height: markSize }}
             aria-hidden
             data-edit-mark={mark.key}
             data-edit-mark-screen={box.screen.id}
             data-edit-mark-count={mark.count}
+            data-edit-mark-replied={mark.replied > 0 ? mark.replied : undefined}
           />
         )
       })}

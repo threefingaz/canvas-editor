@@ -1,6 +1,7 @@
-import { isLive, isPlaced, locOf, type Item, type PlacedEdit } from '../edits/model.ts'
+import { isPlaced, locOf, type Item, type PlacedEdit } from '../edits/model.ts'
 import { frameWindowOf } from '../frame-window.ts'
 import { nodesByLoc, screenRendered, type FrameDocument, type Hidden } from '../selection/pick.ts'
+import { marked } from './edit-marks.ts'
 import type { Rect } from './viewport.ts'
 
 // The rectangles of the targets of the edits of each screen in its frame
@@ -12,10 +13,11 @@ import type { Rect } from './viewport.ts'
 // a screen has one set of observers. The pure parts are here; the hooks are
 // in `use-screen-rects.ts`.
 
-// An item whose element gets a mark: a comment on an element (its pin) and
-// an edit with a preview (its mark).
+// An item whose element gets a mark: a comment on an element (its pin), an
+// edit with a preview and an item that the agent did not apply (its mark,
+// `marked`).
 export function measured(item: Item): boolean {
-  return isPlaced(item.edit) && (item.edit.change.kind === 'comment' || isLive(item))
+  return isPlaced(item.edit) && (item.edit.change.kind === 'comment' || marked(item))
 }
 
 // The document that the measure reads: a frame document with its window.

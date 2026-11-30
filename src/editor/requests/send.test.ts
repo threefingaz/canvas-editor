@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { agentAddress } from '../../requests/api.ts'
-import { agentWay, answerOf, clipboardWay, copyLabel, copyStatus, copyText, idle, noAnswer, sendLabel, sendStatus, sendText, sendToAgent, stateAfter, wayOf, type Fetch } from './send.ts'
+import { agentWay, answerOf, changesText, clipboardWay, copyLabel, copyStatus, copyText, idle, noAnswer, repliedHint, sendLabel, sendStatus, sendText, sendToAgent, stateAfter, wayOf, type Fetch } from './send.ts'
 
 const sentence = 'Apply the requests.'
 
@@ -117,5 +117,19 @@ describe('the way', () => {
     expect(copyLabel('failed', sentence)).toBe(`Cannot copy to the clipboard. Give the agent: ${sentence}`)
     expect(copyStatus('idle', sentence)).toBe('')
     expect(copyStatus('copied', sentence)).toBe(copyLabel('copied', sentence))
+  })
+})
+
+describe('changesText', () => {
+  test('the count of the changes, with the ones that were not applied', () => {
+    expect(changesText(0, 0)).toBe('0 changes')
+    expect(changesText(1, 0)).toBe('1 change')
+    expect(changesText(3, 1)).toBe('3 changes, 1 not applied')
+    expect(changesText(1, 1)).toBe('1 change, 1 not applied')
+  })
+
+  test('the hint names one or more changes', () => {
+    expect(repliedHint(1)).toMatch(/^One change was not applied: the agent replied\./)
+    expect(repliedHint(2)).toMatch(/^2 changes were not applied/)
   })
 })

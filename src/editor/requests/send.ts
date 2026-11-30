@@ -1,4 +1,5 @@
 import { agentAddress, type AgentAnswer, type AgentWayAnswer } from '../../requests/api.ts'
+import { counted } from '../../words.ts'
 import type { CopyState } from '../copy.ts'
 
 // The pure parts of the buttons that give the sentence to the agent: the way
@@ -138,4 +139,20 @@ export function copyLabel(copy: CopyState, sentence: string): string {
 // The text that a screen reader announces for the one button: only a result.
 export function copyStatus(copy: CopyState, sentence: string): string {
   return copy === 'idle' ? '' : copyLabel(copy, sentence)
+}
+
+// The count of the open changes for a label, with the count of the items that
+// the agent did not apply (with a reply) when there are any: "3 changes, 1
+// not applied". Such an item has no preview, thus with no count the toolbar
+// would look the same as for a change that is not sent yet.
+export function changesText(count: number, replied: number): string {
+  const changes = counted(count, 'change')
+  return replied > 0 ? `${changes}, ${replied} not applied` : changes
+}
+
+// What the badge of the items with a reply says when the pointer is on the
+// buttons.
+export function repliedHint(replied: number): string {
+  const items = replied === 1 ? 'One change was not applied' : `${replied} changes were not applied`
+  return `${items}: the agent replied. The Changes tab of its screen has the reply; on the canvas, an orange dot or the mark of a pin shows its element.`
 }

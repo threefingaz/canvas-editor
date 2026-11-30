@@ -1,28 +1,33 @@
 import { describe, expect, test } from 'vitest'
 import { commentLimit, optionCounts, type Change, type Target } from '../../requests/format.ts'
 import type { TextStyle, Token } from '../../tokens/format.ts'
-import type { Item } from '../edits/model.ts'
+import { addEdit, type Item } from '../edits/model.ts'
 import type { Site } from '../locate/fiber.ts'
 import type { Siblings } from '../selection/pick.ts'
 import {
-  activeToken,
-  stepName,
   commentEdit,
   commentText,
   controlOf,
-  inlineControl,
+  currentItem,
+  hasNone,
   keepEdit,
   layoutEdit,
   layoutKeywords,
   movePlan,
   newEditId,
+  noneEdit,
+  noneItem,
   askLabel,
   optionsEdit,
   orderEdit,
+  pickEdit,
+  pickedToken,
   rowAction,
   removeEdit,
   rowEdit,
+  selectItems,
   selectLabel,
+  sidesAction,
   styleEdit,
   targetOf,
   textEdit,
@@ -95,6 +100,31 @@ function paddingRow(state: InspectorRow['state'], value = '16px', extra: Partial
   }
 }
 
+function stroke(width: number): Token {
+  return {
+    id: `stroke.${width}`,
+    group: 'stroke',
+    name: `stroke.${width}`,
+    value: `${width}px`,
+    cssVar: `--stroke-${width}`,
+    code: `stroke-${width}`,
+  }
+}
+
+// The width of a border: four equal sides, or one side with `properties`.
+function strokeRow(state: InspectorRow['state'], value = '1px', extra: Partial<InspectorRow> = {}): InspectorRow {
+  return {
+    label: 'Width',
+    value,
+    group: 'stroke',
+    state,
+    missing: state?.state !== 'linked',
+    properties: ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+    tokens: [stroke(1), stroke(2)],
+    ...extra,
+  }
+}
+
 const site: Site = {
   loc: 'screens/onboarding/welcome.tsx:12:7',
   file: 'screens/onboarding/welcome.tsx',
@@ -146,6 +176,7 @@ describe('valueSummary', () => {
       main: 'primary.main',
       hint: null,
       linked: true,
+      empty: false,
       title: 'primary.main: #1F4FD8',
     })
   })
@@ -155,6 +186,7 @@ describe('valueSummary', () => {
       main: '#1F4FD8',
       hint: { mark: 'equal', text: 'primary.main', tone: 'attention' },
       linked: false,
+      empty: false,
       title: '#1F4FD8. Equal to primary.main, but not linked to it',
     })
   })
@@ -174,6 +206,7 @@ describe('valueSummary', () => {
       main: 'body1',
       hint: null,
       linked: true,
+      empty: false,
       title: 'body1: 16px / 24px · 400',
     })
   })
@@ -190,69 +223,57 @@ describe('valueSummary', () => {
       main: '−spacing.2',
       hint: null,
       linked: true,
+      empty: false,
       title: '−spacing.2: -16px',
     })
     expect(valueSummary(paddingRow({ state: 'equal', token: spacing(2), negative: true }, '-16px'))).toEqual({
       main: '-16px',
       hint: { mark: 'equal', text: '−spacing.2', tone: 'attention' },
       linked: false,
-      title: '-16px. Equal to −spacing.2, but not linked to it',
+      empty: false,
+      title: '-16px. Equal to −spacing.2, but not linked to it. A negative value has no token control: a token gives a positive value',
     })
     expect(valueSummary(paddingRow({ state: 'none', nearest: spacing(1), negative: true }, '-9px'))).toEqual({
       main: '-9px',
       hint: { mark: 'none', text: '≈ −spacing.1', tone: 'attention' },
       linked: false,
-      title: '-9px. No token has this value. The nearest is −spacing.1',
+      empty: false,
+      title: '-9px. No token has this value. The nearest is −spacing.1. A negative value has no token control: a token gives a positive value',
+    })
+  })
+
+  test('a spacing value says the same as a color: the token, or the raw value and its mark', () => {
+    expect(valueSummary(paddingRow({ state: 'linked', token: spacing(2) })).main).toBe('spacing.2')
+    expect(valueSummary(paddingRow({ state: 'equal', token: spacing(2) }))).toEqual({
+      main: '16px',
+      hint: { mark: 'equal', text: 'spacing.2', tone: 'attention' },
+      linked: false,
+      empty: false,
+      title: '16px. Equal to spacing.2, but not linked to it',
+    })
+    expect(valueSummary(paddingRow({ state: 'none', nearest: spacing(2) }, '15px')).hint).toEqual({
+      mark: 'none',
+      text: '≈ spacing.2',
+      tone: 'attention',
     })
   })
 
   test('a layout value is the raw value only', () => {
     const row: InspectorRow = { ...paddingRow(null, 'row'), group: null, tokens: [] }
-    expect(valueSummary(row)).toEqual({ main: 'row', hint: null, linked: false, title: 'row' })
-  })
-})
-
-describe('activeToken', () => {
-  test('the token of a linked or equal value, the nearest token of a value with no token', () => {
-    expect(activeToken(paddingRow({ state: 'linked', token: spacing(2) }))).toEqual(spacing(2))
-    expect(activeToken(paddingRow({ state: 'equal', token: spacing(4) }))).toEqual(spacing(4))
-    expect(activeToken(paddingRow({ state: 'none', nearest: spacing(1) }, '13px'))).toEqual(spacing(1))
-  })
-
-  test('null for a value with no state or no nearest token', () => {
-    expect(activeToken(paddingRow(null))).toBeNull()
-    expect(activeToken(paddingRow({ state: 'none', nearest: null }, '13px'))).toBeNull()
-  })
-})
-
-describe('stepName', () => {
-  const tokens = [{ name: 'spacing.1' }, { name: 'spacing.2' }, { name: 'spacing.3' }]
-
-  test('a step other than the starting one names its token', () => {
-    expect(stepName(tokens, 2, 0)).toBe('spacing.3')
-  })
-
-  test('the starting step names nothing: the line of the value names it', () => {
-    expect(stepName(tokens, 1, 1)).toBeUndefined()
-  })
-
-  test('a value with no nearest token names each step it is moved to, the first one too', () => {
-    expect(stepName(tokens, 0, null)).toBe('spacing.1')
-  })
-
-  test('no step names nothing', () => {
-    expect(stepName(tokens, null, null)).toBeUndefined()
-    expect(stepName(tokens, null, 1)).toBeUndefined()
+    expect(valueSummary(row)).toEqual({ main: 'row', hint: null, linked: false, empty: false, title: 'row' })
   })
 })
 
 describe('controlOf', () => {
   const linked = paddingRow({ state: 'linked', token: spacing(2) })
 
-  test('a step control for spacing, radius and shadow; a select for color', () => {
-    expect(controlOf(linked)).toBe('step')
-    expect(controlOf({ ...linked, group: 'radius' })).toBe('step')
-    expect(controlOf({ ...linked, group: 'shadow' })).toBe('step')
+  test('a select for spacing, radius, shadow and color, by the group of the row', () => {
+    expect(controlOf(linked)).toBe('spacing')
+    expect(controlOf({ ...linked, group: 'radius' })).toBe('radius')
+    expect(controlOf({ ...linked, group: 'shadow' })).toBe('shadow')
+    expect(controlOf(paddingRow({ state: 'equal', token: spacing(4) }, '32px'))).toBe('spacing')
+    expect(controlOf(paddingRow({ state: 'none', nearest: spacing(1) }, '13px'))).toBe('spacing')
+    expect(controlOf(paddingRow({ state: 'none', nearest: null }, '13px'))).toBe('spacing')
     expect(controlOf({ ...linked, group: 'color', state: { state: 'none', nearest: primary }, tokens: [primary] })).toBe(
       'color',
     )
@@ -263,9 +284,16 @@ describe('controlOf', () => {
     expect(controlOf(textStyleRow({ state: 'none', nearest: body1 }, '15px / 21.75px · 500'))).toBe('textStyle')
   })
 
-  test('read-only: no tokens, one step, no state, a negative value, a layout value', () => {
+  test('a select for the width of a border, and for a group with one token', () => {
+    expect(controlOf(strokeRow({ state: 'linked', token: stroke(1) }))).toBe('stroke')
+    expect(controlOf(strokeRow({ state: 'none', nearest: stroke(2) }, '3px'))).toBe('stroke')
+    expect(controlOf({ ...linked, tokens: [spacing(2)] })).toBe('spacing')
+    expect(controlOf(strokeRow({ state: 'equal', token: stroke(1) }, '1px', { tokens: [stroke(1)] }))).toBe('stroke')
+  })
+
+  test('read-only: no tokens, no state, a negative value, a layout value', () => {
     expect(controlOf({ ...linked, tokens: [] })).toBeNull()
-    expect(controlOf({ ...linked, tokens: [spacing(2)] })).toBeNull()
+    expect(controlOf(strokeRow({ state: 'none', nearest: null }, '1px', { tokens: [] }))).toBeNull()
     expect(controlOf(paddingRow(null))).toBeNull()
     expect(controlOf(paddingRow({ state: 'linked', token: spacing(2), negative: true }, '-16px'))).toBeNull()
     expect(controlOf({ ...linked, group: null })).toBeNull()
@@ -274,17 +302,244 @@ describe('controlOf', () => {
   })
 })
 
-describe('inlineControl', () => {
-  test('the select of a color or a text style stands in the place of the value', () => {
-    const color = paddingRow({ state: 'none', nearest: primary }, '#1F4FD8', { group: 'color', tokens: [primary] })
-    expect(inlineControl(color)).toBe(true)
-    expect(inlineControl(textStyleRow({ state: 'linked', token: body1 }))).toBe(true)
+describe('sidesAction', () => {
+  const sides = (split: boolean) => ({ sides: { key: 'Padding' as const, split } })
+
+  test('a row of four sides with a select can be split, and a split row joined', () => {
+    expect(sidesAction(paddingRow({ state: 'linked', token: spacing(2) }, '16px', sides(false)))).toBe('split')
+    expect(sidesAction(strokeRow({ state: 'linked', token: stroke(1) }, '1px', sides(false)))).toBe('split')
+    expect(sidesAction(paddingRow({ state: 'linked', token: spacing(2) }, '16px', sides(true)))).toBe('join')
   })
 
-  test('not for a step row or a read-only row', () => {
-    expect(inlineControl(paddingRow({ state: 'linked', token: spacing(2) }))).toBe(false)
-    expect(inlineControl({ ...textStyleRow({ state: 'linked', token: body1 }), tokens: [] })).toBe(false)
-    expect(inlineControl(paddingRow(null))).toBe(false)
+  test('no split of a row with no select (the width of a border with no stroke tokens); a split one still joins', () => {
+    const noTokens = strokeRow({ state: 'none', nearest: null }, '1px', { tokens: [], ...sides(false) })
+    expect(controlOf(noTokens)).toBeNull()
+    expect(sidesAction(noTokens)).toBeNull()
+    expect(sidesAction({ ...noTokens, ...sides(true) })).toBe('join')
+    expect(sidesAction(paddingRow({ state: 'linked', token: spacing(2) }))).toBeNull()
+  })
+})
+
+describe('the pick in the select of a row', () => {
+  const pick = (row: InspectorRow, id: string) => {
+    const picked = pickedToken(row, id)
+    return picked === null ? null : pickEdit(row, picked, target, 360, 'e1')
+  }
+
+  test('the current item is only the token of a linked value', () => {
+    expect(currentItem(paddingRow({ state: 'linked', token: spacing(2) }))).toBe('spacing.2')
+    expect(currentItem(paddingRow({ state: 'equal', token: spacing(2) }))).toBeNull()
+    expect(currentItem(paddingRow({ state: 'none', nearest: spacing(2) }, '15px'))).toBeNull()
+    expect(currentItem(paddingRow(null))).toBeNull()
+  })
+
+  test('the token that the value is equal to gives the link edit', () => {
+    const edit = pick(paddingRow({ state: 'equal', token: spacing(2) }), 'spacing.2')
+    expect(edit?.change).toEqual({
+      kind: 'style',
+      properties: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+      before: { value: '16px', observed: true },
+      after: { value: '16px', token: { id: 'spacing.2', name: 'spacing.2', code: 2 } },
+    })
+  })
+
+  test('the nearest token gives an edit', () => {
+    const edit = pick(paddingRow({ state: 'none', nearest: spacing(2) }, '15px'), 'spacing.2')
+    expect(edit?.change).toMatchObject({ before: { value: '15px', observed: true }, after: { value: '16px' } })
+  })
+
+  test('the linked token gives no edit; a different token does', () => {
+    const row = paddingRow({ state: 'linked', token: spacing(2) })
+    expect(pickedToken(row, 'spacing.2')).toBeNull()
+    expect(pick(row, 'spacing.4')?.change).toMatchObject({ after: { value: '32px' } })
+  })
+
+  test('the same rule for a color and a text style', () => {
+    const color = paddingRow({ state: 'equal', token: primary }, '#1F4FD8', {
+      label: 'Background',
+      group: 'color',
+      properties: ['background-color'],
+      tokens: [primary, secondary],
+    })
+    expect(pick(color, primary.id)?.change).toMatchObject({ after: { token: { id: primary.id } } })
+    expect(pickedToken({ ...color, state: { state: 'linked', token: primary } }, primary.id)).toBeNull()
+    expect(pick(textStyleRow({ state: 'equal', token: body1 }), body1.id)?.change.kind).toBe('textStyle')
+    expect(pickedToken(textStyleRow({ state: 'linked', token: body1 }), body1.id)).toBeNull()
+  })
+
+  test('no token for no id or an id that is not a token of the row', () => {
+    const row = paddingRow({ state: 'equal', token: spacing(2) })
+    expect(pickedToken(row, null)).toBeNull()
+    expect(pickedToken(row, 'palette.primary.main')).toBeNull()
+  })
+})
+
+// The item "None" of a spacing, a radius and a shadow: the value goes to zero
+// with no token, and a zero row (`empty`) takes a token from `0px`.
+describe('None in the select of a row', () => {
+  const zero: Token = { ...spacing(0), id: 'spacing.0', name: 'spacing.0', value: '0px' }
+  const empty = paddingRow({ state: 'empty', token: null }, '0px', { missing: false })
+  const shadowToken: Token = {
+    id: 'shadows.1',
+    group: 'shadow',
+    name: 'shadows.1',
+    value: '0px 1px 2px 0px rgba(16, 24, 40, 0.05)',
+    cssVar: '--mui-shadows-1',
+    code: 1,
+  }
+  const shadowRow = paddingRow({ state: 'linked', token: shadowToken }, 'rgba(16, 24, 40, 0.05) 0px 1px 2px 0px', {
+    label: 'Shadow',
+    group: 'shadow',
+    properties: ['box-shadow'],
+    tokens: [shadowToken],
+  })
+
+  test('a spacing, a radius and a shadow have "None" first; a color, a width and a text style have none', () => {
+    const linked = paddingRow({ state: 'linked', token: spacing(2) })
+    expect(selectItems(linked).map((item) => item.value)).toEqual([noneItem, 'spacing.1', 'spacing.2', 'spacing.4'])
+    expect(selectItems(linked)[0].token).toBeNull()
+    expect(hasNone({ ...linked, group: 'radius' })).toBe(true)
+    expect(hasNone(shadowRow)).toBe(true)
+    expect(hasNone(strokeRow({ state: 'linked', token: stroke(1) }))).toBe(false)
+    expect(hasNone(textStyleRow({ state: 'linked', token: body1 }))).toBe(false)
+    expect(hasNone({ ...linked, group: 'color', tokens: [primary] })).toBe(false)
+  })
+
+  test('a token of the value zero takes the place of "None"', () => {
+    const row = paddingRow({ state: 'linked', token: spacing(2) }, '16px', { tokens: [zero, ...steps] })
+    expect(hasNone(row)).toBe(false)
+    expect(selectItems(row).map((item) => item.value)).toEqual(['spacing.0', 'spacing.1', 'spacing.2', 'spacing.4'])
+    // A pick of the zero token gives a token, which the agent writes.
+    expect(pickEdit(row, pickedToken(row, 'spacing.0')!, target, 360, 'e1')?.change).toMatchObject({
+      after: { value: '0px', token: { id: 'spacing.0' } },
+    })
+    // On a zero row the zero token is the current item: no edit.
+    const zeroRow = paddingRow({ state: 'empty', token: zero }, '0px', { missing: false, tokens: [zero, ...steps] })
+    expect(currentItem(zeroRow)).toBe('spacing.0')
+    expect(pickedToken(zeroRow, 'spacing.0')).toBeNull()
+    expect(pickedToken(zeroRow, noneItem)).toBeNull()
+  })
+
+  test('"None" gives a style edit to 0px with no token; a shadow goes to none', () => {
+    const row = paddingRow({ state: 'linked', token: spacing(2) })
+    expect(pickedToken(row, noneItem)).toBe('none')
+    expect(pickEdit(row, 'none', target, 360, 'e1')).toEqual({
+      id: 'e1',
+      target,
+      width: 360,
+      change: {
+        kind: 'style',
+        properties: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+        before: { value: '16px', token: { id: 'spacing.2', name: 'spacing.2', code: 2 } },
+        after: { value: '0px' },
+      },
+    })
+    expect(noneEdit(paddingRow({ state: 'none', nearest: spacing(2) }, '15px', { media: '(min-width: 600px)' }), target, 360, 'e2')?.change).toEqual({
+      kind: 'style',
+      properties: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+      before: { value: '15px', observed: true },
+      after: { value: '0px' },
+      media: '(min-width: 600px)',
+    })
+    expect(noneEdit(shadowRow, target, 360, 'e3')?.change).toMatchObject({
+      properties: ['box-shadow'],
+      before: { value: shadowToken.value, token: { id: 'shadows.1' } },
+      after: { value: 'none' },
+    })
+  })
+
+  test('"None" on a radius row', () => {
+    const radius = paddingRow({ state: 'equal', token: spacing(1) }, '8px', {
+      label: 'Radius',
+      group: 'radius',
+      properties: ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
+      tokens: [{ ...spacing(1), id: 'shape.radius', group: 'radius' }],
+    })
+    expect(pickedToken(radius, noneItem)).toBe('none')
+    expect(noneEdit(radius, target, 360, 'e1')?.change).toEqual({
+      kind: 'style',
+      properties: radius.properties,
+      before: { value: '8px', observed: true },
+      after: { value: '0px' },
+    })
+  })
+
+  test('"None" on a zero value is no change; no "None" edit on a negative value, a row with no state, or a group with no "None"', () => {
+    expect(currentItem(empty)).toBe(noneItem)
+    expect(pickedToken(empty, noneItem)).toBeNull()
+    expect(noneEdit(paddingRow({ state: 'linked', token: spacing(2), negative: true }, '-16px'), target, 360)).toBeNull()
+    expect(noneEdit(paddingRow(null), target, 360)).toBeNull()
+    expect(noneEdit(strokeRow({ state: 'linked', token: stroke(1) }), target, 360)).toBeNull()
+    expect(pickedToken(strokeRow({ state: 'linked', token: stroke(1) }), noneItem)).toBeNull()
+  })
+
+  test('a token on a zero row gives a style edit from 0px, observed', () => {
+    const picked = pickedToken(empty, 'spacing.1')
+    expect(picked).toEqual(spacing(1))
+    expect(pickEdit(empty, picked!, target, 360, 'e1')?.change).toEqual({
+      kind: 'style',
+      properties: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+      before: { value: '0px', observed: true },
+      after: { value: '8px', token: { id: 'spacing.1', name: 'spacing.1', code: 1 } },
+    })
+  })
+
+  test('a zero row with a zero token: a token and then the zero token again leave no edit', () => {
+    const zeroRow = paddingRow({ state: 'empty', token: zero }, '0px', { missing: false, tokens: [zero, ...steps] })
+    const first = pickEdit(zeroRow, pickedToken(zeroRow, 'spacing.2')!, target, 360, 'e1')!
+    // The zero row is at its zero token: `before` has it, as a linked row.
+    expect(first.change).toMatchObject({
+      before: { value: '0px', token: { id: 'spacing.0' } },
+      after: { value: '16px', token: { id: 'spacing.2' } },
+    })
+    const added = addEdit([], first)
+    // The preview shows the token of the first edit: the row is linked now.
+    const previewed = paddingRow({ state: 'linked', token: spacing(2) }, '16px', { tokens: [zero, ...steps] })
+    const back = pickEdit(previewed, pickedToken(previewed, 'spacing.0')!, target, 360, 'e2')!
+    expect(addEdit(added, back)).toEqual([])
+    // A zero token with no unit: `before` and `after` have its text.
+    const bare: Token = { ...zero, value: '0' }
+    const bareRow = paddingRow({ state: 'empty', token: bare }, '0px', { missing: false, tokens: [bare, ...steps] })
+    const bareAdded = addEdit([], pickEdit(bareRow, spacing(1), target, 360, 'e3')!)
+    const bareBack = paddingRow({ state: 'linked', token: spacing(1) }, '8px', { tokens: [bare, ...steps] })
+    expect(addEdit(bareAdded, pickEdit(bareBack, bare, target, 360, 'e4')!)).toEqual([])
+  })
+
+  test('a token on a gap of `normal` gives a style edit from 0px, observed', () => {
+    // The inspector gives a gap of `normal` the value `0px` (`zeroRow`).
+    const gap = paddingRow({ state: 'empty', token: null }, '0px', { label: 'Gap', missing: false, properties: ['row-gap', 'column-gap'] })
+    expect(pickEdit(gap, pickedToken(gap, 'spacing.2')!, target, 360, 'e2')?.change).toEqual({
+      kind: 'style',
+      properties: ['row-gap', 'column-gap'],
+      before: { value: '0px', observed: true },
+      after: { value: '16px', token: { id: 'spacing.2', name: 'spacing.2', code: 2 } },
+    })
+  })
+
+  test('a zero row says "None" in its value line and its select', () => {
+    expect(valueSummary(empty)).toEqual({ main: 'None', hint: null, linked: false, empty: true, title: 'None: 0px' })
+    expect(selectLabel(empty)).toBe('Padding: None: 0px')
+    expect(controlOf(empty)).toBe('spacing')
+  })
+
+  test('the merge: "None" over an earlier edit keeps its before; back to zero from zero goes out', () => {
+    const row = paddingRow({ state: 'equal', token: spacing(2) })
+    const first = addEdit([], pickEdit(row, spacing(4), target, 360, 'e1')!)
+    // The preview shows the token of the first edit: the row is linked now.
+    const previewed = paddingRow({ state: 'linked', token: spacing(4) }, '32px')
+    const none = addEdit(first, pickEdit(previewed, 'none', target, 360, 'e2')!)
+    expect(none.map((item) => item.edit.change)).toEqual([
+      {
+        kind: 'style',
+        properties: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+        before: { value: '16px', observed: true },
+        after: { value: '0px' },
+      },
+    ])
+    // A padding added to a zero row, then "None" again: no edit is left.
+    const added = addEdit([], pickEdit(empty, spacing(1), target, 360, 'e3')!)
+    const back = paddingRow({ state: 'linked', token: spacing(1) }, '8px')
+    expect(addEdit(added, pickEdit(back, 'none', target, 360, 'e4')!)).toEqual([])
   })
 })
 
@@ -408,6 +663,59 @@ describe('styleEdit', () => {
   })
 })
 
+describe('styleEdit of a border', () => {
+  test('the width of four sides, linked from a value equal to a token', () => {
+    const edit = styleEdit(strokeRow({ state: 'equal', token: stroke(1) }), stroke(1), target, 390, 'e1')
+    expect(edit?.change).toEqual({
+      kind: 'style',
+      properties: ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+      before: { value: '1px', observed: true },
+      after: { value: '1px', token: { id: 'stroke.1', name: 'stroke.1', code: 'stroke-1' } },
+    })
+  })
+
+  test('the width of one side, from a linked token to a different one', () => {
+    const row = strokeRow({ state: 'linked', token: stroke(1) }, '1px', {
+      label: 'Width bottom',
+      properties: ['border-bottom-width'],
+    })
+    expect(styleEdit(row, stroke(2), target, 390, 'e1')?.change).toEqual({
+      kind: 'style',
+      properties: ['border-bottom-width'],
+      before: { value: '1px', token: { id: 'stroke.1', name: 'stroke.1', code: 'stroke-1' } },
+      after: { value: '2px', token: { id: 'stroke.2', name: 'stroke.2', code: 'stroke-2' } },
+    })
+  })
+
+  test('the color of four sides and of one side', () => {
+    const color = (properties: string[], label: string): InspectorRow => ({
+      label,
+      value: '#1F4FD8',
+      group: 'color',
+      state: { state: 'linked', token: primary },
+      swatch: 'rgb(31, 79, 216)',
+      missing: false,
+      properties,
+      tokens: [primary, secondary],
+    })
+    const all = ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color']
+    expect(styleEdit(color(all, 'Color'), secondary, target, 390, 'e1')?.change).toEqual({
+      kind: 'style',
+      properties: all,
+      before: { value: '#1F4FD8', token: { id: primary.id, name: primary.name, code: primary.code } },
+      after: { value: '#6941C6', token: { id: secondary.id, name: secondary.name, code: secondary.code } },
+    })
+    expect(styleEdit(color(['border-left-color'], 'Color left'), secondary, target, 390, 'e2')?.change).toMatchObject({
+      properties: ['border-left-color'],
+      after: { value: '#6941C6' },
+    })
+  })
+
+  test('no edit with a token of a different group', () => {
+    expect(styleEdit(strokeRow({ state: 'linked', token: stroke(1) }), spacing(1), target, 390)).toBeNull()
+  })
+})
+
 describe('textStyleEdit', () => {
   test('a linked text style: before has its token, after has the new style', () => {
     const edit = textStyleEdit(textStyleRow({ state: 'linked', token: body1 }), button, target, 390, 'e1')
@@ -500,10 +808,28 @@ describe('rowAction', () => {
     expect(rowAction(paddingRow({ state: 'none', nearest: spacing(1) }, '13px'))).toBe('nearest')
   })
 
+  test('the width and the color of a border have Link and Use nearest too', () => {
+    const width = strokeRow({ state: 'equal', token: stroke(1) })
+    expect(rowAction(width)).toBe('link')
+    expect(rowEdit(width, stroke(1), target, 360, 'e1')?.change).toMatchObject({
+      kind: 'style',
+      after: { value: '1px', token: { id: 'stroke.1' } },
+    })
+    expect(rowAction(strokeRow({ state: 'none', nearest: stroke(2) }, '3px'))).toBe('nearest')
+    const color = paddingRow({ state: 'none', nearest: primary }, '#1F4FD9', {
+      label: 'Color',
+      group: 'color',
+      properties: ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
+      tokens: [primary],
+    })
+    expect(rowAction(color)).toBe('nearest')
+  })
+
   test('none for a linked value, no nearest token, a negative value, or a layout value', () => {
     expect(rowAction(paddingRow({ state: 'linked', token: spacing(2) }))).toBeNull()
     expect(rowAction(paddingRow({ state: 'none', nearest: null }, '13px'))).toBeNull()
     expect(rowAction(paddingRow({ state: 'equal', token: spacing(2), negative: true }, '-16px'))).toBeNull()
+    expect(rowAction(paddingRow({ state: 'empty', token: null }, '0px', { missing: false }))).toBeNull()
     expect(rowAction(paddingRow(null))).toBeNull()
   })
 })

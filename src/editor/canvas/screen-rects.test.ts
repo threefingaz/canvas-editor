@@ -78,12 +78,17 @@ describe('measured', () => {
     expect(measured(remove('e2', cardLoc))).toBe(true)
   })
 
-  test('a comment on the screen, an options item, a stale edit and an edit with a reply get none', () => {
+  test('a comment on the screen, an options item and a stale edit get none', () => {
     expect(measured(comment('e1', null))).toBe(false)
     expect(measured(item('e2', cardLoc, { kind: 'options', count: 3, note: '' }))).toBe(false)
     expect(measured({ ...remove('e3', cardLoc), stale: true })).toBe(false)
+  })
+
+  test('an item on an element with a reply of the agent gets its mark, a stale one none', () => {
     const replied = remove('e4', cardLoc)
-    expect(measured({ edit: { ...replied.edit, reply: { status: 'unclear', text: 'Which one?' } } })).toBe(false)
+    const reply = { status: 'unclear', text: 'Which one?' } as const
+    expect(measured({ edit: { ...replied.edit, reply } })).toBe(true)
+    expect(measured({ edit: { ...replied.edit, reply }, stale: true })).toBe(false)
   })
 })
 

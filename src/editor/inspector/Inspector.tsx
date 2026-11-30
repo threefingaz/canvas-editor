@@ -10,7 +10,17 @@ import {
   MagnetIcon,
   SquaresFourIcon,
 } from '@phosphor-icons/react'
-import { Fragment, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  startTransition,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { library, screens, type ScreenEntry } from 'virtual:canvas-screens'
 import type { Edit, Target } from '../../requests/format.ts'
 import { messageOf } from '../../tokens/format.ts'
@@ -59,16 +69,17 @@ import {
 import { Changes } from './Changes.tsx'
 import {
   controlOf,
-  inlineControl,
   isLayoutProperty,
   layoutEdit,
+  pickEdit,
   rowAction,
   rowEdit,
+  sidesAction,
   textEdit,
   textEditable,
 } from './edit.ts'
 import { LayoutControl, type Axes } from './LayoutControls.tsx'
-import { inspectorModel, type InspectorRow, type InspectorSection, type SectionTitle, type SidesKey } from './model.ts'
+import { inspectorModel, type InspectorRow, type InspectorSection, type SidesKey } from './model.ts'
 import { isTab, type Tab } from './tabs.ts'
 import { TokenControl } from './TokenControl.tsx'
 import { ValueRow } from './ValueRow.tsx'
@@ -76,10 +87,11 @@ import { ValueRow } from './ValueRow.tsx'
 // The column at the right of the editor, with three tabs (`tabs.ts`). Design:
 // for the selected element, its type, its component, its parents, its place
 // in the screen file, and its style values with the state of each, with the
-// full height of the column. A value of the sections in `editable` has a
-// control that gives a token to the value, a "Link" or "Use nearest" action
-// when it has no token link, and a row of four equal sides can be split into
-// one row for each side. The Layout section has a segmented control for the
+// full height of the column. A value with a state and a token of its group,
+// in each section but Layout, has a select that gives a token to the value
+// (`controlOf`), a "Link" or "Use nearest" action when it has no token link,
+// and a row of four equal sides with a select can be split into one row for
+// each side (`sidesAction`). The Layout section has a segmented control for the
 // direction, the wrap, the alignment and the justification of a flex or grid
 // container. The Content section changes the text of an element whose place
 // gives one text. With nothing selected, Design says so. Changes: the listed
@@ -102,9 +114,6 @@ import { ValueRow } from './ValueRow.tsx'
 // in Changes and fits its frame (`onOpenScreen`). With the Preview switch on, the editor does
 // not render the column (`App.tsx`), and an error of the token file shows at
 // the top of the canvas.
-
-// The sections whose values have a control.
-const editable: ReadonlySet<SectionTitle> = new Set(['Color', 'Elevation', 'Typography', 'Spacing', 'Corners'])
 
 // Builds an edit from the target and the width of the frame.
 type Build = (target: Target, width: number) => Edit | null
@@ -336,12 +345,17 @@ function stylesOf(node: Element): ReadResult {
 // and the preview writes its rules there). The end of a transition counts
 // too: the computed value of a property with a transition (the fill of a
 // Button) reaches the new value only at the end.
+//
+// The new count renders in a transition of React: the reading of the styles
+// and the rows of the sections render in tasks of their own, not in the task
+// of the click whose edit the preview wrote (a large stylesheet makes the
+// reading cost some milliseconds).
 function useStyleChanges(node: Element): number {
   const [count, increase] = useReducer((value: number) => value + 1, 0)
   useEffect(() => {
     const frameWindow = frameWindowOf(node.ownerDocument)
     if (!frameWindow) return
-    const observer = new frameWindow.MutationObserver(() => increase())
+    const observer = new frameWindow.MutationObserver(() => startTransition(() => increase()))
     observer.observe(node, { attributes: true, attributeFilter: ['class', 'style', editAttribute] })
     const head = node.ownerDocument.head
     if (head) observer.observe(head, { childList: true, subtree: true, characterData: true })
@@ -375,6 +389,14 @@ function useTextChanges(node: Element) {
   }, [node])
 }
 
+// The reason why the screen takes no edit (`editBlock`), or null. A text or
+// null: the view renders again only when it changes, not at each edit of the
+// screen, thus an edit does not render the rows of the sections.
+function useEditBlock(screenId: string): string | null {
+  const get = () => editBlock(edits.get(screenId))
+  return useSyncExternalStore(edits.subscribe, get, get)
+}
+
 function ElementView({ selected }: { selected: Selected }) {
   // The element is read from the location of the selection, not from the
   // node: an element that renders no node of its own shares its node with an
@@ -400,7 +422,6 @@ function ElementView({ selected }: { selected: Selected }) {
   useTextChanges(selected.node)
   const texts = nodes.map((node) => ownTextNode(node)?.nodeValue ?? null)
   const text = textEditable(texts) ? texts[0] : null
-  const items = useScreenEdits(selected.screenId)
   // The rows of four sides that the user split; they stay split while the
   // element is selected.
   const [split, setSplit] = useState<ReadonlySet<SidesKey>>(() => new Set())
@@ -413,7 +434,7 @@ function ElementView({ selected }: { selected: Selected }) {
     })
 
   // An open `keep` of the screen: the element takes no edit.
-  const blocked = editBlock(items)
+  const blocked = useEditBlock(selected.screenId)
   const onEdit = site && blocked === null ? applyFor(selected, site) : null
 
   const selectParent = (parent: Fiber) => {
@@ -556,24 +577,22 @@ function StylesView({ node, changes, onEdit, split, onSplit, content }: StylesPr
                   if (section.title === 'Layout') {
                     return <LayoutRow key={row.label} row={row} section={section} onEdit={onEdit} />
                   }
-                  const edit = onEdit && editable.has(section.title) ? onEdit : null
-                  const control =
-                    edit && controlOf(row) ? (
-                      <TokenControl
-                        row={row}
-                        onPick={(token) => edit((target, width) => rowEdit(row, token, target, width))}
-                      />
-                    ) : undefined
-                  const inline = control !== undefined && inlineControl(row)
+                  // Each section but Layout takes the edits of its tokens.
                   return (
                     <ValueRow
                       key={row.label}
                       row={row}
-                      value={inline ? control : undefined}
-                      control={inline ? undefined : control}
+                      value={
+                        onEdit && controlOf(row) ? (
+                          <TokenControl
+                            row={row}
+                            onPick={(pick) => onEdit((target, width) => pickEdit(row, pick, target, width))}
+                          />
+                        ) : undefined
+                      }
                       actions={
-                        edit && (rowAction(row) !== null || row.sides) ? (
-                          <RowActions row={row} onEdit={edit} onSplit={onSplit} />
+                        onEdit && (rowAction(row) !== null || sidesAction(row) !== null) ? (
+                          <RowActions row={row} onEdit={onEdit} onSplit={onSplit} />
                         ) : undefined
                       }
                     />
@@ -624,7 +643,8 @@ function RowActions({ row, onEdit, onSplit }: { row: InspectorRow; onEdit: Apply
   const action = rowAction(row)
   const state = row.state
   const nearest = state?.state === 'none' ? state.nearest : null
-  const sides = row.sides
+  const sidesKind = sidesAction(row)
+  const sides = sidesKind === null ? undefined : row.sides
   return (
     <>
       {action === 'link' && state?.state === 'equal' && (
@@ -652,12 +672,12 @@ function RowActions({ row, onEdit, onSplit }: { row: InspectorRow; onEdit: Apply
         </Button>
       )}
       {sides && (
-        <span data-row-action={sides.split ? 'join' : 'split'}>
+        <span data-row-action={sidesKind}>
           <PanelIconButton
-            label={sides.split ? 'One value for all sides' : 'One value for each side'}
+            label={sidesKind === 'join' ? 'One value for all sides' : 'One value for each side'}
             onClick={() => onSplit(sides.key)}
           >
-            {sides.split ? <ArrowsInCardinalIcon /> : <ArrowsOutCardinalIcon />}
+            {sidesKind === 'join' ? <ArrowsInCardinalIcon /> : <ArrowsOutCardinalIcon />}
           </PanelIconButton>
         </span>
       )}

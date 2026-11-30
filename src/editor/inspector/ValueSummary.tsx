@@ -18,10 +18,16 @@ export function ValueSummaryView({ row }: { row: InspectorRow }) {
   const summary = valueSummary(row)
   const { hint } = summary
   const tone = hint?.tone === 'attention' ? 'text-[color:var(--attention)]' : 'text-[color:var(--muted-foreground)]'
+  // A zero value (`empty`) shows "None" or its zero token in the muted tone:
+  // it is no value.
+  const main =
+    summary.empty
+      ? 'font-normal text-[color:var(--muted-foreground)]'
+      : `text-[color:var(--foreground)] ${summary.linked ? 'font-medium' : 'font-mono text-[11px] font-normal'}`
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5" title={summary.title}>
       {row.swatch && <Swatch color={row.swatch} size="size-3.5" />}
-      <span className={`min-w-0 truncate text-[color:var(--foreground)] ${summary.linked ? 'font-medium' : 'font-mono text-[11px] font-normal'}`}>
+      <span className={`min-w-0 truncate ${main}`}>
         {summary.main}
       </span>
       {summary.linked && (

@@ -1,53 +1,51 @@
 import { describe, expect, test } from 'vitest'
 import type { Token } from '../../tokens/format.ts'
-import type { DeclarationsLike, RuleLike } from './declarations.ts'
+import type { RuleLike } from './declarations.ts'
 import { matchValue } from './match.ts'
-import { readStyles, styleProperties } from './read-styles.ts'
-
-// A plain object in place of a `CSSStyleDeclaration`. A name in `important`
-// has the priority `important`.
-function declarations(values: Record<string, string>, important: string[] = []): DeclarationsLike {
-  return {
-    getPropertyValue: (name) => values[name] ?? '',
-    getPropertyPriority: (name) => (important.includes(name) && values[name] ? 'important' : ''),
-  }
-}
-
-// A plain object whose constructor has the name of a CSS rule class, as a
-// rule of a frame document has.
-function cssRule(name: string, fields: RuleLike): RuleLike {
-  const named = { [name]: class {} }[name]
-  return Object.assign(new named(), fields)
-}
-
-function styleRule(selectorText: string, values: Record<string, string>, important?: string[]): RuleLike {
-  return cssRule('CSSStyleRule', { selectorText, style: declarations(values, important) })
-}
+import { passHolds, readStyles, styleProperties, stylePass } from './read-styles.ts'
+import { cssRule, declarations, styleRule } from './rule-fixtures.ts'
 
 type Sheet = { disabled?: boolean; media?: { mediaText: string }; cssRules?: RuleLike[]; unreadable?: boolean }
 
+// The computed values of each node of `frameNode`.
+const computedOf = new WeakMap<object, Record<string, string>>()
+
 // A node of a frame document with the members that `readStyles` reads. The
-// node has the classes in `classes` and the id `id`; it matches a selector of
-// ids and classes (`#a.b.c`) when it has each of them. The frame is 1440px
-// wide. `children` are its child nodes: a text is a text node, `null` an
-// element.
+// node has the classes in `classes` (also in its attribute `class`), the id
+// `id` and the tag `tag` (`div` when none); it matches `*`, and a selector of
+// a tag, ids and classes (`div#a.b.c`) when it has each of them. The frame is 1440px
+// wide, or `frame.width`. `children` are its child nodes: a text is a text
+// node, `null` an element. A node with a `parent` is in the document of its
+// parent (with the sheets and the frame of that document). Each call of
+// `matches` adds one to `calls.matches`, and each call of `matchMedia` and
+// `CSS.supports` one to `calls.media` and `calls.supports`.
 function frameNode(options: {
   classes: string[]
   id?: string
+  tag?: string
+  frame?: { width: number }
   sheets: Sheet[]
   computed?: Record<string, string>
   inline?: Record<string, string>
   inlineImportant?: string[]
   parent?: Element
   children?: (string | null)[]
+  calls?: { matches: number; media?: number; supports?: number }
 }) {
+  const calls = options.calls
   const window = {
-    getComputedStyle: () => declarations(options.computed ?? {}),
+    getComputedStyle: (element: object) => declarations(computedOf.get(element) ?? {}),
     matchMedia: (query: string) => {
+      if (calls) calls.media = (calls.media ?? 0) + 1
       const minWidth = /min-width:\s*(\d+)px/.exec(query)
-      return { matches: minWidth ? 1440 >= Number(minWidth[1]) : query !== 'print' }
+      return { matches: minWidth ? (options.frame?.width ?? 1440) >= Number(minWidth[1]) : query !== 'print' }
     },
-    CSS: { supports: (condition: string) => condition !== '(display: nothing)' },
+    CSS: {
+      supports: (condition: string) => {
+        if (calls) calls.supports = (calls.supports ?? 0) + 1
+        return condition !== '(display: nothing)'
+      },
+    },
   }
   const styleSheets = options.sheets.map((sheet) => ({
     disabled: sheet.disabled ?? false,
@@ -57,12 +55,24 @@ function frameNode(options: {
       return sheet.cssRules ?? []
     },
   }))
+  const tag = options.tag ?? 'div'
   const node = {
-    ownerDocument: { defaultView: window, styleSheets },
+    ownerDocument: options.parent?.ownerDocument ?? { defaultView: window, styleSheets },
+    id: options.id ?? '',
+    localName: tag,
+    getAttribute: (name: string) => {
+      if (name === 'id') return options.id ?? null
+      return name === 'class' && options.classes.length > 0 ? options.classes.join(' ') : null
+    },
     matches: (selector: string) => {
+      if (options.calls) options.calls.matches += 1
       if (selector.includes('::') || selector.includes(',')) throw new Error('SyntaxError')
-      const names = selector.match(/[.#][\w-]+/g) ?? []
-      if (names.join('') !== selector) return false
+      if (selector === '*') return true
+      // An escaped character is a part of the name (`.md\\:p-4`).
+      const compound = /^([a-z]+)?((?:[.#](?:[\w-]|\\.)+)*)$/.exec(selector)
+      if (!compound || selector === '') return false
+      if (compound[1] !== undefined && compound[1] !== tag) return false
+      const names = (compound[2].match(/[.#](?:[\w-]|\\.)+/g) ?? []).map((name) => name.replace(/\\(.)/g, '$1'))
       return names.every((name) => (name[0] === '#' ? name.slice(1) === options.id : options.classes.includes(name.slice(1))))
     },
     style: options.inline ? declarations(options.inline, options.inlineImportant) : undefined,
@@ -71,6 +81,7 @@ function frameNode(options: {
       child === null ? { nodeType: 1, textContent: 'inner' } : { nodeType: 3, textContent: child },
     ),
   }
+  computedOf.set(node, options.computed ?? {})
   return node as unknown as Element
 }
 
@@ -411,6 +422,293 @@ describe('readStyles', () => {
       declared: ['var(--mui-palette-text-primary)'],
       source: { inline: false },
     })
+  })
+
+  test('reads the rules of the tag and of "any" too, and a class from the attribute', () => {
+    const node = frameNode({
+      classes: ['md:p-4'],
+      tag: 'li',
+      sheets: [
+        {
+          cssRules: [
+            styleRule('*', { 'padding-top': '1px' }),
+            styleRule('li', { 'padding-right': '2px' }),
+            styleRule('span', { 'padding-right': '20px' }),
+            styleRule('.md\\:p-4', { 'padding-bottom': '3px' }),
+            styleRule('div', { 'padding-left': '40px' }),
+          ],
+        },
+      ],
+    })
+    const values = readStyles(node).values
+    expect(values['padding-top'].declared).toEqual(['1px'])
+    expect(values['padding-right'].declared).toEqual(['2px'])
+    expect(values['padding-bottom'].declared).toEqual(['3px'])
+    expect(values['padding-left'].declared).toEqual([])
+  })
+
+  test('tests only the rules of the buckets of the element, not each rule of the sheet', () => {
+    const others = [
+      ...Array.from({ length: 60 }, (_, index) => styleRule(`.other-${index}`, { color: '#000' })),
+      ...Array.from({ length: 30 }, (_, index) => styleRule(`#other-${index}`, { color: '#000' })),
+      ...Array.from({ length: 30 }, () => styleRule('span', { color: '#000' })),
+    ]
+    const calls = { matches: 0 }
+    const node = frameNode({
+      classes: ['card'],
+      id: 'main',
+      tag: 'li',
+      calls,
+      sheets: [
+        {
+          cssRules: [
+            ...others,
+            styleRule('.card', { 'padding-top': '1px' }),
+            styleRule('#main', { 'padding-right': '2px' }),
+            styleRule('li', { 'padding-bottom': '3px' }),
+            styleRule('*', { 'padding-left': '4px' }),
+          ],
+        },
+      ],
+    })
+    const values = readStyles(node).values
+    expect(['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].map((property) => values[property as 'padding-top'].declared)).toEqual([
+      ['1px'],
+      ['2px'],
+      ['3px'],
+      ['4px'],
+    ])
+    // The buckets of `.card`, `#main`, `li` and "any" hold one rule each.
+    expect(calls.matches).toBe(4)
+  })
+
+  test('the members of a form that its controls hide are read through the element class of the window', () => {
+    const node = frameNode({
+      classes: ['form'],
+      id: 'signup',
+      tag: 'form',
+      sheets: [{ cssRules: [styleRule('#signup', { 'padding-top': '8px' }), styleRule('.form', { 'padding-left': '4px' })] }],
+    })
+    const own = node as unknown as Record<string, unknown>
+    const matches = own.matches as (selector: string) => boolean
+    const attributes: Record<string, string> = { id: 'signup', class: 'form' }
+    class FrameElement {
+      get localName() {
+        return 'form'
+      }
+      getAttribute(name: string) {
+        return attributes[name] ?? null
+      }
+      matches(selector: string) {
+        return matches(selector)
+      }
+    }
+    const window = (node.ownerDocument as unknown as { defaultView: Record<string, unknown> }).defaultView
+    window.Element = FrameElement
+    // Controls named `id`, `getAttribute`, `localName` and `matches`.
+    const control = { tagName: 'INPUT' }
+    Object.assign(own, { id: control, getAttribute: control, localName: control, matches: control })
+    const values = readStyles(node).values
+    expect(values['padding-top'].declared).toEqual(['8px'])
+    expect(values['padding-left'].declared).toEqual(['4px'])
+  })
+
+  test('a stylesheet with a new rule gives its rule at the next reading', () => {
+    const cssRules = [styleRule('.box', { color: '#111' })]
+    const node = frameNode({ classes: ['box'], sheets: [{ cssRules }] })
+    expect(readStyles(node).values.color.declared).toEqual(['#111'])
+    cssRules.push(styleRule('.box', { color: '#222' }))
+    expect(readStyles(node).values.color.declared).toEqual(['#222'])
+    cssRules.splice(1, 1)
+    expect(readStyles(node).values.color.declared).toEqual(['#111'])
+  })
+
+  test('the rules of an import sheet that loads later count at the next reading', () => {
+    const imported: RuleLike[] = []
+    const importRule = cssRule('CSSImportRule', { media: { mediaText: '' }, styleSheet: { cssRules: imported } })
+    const node = frameNode({ classes: ['box'], sheets: [{ cssRules: [importRule, styleRule('.other', { color: '#000' })] }] })
+    expect(readStyles(node).values.color.declared).toEqual([])
+    imported.push(styleRule('.box', { color: '#333' }))
+    expect(readStyles(node).values.color.declared).toEqual(['#333'])
+  })
+
+  test('a media rule that does not hold at one reading and holds at the next gives its rules at the next', () => {
+    const frame = { width: 600 }
+    const node = frameNode({
+      classes: ['stack'],
+      frame,
+      sheets: [
+        {
+          cssRules: [
+            styleRule('.stack', { 'padding-left': '8px' }),
+            cssRule('CSSMediaRule', { media: { mediaText: '(min-width: 900px)' }, cssRules: [styleRule('.stack', { 'padding-left': '32px' })] }),
+          ],
+        },
+      ],
+    })
+    expect(readStyles(node).values['padding-left'].declared).toEqual(['8px'])
+    frame.width = 1200
+    expect(readStyles(node).values['padding-left']).toMatchObject({ declared: ['32px'], source: { media: '(min-width: 900px)' } })
+    frame.width = 600
+    expect(readStyles(node).values['padding-left'].declared).toEqual(['8px'])
+  })
+
+  test('a pass reads the sources of a shared parent one time', () => {
+    const sheets = [
+      {
+        cssRules: [
+          styleRule('.card', { color: '#111', 'font-size': '14px' }),
+          styleRule('.title', { 'font-weight': '700' }),
+          styleRule('.text', { 'padding-left': '8px' }),
+          cssRule('CSSMediaRule', { media: { mediaText: '(min-width: 900px)' }, cssRules: [styleRule('.text', { 'padding-left': '16px' })] }),
+        ],
+      },
+    ]
+    const parentCalls = { matches: 0 }
+    const card = frameNode({ classes: ['card'], sheets, calls: parentCalls })
+    const title = frameNode({ classes: ['title'], parent: card, sheets })
+    const text = frameNode({ classes: ['text'], parent: card, sheets })
+
+    // With no pass, each call reads the parent again.
+    const alone = [readStyles(title), readStyles(text)]
+    const unshared = parentCalls.matches
+    expect(unshared).toBeGreaterThan(0)
+
+    parentCalls.matches = 0
+    const pass = stylePass(card.ownerDocument)
+    const shared = [readStyles(title, pass), readStyles(text, pass)]
+    expect(parentCalls.matches).toBe(unshared / 2)
+    // A third element of the pass reads the parent no more.
+    readStyles(card, pass)
+    expect(parentCalls.matches).toBe(unshared / 2)
+
+    // The result is the same with and with no pass.
+    const values = (styles: ReturnType<typeof readStyles>) => ({ values: styles.values, textStyle: { ...styles.textStyle, matches: null } })
+    expect(shared.map(values)).toEqual(alone.map(values))
+    expect(shared[0].values.color).toMatchObject({ declared: ['#111'], inherited: true })
+    expect(shared[1].values['padding-left']).toMatchObject({ declared: ['16px'], source: { media: '(min-width: 900px)' } })
+  })
+
+  test('a pass is for one document: an element of a different document is an error', () => {
+    const first = frameNode({ classes: ['box'], sheets: [{ cssRules: [styleRule('.box', { color: '#111' })] }] })
+    const second = frameNode({ classes: ['box'], sheets: [{ cssRules: [styleRule('.box', { color: '#222' })] }] })
+    const pass = stylePass(first.ownerDocument)
+    expect(readStyles(first, pass).values.color.declared).toEqual(['#111'])
+    expect(() => readStyles(second, pass)).toThrow('a different document')
+    expect(() => stylePass({ defaultView: null } as unknown as Document)).toThrow('has no window')
+  })
+
+  test('a pass tests each media query and each group rule one time', () => {
+    const sheets: Sheet[] = [
+      {
+        cssRules: [
+          cssRule('CSSMediaRule', {
+            media: { mediaText: '(min-width: 900px)' },
+            cssRules: [styleRule('.a', { 'padding-left': '8px' }), styleRule('.b', { 'padding-left': '16px' })],
+          }),
+          cssRule('CSSSupportsRule', {
+            conditionText: '(display: grid)',
+            cssRules: [styleRule('.a', { 'padding-top': '1px' }), styleRule('.b', { 'padding-top': '2px' })],
+          }),
+        ],
+      },
+    ]
+    const calls = { matches: 0, media: 0, supports: 0 }
+    const parent = frameNode({ classes: [], sheets, calls })
+    const a = frameNode({ classes: ['a'], sheets, parent })
+    const b = frameNode({ classes: ['b'], sheets, parent })
+    const pass = stylePass(parent.ownerDocument)
+    expect(readStyles(a, pass).values['padding-left'].declared).toEqual(['8px'])
+    expect(readStyles(b, pass).values['padding-left'].declared).toEqual(['16px'])
+    expect(readStyles(b, pass).values['padding-top'].declared).toEqual(['2px'])
+    expect(calls.media).toBe(1)
+    expect(calls.supports).toBe(1)
+    // With no pass, each call tests them again.
+    readStyles(a)
+    readStyles(b)
+    expect(calls.media).toBe(3)
+    expect(calls.supports).toBe(3)
+  })
+
+  test('a pass holds while its document does not change what it read', () => {
+    const rules = [styleRule('.box', { color: '#111' })]
+    const frame = { width: 1440 }
+    const sheets: Sheet[] = [
+      { cssRules: rules },
+      { cssRules: [cssRule('CSSMediaRule', { media: { mediaText: '(min-width: 900px)' }, cssRules: [styleRule('.box', { color: '#222' })] })] },
+    ]
+    const node = frameNode({ classes: ['box'], frame, sheets })
+    const pass = stylePass(node.ownerDocument)
+    // A pass that read nothing holds.
+    expect(passHolds(pass)).toBe(true)
+    expect(readStyles(node, pass).values.color.declared).toEqual(['#222'])
+    expect(passHolds(pass)).toBe(true)
+
+    // A new rule in a sheet: the pass no longer holds, and a new pass reads it.
+    rules.push(styleRule('.box', { 'padding-left': '8px' }))
+    expect(passHolds(pass)).toBe(false)
+    const next = stylePass(node.ownerDocument)
+    expect(readStyles(node, next).values['padding-left'].declared).toEqual(['8px'])
+    expect(passHolds(next)).toBe(true)
+    // The new pass made the index of the sheet again: the old pass still
+    // does not hold, although the sheet is as the new index took it.
+    expect(passHolds(pass)).toBe(false)
+
+    // A media query whose result changed (a narrower frame).
+    frame.width = 600
+    expect(passHolds(next)).toBe(false)
+  })
+
+  test('a pass of a disabled sheet, or of a frame that is gone, no longer holds', () => {
+    const sheets: Sheet[] = [{ cssRules: [styleRule('.box', { color: '#111' })] }]
+    const node = frameNode({ classes: ['box'], sheets })
+    const pass = stylePass(node.ownerDocument)
+    readStyles(node, pass)
+    const document = node.ownerDocument as unknown as { styleSheets: { disabled: boolean }[]; defaultView: unknown }
+    document.styleSheets[0].disabled = true
+    expect(passHolds(pass)).toBe(false)
+    document.styleSheets[0].disabled = false
+    expect(passHolds(pass)).toBe(true)
+    document.defaultView = null
+    expect(passHolds(pass)).toBe(false)
+  })
+
+  test('a pass no longer holds when the media list of a stylesheet changes', () => {
+    // A sheet for print does not apply at the start of the pass; its media
+    // list then changes to one that applies.
+    const sheets: Sheet[] = [{ cssRules: [] }, { media: { mediaText: 'print' }, cssRules: [styleRule('.box', { color: '#111' })] }]
+    const node = frameNode({ classes: ['box'], sheets })
+    const pass = stylePass(node.ownerDocument)
+    expect(readStyles(node, pass).values.color.declared).toEqual([])
+    expect(passHolds(pass)).toBe(true)
+    const document = node.ownerDocument as unknown as { styleSheets: { media: { mediaText: string } }[] }
+    document.styleSheets[1].media.mediaText = 'all'
+    expect(passHolds(pass)).toBe(false)
+  })
+
+  test('a pass no longer holds when a stylesheet is added, removed or replaced', () => {
+    const node = frameNode({ classes: ['box'], sheets: [{ cssRules: [styleRule('.box', { color: '#111' })] }, { cssRules: [] }] })
+    const document = node.ownerDocument as unknown as { styleSheets: object[] }
+    const sheets = document.styleSheets
+    const [first, second] = sheets
+    const read = () => {
+      const pass = stylePass(node.ownerDocument)
+      readStyles(node, pass)
+      expect(passHolds(pass)).toBe(true)
+      return pass
+    }
+    const added = read()
+    sheets.push({ disabled: false, media: { mediaText: '' }, cssRules: [] })
+    expect(passHolds(added)).toBe(false)
+    sheets.pop()
+    const removed = read()
+    sheets.splice(1, 1)
+    expect(passHolds(removed)).toBe(false)
+    sheets.push(second)
+    const replaced = read()
+    // A new text of a style element gives a new stylesheet object.
+    sheets[0] = { ...first }
+    expect(passHolds(replaced)).toBe(false)
   })
 
   test('own text: a text node with more than white space', () => {

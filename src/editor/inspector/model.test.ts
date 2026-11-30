@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest'
 import type { TextStyle, Token } from '../../tokens/format.ts'
 import { styleProperties, type ElementStyles, type StyleProperty } from '../tokens/read-styles.ts'
 import { screenIssues } from '../issues/model.ts'
-import { colorText, groupTokens, inspectorModel, type InspectorModel } from './model.ts'
+import { addEdit } from '../edits/model.ts'
+import { controlOf, pickEdit, pickedToken, valueSummary } from './edit.ts'
+import { colorText, groupTokens, inspectorModel, zeroToken, type InspectorModel, type InspectorRow } from './model.ts'
 
 const font = 'system-ui, sans-serif'
 
@@ -66,6 +68,9 @@ const body1: Token = {
   code: 'body1',
   selector: '.MuiTypography-body1',
 }
+
+const hairline: Token = { id: 'stroke.1', group: 'stroke', name: 'stroke.1', value: '1px', cssVar: '--stroke-1', code: 'stroke-1' }
+const thick: Token = { id: 'stroke.2', group: 'stroke', name: 'stroke.2', value: '2px', cssVar: '--stroke-2', code: 'stroke-2' }
 
 const tokens = [primary, textPrimary, spacing(2), spacing(1), spacing(4), radius, shadow, body1]
 const spacingSteps = [spacing(1), spacing(2), spacing(4)]
@@ -157,6 +162,16 @@ function labels(model: InspectorModel, title: string) {
   return section(model, title)?.rows.map((row) => row.label)
 }
 
+// The rows of a section with a value: a zero spacing or radius (`empty`) is
+// left out, for the tests where it is not the point.
+function valueRows(model: InspectorModel, title: string): InspectorRow[] {
+  return (section(model, title)?.rows ?? []).filter((row) => row.state?.state !== 'empty')
+}
+
+function valueLabels(model: InspectorModel, title: string) {
+  return valueRows(model, title).map((row) => row.label)
+}
+
 describe('inspectorModel', () => {
   // The level `connected` of a library (`levelOf` in `tools/pack.ts`): the
   // token file has no token. No value has a token control or counts as a
@@ -221,7 +236,7 @@ describe('inspectorModel', () => {
     const padding = { 'padding-top': '16px', 'padding-right': '16px', 'padding-bottom': '16px', 'padding-left': '16px' }
     const declared = Object.fromEntries(Object.keys(padding).map((key) => [key, ['calc(2 * var(--mui-spacing, 8px))']]))
     const model = inspectorModel(styles({ computed: padding, declared }), tokens)
-    expect(section(model, 'Spacing')?.rows).toEqual([
+    expect(valueRows(model, 'Spacing')).toEqual([
       {
         label: 'Padding',
         value: '16px',
@@ -239,7 +254,7 @@ describe('inspectorModel', () => {
     const padding = { 'padding-top': '16px', 'padding-right': '16px', 'padding-bottom': '16px', 'padding-left': '16px' }
     const declared = Object.fromEntries(Object.keys(padding).map((key) => [key, ['calc(2 * var(--mui-spacing, 8px))']]))
     const model = inspectorModel(styles({ computed: padding, declared }), tokens, new Set(['Padding']))
-    const rows = section(model, 'Spacing')?.rows ?? []
+    const rows = valueRows(model, 'Spacing') ?? []
     expect(rows.map((row) => row.label)).toEqual(['Padding top', 'Padding right', 'Padding bottom', 'Padding left'])
     expect(rows.map((row) => row.properties)).toEqual(paddingProperties.map((name) => [name]))
     expect(rows.map((row) => row.state)).toEqual(rows.map(() => ({ state: 'linked', token: spacing(2) })))
@@ -258,21 +273,21 @@ describe('inspectorModel', () => {
       'border-bottom-left-radius': '8px',
     }
     const joined = inspectorModel(styles({ computed }), tokens, new Set(['Padding']))
-    expect(labels(joined, 'Spacing')).toEqual(['Margin'])
-    expect(section(joined, 'Spacing')?.rows[0].sides).toEqual({ key: 'Margin', split: false })
-    expect(section(joined, 'Corners')?.rows[0].sides).toEqual({ key: 'Radius', split: false })
+    expect(valueLabels(joined, 'Spacing')).toEqual(['Margin'])
+    expect(valueRows(joined, 'Spacing')[0].sides).toEqual({ key: 'Margin', split: false })
+    expect(valueRows(joined, 'Corners')[0].sides).toEqual({ key: 'Radius', split: false })
     const split = inspectorModel(styles({ computed }), tokens, new Set(['Margin', 'Radius']))
-    expect(labels(split, 'Spacing')).toEqual(['Margin top', 'Margin right', 'Margin bottom', 'Margin left'])
-    expect(labels(split, 'Corners')).toEqual([
+    expect(valueLabels(split, 'Spacing')).toEqual(['Margin top', 'Margin right', 'Margin bottom', 'Margin left'])
+    expect(valueLabels(split, 'Corners')).toEqual([
       'Radius top left',
       'Radius top right',
       'Radius bottom right',
       'Radius bottom left',
     ])
-    expect(section(split, 'Corners')?.rows.map((row) => row.properties.length)).toEqual([1, 1, 1, 1])
+    expect(valueRows(split, 'Corners').map((row) => row.properties.length)).toEqual([1, 1, 1, 1])
   })
 
-  test('sides with different values have no split mark; the gap and the stroke widths have none', () => {
+  test('sides with different values have no split mark; the gap and the stroke color have none', () => {
     const model = inspectorModel(
       styles({
         computed: {
@@ -291,8 +306,38 @@ describe('inspectorModel', () => {
       tokens,
       new Set(['Padding']),
     )
-    expect(section(model, 'Spacing')?.rows.every((row) => row.sides === undefined)).toBe(true)
-    expect(section(model, 'Stroke')?.rows.every((row) => row.sides === undefined)).toBe(true)
+    expect(valueRows(model, 'Spacing').every((row) => row.sides === undefined)).toBe(true)
+    expect(section(model, 'Stroke')?.rows.map((row) => [row.label, row.sides])).toEqual([
+      ['Width', { key: 'Width', split: false }],
+      ['Color', undefined],
+    ])
+  })
+
+  test('four equal border widths can be split into one row for each side, as padding', () => {
+    const computed = {
+      'border-top-width': '1px',
+      'border-right-width': '1px',
+      'border-bottom-width': '1px',
+      'border-left-width': '1px',
+    }
+    const all = [...tokens, hairline, thick]
+    const joined = inspectorModel(styles({ computed }), all)
+    expect(section(joined, 'Stroke')?.rows[0]).toMatchObject({
+      label: 'Width',
+      state: { state: 'equal', token: hairline },
+      tokens: [hairline, thick],
+      missing: true,
+      sides: { key: 'Width', split: false },
+    })
+    const split = inspectorModel(styles({ computed }), all, new Set(['Width']))
+    const rows = section(split, 'Stroke')?.rows ?? []
+    expect(rows.map((row) => row.label)).toEqual(['Width top', 'Width right', 'Width bottom', 'Width left', 'Color'])
+    expect(rows.slice(0, 4).map((row) => row.properties)).toEqual(
+      ['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-width`]),
+    )
+    expect(rows.map((row) => row.sides)).toEqual([{ key: 'Width', split: true }, undefined, undefined, undefined, undefined])
+    // A split of the width leaves the padding and the color as they are.
+    expect(section(inspectorModel(styles({ computed }), all, new Set(['Padding'])), 'Stroke')?.rows[0].label).toBe('Width')
   })
 
   test('different padding values give four rows', () => {
@@ -302,8 +347,8 @@ describe('inspectorModel', () => {
       }),
       tokens,
     )
-    expect(labels(model, 'Spacing')).toEqual(['Padding top', 'Padding right', 'Padding bottom', 'Padding left'])
-    expect(section(model, 'Spacing')?.rows.map((row) => row.properties)).toEqual(paddingProperties.map((name) => [name]))
+    expect(valueLabels(model, 'Spacing')).toEqual(['Padding top', 'Padding right', 'Padding bottom', 'Padding left'])
+    expect(valueRows(model, 'Spacing').map((row) => row.properties)).toEqual(paddingProperties.map((name) => [name]))
   })
 
   test('a row has the media condition of its winning declaration', () => {
@@ -311,9 +356,9 @@ describe('inspectorModel', () => {
     const declared = Object.fromEntries(Object.keys(padding).map((key) => [key, ['calc(2 * var(--mui-spacing))']]))
     const media = Object.fromEntries(Object.keys(padding).map((key) => [key, '(min-width: 600px)']))
     const model = inspectorModel(styles({ computed: padding, declared, media }), tokens)
-    expect(section(model, 'Spacing')?.rows[0].media).toBe('(min-width: 600px)')
+    expect(valueRows(model, 'Spacing')[0].media).toBe('(min-width: 600px)')
     const plain = inspectorModel(styles({ computed: padding, declared }), tokens)
-    expect(section(plain, 'Spacing')?.rows[0]).not.toHaveProperty('media')
+    expect(valueRows(plain, 'Spacing')[0]).not.toHaveProperty('media')
   })
 
   test('equal values with different states are not one row', () => {
@@ -324,22 +369,23 @@ describe('inspectorModel', () => {
       }),
       tokens,
     )
-    const rows = section(model, 'Spacing')?.rows ?? []
+    const rows = valueRows(model, 'Spacing') ?? []
     expect(rows.map((row) => row.label)).toEqual(['Padding top', 'Padding right', 'Padding bottom', 'Padding left'])
     expect(rows.map((row) => row.state?.state)).toEqual(['linked', 'equal', 'equal', 'equal'])
   })
 
   test('a value with no state is left out: zero, transparent, no shadow', () => {
     const model = inspectorModel(styles({ computed: { 'margin-top': '16px' } }), tokens)
-    expect(labels(model, 'Spacing')).toEqual(['Margin top'])
+    expect(valueLabels(model, 'Spacing')).toEqual(['Margin top'])
     expect(section(model, 'Color')).toBeUndefined()
     expect(section(model, 'Elevation')).toBeUndefined()
   })
 
-  test('a section with no values is left out', () => {
+  test('a section with no values is left out; a zero spacing and radius stay', () => {
     const model = inspectorModel(styles(), tokens)
-    expect(model.sections.map((entry) => entry.title)).toEqual(['Layout'])
+    expect(model.sections.map((entry) => entry.title)).toEqual(['Spacing', 'Corners', 'Layout'])
     expect(model.noToken).toBe(0)
+    expect(inspectorModel(styles(), []).sections.map((entry) => entry.title)).toEqual(['Layout'])
   })
 
   test('the text color and the text style show only for an element with text of its own', () => {
@@ -417,7 +463,7 @@ describe('inspectorModel', () => {
 
   test('the gap is one row when the row gap and the column gap are equal', () => {
     const one = inspectorModel(styles({ computed: { 'row-gap': '16px', 'column-gap': '16px' } }), tokens)
-    expect(section(one, 'Spacing')?.rows).toEqual([
+    expect(valueRows(one, 'Spacing')).toEqual([
       {
         label: 'Gap',
         value: '16px',
@@ -429,7 +475,7 @@ describe('inspectorModel', () => {
       },
     ])
     const two = inspectorModel(styles({ computed: { 'row-gap': '16px', 'column-gap': '32px' } }), tokens)
-    expect(labels(two, 'Spacing')).toEqual(['Row gap', 'Column gap'])
+    expect(valueLabels(two, 'Spacing')).toEqual(['Row gap', 'Column gap'])
   })
 
   test('the corners, the shadow and the fill', () => {
@@ -470,8 +516,8 @@ describe('inspectorModel', () => {
         tokens: [shadow],
       },
     ])
-    expect(labels(model, 'Corners')).toEqual(['Radius top left', 'Radius top right'])
-    expect(section(model, 'Corners')?.rows.map((row) => row.properties)).toEqual([
+    expect(valueLabels(model, 'Corners')).toEqual(['Radius top left', 'Radius top right'])
+    expect(valueRows(model, 'Corners').map((row) => row.properties)).toEqual([
       ['border-top-left-radius'],
       ['border-top-right-radius'],
     ])
@@ -521,20 +567,22 @@ describe('inspectorModel', () => {
       tokens,
     )
     expect(model.noToken).toBe(3)
-    const margin = section(model, 'Spacing')?.rows.find((row) => row.label === 'Margin top')
+    const margin = valueRows(model, 'Spacing').find((row) => row.label === 'Margin top')
     expect(margin?.state).toEqual({ state: 'none', nearest: spacing(2) })
   })
 
   test('with no tokens, each value has no token and no nearest token, and is not counted', () => {
     const model = inspectorModel(styles({ computed: { 'margin-top': '16px' } }), [])
-    expect(section(model, 'Spacing')?.rows[0].state).toEqual({ state: 'none', nearest: null })
+    expect(valueRows(model, 'Spacing')[0].state).toEqual({ state: 'none', nearest: null })
     expect(model.noToken).toBe(0)
   })
 
   test('a margin declared auto has no row', () => {
     const margin = { 'margin-left': '120px', 'margin-right': '120px' }
     const model = inspectorModel(styles({ computed: margin, declared: { 'margin-left': ['auto'], 'margin-right': ['auto'] } }), tokens)
-    expect(section(model, 'Spacing')).toBeUndefined()
+    // The zero sides stay; the sides declared auto have no row.
+    expect(labels(model, 'Spacing')).toEqual(['Padding', 'Margin top', 'Margin bottom'])
+    expect(valueRows(model, 'Spacing')).toEqual([])
   })
 
   test('a negative margin is linked by its negative factor', () => {
@@ -542,8 +590,217 @@ describe('inspectorModel', () => {
       styles({ computed: { 'margin-top': '-16px' }, declared: { 'margin-top': ['calc(-2 * var(--mui-spacing, 8px))'] } }),
       tokens,
     )
-    expect(section(model, 'Spacing')?.rows[0].state).toEqual({ state: 'linked', token: spacing(2), negative: true })
+    expect(valueRows(model, 'Spacing')[0].state).toEqual({ state: 'linked', token: spacing(2), negative: true })
     expect(model.noToken).toBe(0)
+  })
+})
+
+// A zero padding, margin, radius, and the zero gap of a flex or grid
+// container, stay as a row with the state `empty`: the user can add a spacing
+// where none is. It is not a value with no token.
+describe('inspectorModel: zero rows', () => {
+  const target = { file: 'screens/a.tsx', line: 1, column: 1, tag: 'Box', origin: 'library' as const, element: 'div', copies: 1, label: '' }
+
+  test('a zero padding, margin and radius are one row each, empty, not missing and not counted', () => {
+    const model = inspectorModel(styles(), tokens)
+    expect(section(model, 'Spacing')?.rows).toEqual([
+      {
+        label: 'Padding',
+        value: '0px',
+        group: 'spacing',
+        state: { state: 'empty', token: null },
+        missing: false,
+        properties: paddingProperties,
+        tokens: spacingSteps,
+        sides: { key: 'Padding', split: false },
+      },
+      expect.objectContaining({ label: 'Margin', value: '0px', state: { state: 'empty', token: null }, missing: false }),
+    ])
+    expect(section(model, 'Corners')?.rows).toEqual([
+      expect.objectContaining({ label: 'Radius', value: '0px', state: { state: 'empty', token: null }, tokens: [radius] }),
+    ])
+    expect(model.noToken).toBe(0)
+    const rows = model.sections.flatMap((entry) => entry.rows)
+    expect(rows.filter((row) => row.group !== null).every((row) => controlOf(row) === row.group)).toBe(true)
+    expect(valueSummary(rows[0])).toEqual({ main: 'None', hint: null, linked: false, empty: true, title: 'None: 0px' })
+  })
+
+  test('a zero side among sides with a value is a row of its own', () => {
+    const model = inspectorModel(styles({ computed: { 'padding-top': '16px' } }), tokens)
+    expect(labels(model, 'Spacing')).toEqual(['Padding top', 'Padding right', 'Padding bottom', 'Padding left', 'Margin'])
+    expect(section(model, 'Spacing')?.rows.map((row) => row.state?.state)).toEqual(['equal', 'empty', 'empty', 'empty', 'empty'])
+    expect(model.noToken).toBe(1)
+  })
+
+  test('a gap of zero or normal has a row only in a flex or grid container', () => {
+    expect(labels(inspectorModel(styles(), tokens), 'Spacing')).toEqual(['Padding', 'Margin'])
+    for (const display of ['flex', 'inline-flex', 'grid']) {
+      const model = inspectorModel(styles({ computed: { display } }), tokens)
+      expect(section(model, 'Spacing')?.rows.at(-1)).toEqual({
+        label: 'Gap',
+        value: '0px',
+        group: 'spacing',
+        state: { state: 'empty', token: null },
+        missing: false,
+        properties: ['row-gap', 'column-gap'],
+        tokens: spacingSteps,
+      })
+    }
+    // A gap of `normal` counts as zero: one row with a gap of 0px.
+    const mixed = inspectorModel(styles({ computed: { display: 'flex', 'column-gap': '0px' } }), tokens)
+    expect(section(mixed, 'Spacing')?.rows.at(-1)).toMatchObject({ label: 'Gap', value: '0px', properties: ['row-gap', 'column-gap'] })
+    const one = inspectorModel(styles({ computed: { display: 'flex', 'column-gap': '16px' } }), tokens)
+    expect(labels(one, 'Spacing')).toEqual(['Padding', 'Margin', 'Row gap', 'Column gap'])
+    expect(section(one, 'Spacing')?.rows.at(-2)?.state).toEqual({ state: 'empty', token: null })
+  })
+
+  test('a group with a token of the value zero shows that token in the place of None', () => {
+    const zero: Token = { ...spacing(0), id: 'spacing.0', name: 'spacing.0', value: '0px' }
+    const noShadow: Token = { id: 'shadows.0', group: 'shadow', name: 'shadows.0', value: 'none', cssVar: '--mui-shadows-0', code: 0 }
+    expect(zeroToken('spacing', [...tokens, zero])).toEqual(zero)
+    expect(zeroToken('shadow', [...tokens, noShadow])).toEqual(noShadow)
+    expect(zeroToken('spacing', tokens)).toBeNull()
+    // A zero with no unit is a zero too. A length in rem is not read: the
+    // token entry gives lengths in px (`tokensFromCss` turns rem into px).
+    expect(zeroToken('spacing', [...tokens, { ...zero, value: '0' }])?.value).toBe('0')
+    expect(zeroToken('radius', [...tokens, { ...zero, id: 'shape.0', group: 'radius', value: '0rem' }])).toBeNull()
+    const model = inspectorModel(styles(), [...tokens, zero])
+    const padding = section(model, 'Spacing')?.rows[0]
+    expect(padding?.state).toEqual({ state: 'empty', token: zero })
+    expect(padding?.tokens[0]).toEqual(zero)
+    expect(padding?.missing).toBe(false)
+    expect(valueSummary(padding!)).toMatchObject({ main: 'spacing.0', hint: null, linked: false, empty: true })
+    // The radius has no zero token: "None".
+    expect(section(model, 'Corners')?.rows[0].state).toEqual({ state: 'empty', token: null })
+  })
+
+  test('a zero padding that declares the variable of the zero token: a token and back leave no edit', () => {
+    const zero: Token = { id: 'space.0', group: 'spacing', name: 'space.0', value: '0px', cssVar: '--space-0', code: 'space-0' }
+    const declared = Object.fromEntries(paddingProperties.map((property) => [property, ['var(--space-0)']]))
+    const model = inspectorModel(styles({ declared }), [...tokens, zero])
+    const padding = section(model, 'Spacing')?.rows[0]
+    expect(padding?.state).toEqual({ state: 'empty', token: zero })
+    const first = pickEdit(padding!, pickedToken(padding!, 'spacing.2')!, target, 360, 'e1')!
+    expect(first.change).toMatchObject({ before: { value: '0px', token: { id: 'space.0' } } })
+    // The preview shows the token of the first edit.
+    const previewed = inspectorModel(styles({ computed: Object.fromEntries(paddingProperties.map((property) => [property, '16px'])), declared }), [...tokens, zero])
+    const row = section(previewed, 'Spacing')!.rows[0]
+    const back = pickEdit(row, pickedToken(row, 'space.0')!, target, 360, 'e2')!
+    expect(addEdit(addEdit([], first), back)).toEqual([])
+  })
+
+  test('a zero value gives no issue, also from the inline style', () => {
+    const inline = Object.fromEntries(paddingProperties.map((property) => [property, ['0']]))
+    const model = inspectorModel(
+      styles({ computed: { display: 'flex' }, declared: inline, inline: paddingProperties as StyleProperty[] }),
+      tokens,
+    )
+    const rows = model.sections.flatMap((entry) => entry.rows)
+    const padding = rows.find((row) => row.label === 'Padding')
+    expect(padding).toMatchObject({ state: { state: 'empty' }, inline: true })
+    // The Display row is not inline: the issues are of the zero rows only.
+    expect(screenIssues([{ target, rows, links: [], set: true }], null, null)).toEqual([])
+  })
+})
+
+// The rule of the controls (`controlOf`), over each token group and each
+// section: a row with a state and one token or more of its group has a
+// select; the only rows with a mark and no control are a negative value and a
+// group with no tokens, and their title says why.
+describe('a control for each value that can take a token', () => {
+  const computed = {
+    'background-color': 'rgb(31, 79, 216)',
+    color: 'rgb(16, 24, 40)',
+    'border-top-width': '3px',
+    'border-right-width': '3px',
+    'border-bottom-width': '3px',
+    'border-left-width': '3px',
+    'border-top-color': 'rgb(16, 24, 40)',
+    'border-right-color': 'rgb(16, 24, 40)',
+    'border-bottom-color': 'rgb(16, 24, 40)',
+    'border-left-color': 'rgb(16, 24, 40)',
+    'box-shadow': 'rgba(16, 24, 40, 0.05) 0px 1px 2px 0px',
+    'padding-top': '13px',
+    'padding-right': '13px',
+    'padding-bottom': '13px',
+    'padding-left': '13px',
+    'margin-top': '8px',
+    'margin-right': '8px',
+    'margin-bottom': '8px',
+    'margin-left': '8px',
+    'row-gap': '16px',
+    'column-gap': '16px',
+    'border-top-left-radius': '6px',
+    'border-top-right-radius': '6px',
+    'border-bottom-right-radius': '6px',
+    'border-bottom-left-radius': '6px',
+    display: 'flex',
+  }
+  const tokenRows = (model: InspectorModel) =>
+    model.sections.filter((entry) => entry.title !== 'Layout').flatMap((entry) => entry.rows)
+  const groupsOf = (rows: readonly InspectorRow[]) => new Set(rows.map((row) => row.group))
+
+  test('with tokens of each group, each row of each section has a select of its group', () => {
+    const model = inspectorModel(styles({ ownText: true, computed, text: { fontSize: '15px' } }), [
+      ...tokens,
+      hairline,
+      thick,
+    ])
+    const rows = tokenRows(model)
+    expect(model.sections.map((entry) => entry.title)).toEqual([
+      'Color',
+      'Stroke',
+      'Elevation',
+      'Typography',
+      'Spacing',
+      'Corners',
+      'Layout',
+    ])
+    expect(groupsOf(rows)).toEqual(new Set(['color', 'stroke', 'shadow', 'textStyle', 'spacing', 'radius']))
+    expect(rows.map((row) => [row.label, controlOf(row)])).toEqual([
+      ['Fill', 'color'],
+      ['Text', 'color'],
+      ['Width', 'stroke'],
+      ['Color', 'color'],
+      ['Shadow', 'shadow'],
+      ['Text style', 'textStyle'],
+      ['Padding', 'spacing'],
+      ['Margin', 'spacing'],
+      ['Gap', 'spacing'],
+      ['Radius', 'radius'],
+    ])
+  })
+
+  test('a group with one token has a select', () => {
+    const model = inspectorModel(styles({ computed }), [primary, spacing(2), radius, shadow, hairline])
+    const rows = tokenRows(model)
+    expect(rows.map((row) => row.label)).toEqual(['Fill', 'Width', 'Color', 'Shadow', 'Padding', 'Margin', 'Gap', 'Radius'])
+    expect(rows.every((row) => row.tokens.length === 1 || row.group === 'textStyle')).toBe(true)
+    expect(rows.every((row) => controlOf(row) === row.group)).toBe(true)
+  })
+
+  test('read-only with a mark: only a negative value and a group with no tokens, each with its reason', () => {
+    const negative = {
+      ...computed,
+      'margin-top': '-8px',
+      'margin-right': '-8px',
+      'margin-bottom': '-8px',
+      'margin-left': '-8px',
+    }
+    // No stroke tokens: the width of the border has no select.
+    const model = inspectorModel(styles({ ownText: true, computed: negative }), tokens)
+    const rows = tokenRows(model)
+    const readOnly = rows.filter((row) => controlOf(row) === null)
+    expect(readOnly.map((row) => row.label)).toEqual(['Width', 'Margin'])
+    for (const row of rows) {
+      const why = row.state?.negative === true || row.tokens.length === 0
+      expect([row.label, controlOf(row) === null]).toEqual([row.label, why])
+    }
+    const [width, margin] = readOnly
+    expect(valueSummary(width).hint).toEqual({ mark: 'none', text: 'no token', tone: 'muted' })
+    expect(valueSummary(width).title).toBe('3px. The token file has no tokens of this kind')
+    expect(valueSummary(margin).hint?.tone).toBe('attention')
+    expect(valueSummary(margin).title).toMatch(/A negative value has no token control/)
   })
 })
 
@@ -629,7 +886,7 @@ describe('inspectorModel: local overrides', () => {
       styles({ computed: padding16, declared: paddingDeclared, inline: ['padding-left'] }),
       tokens,
     )
-    expect(section(model, 'Spacing')?.rows).toMatchObject([{ label: 'Padding', inline: true }])
+    expect(valueRows(model, 'Spacing')).toMatchObject([{ label: 'Padding', inline: true }])
   })
 
   test('the text style row is inline when a part is in the inline style of the element', () => {

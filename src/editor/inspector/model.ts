@@ -1,6 +1,6 @@
 import type { TextStyle, Token, TokenGroup } from '../../tokens/format.ts'
 import { corners, sides, type Side } from '../tokens/declarations.ts'
-import { matchTextStyle, matchValue, type ValueGroup, type ValueState } from '../tokens/match.ts'
+import { emptyValue, matchTextStyle, matchValue, type ValueGroup, type ValueState } from '../tokens/match.ts'
 import { parseColor, parseLength } from '../tokens/normalize.ts'
 import type { ElementStyles, StyleProperty, StyleValue } from '../tokens/read-styles.ts'
 
@@ -9,24 +9,39 @@ import type { ElementStyles, StyleProperty, StyleValue } from '../tokens/read-st
 //
 // A row has a label, the value as the inspector shows it, and the state of the
 // value. A value with no state (a transparent color, a zero length, no
-// shadow) is left out, and a section with no rows is left out. The four sides
-// of a box (padding, margin, border, corners) give one row when the four
-// values and their states are equal, else one row for each side.
+// shadow) is left out, and a section with no rows is left out, with one
+// exception: a zero padding, margin, radius, and the zero gap of a flex or
+// grid container stay as a row with the state `empty` (`zeroRow`), thus the
+// user can add a spacing where none is. The four sides of a box (padding,
+// margin, border, corners) give one row when the four values and their states
+// are equal, else one row for each side.
 //
-// A row of four equal sides (padding, margin, corners) can be split into one
-// row for each side, thus each side gets its own control: `split` names the
-// rows that the user split.
+// A row of four equal sides (padding, margin, the width of a border, corners)
+// can be split into one row for each side, thus each side gets its own
+// control: `split` names the rows that the user split.
 //
 // The text color and the text style show only for an element with text of
 // its own: each element inherits them, thus a box of other elements would
 // show the values of its parent again.
 
 // The rows of four sides that the user can split into one row for each side.
-export type SidesKey = 'Padding' | 'Margin' | 'Radius'
+// The color of a border has rows only for the sides with a border, thus it
+// has no split.
+export type SidesKey = 'Padding' | 'Margin' | 'Width' | 'Radius'
 
 export type FourSides = { key: SidesKey; split: boolean }
 
 export type SectionTitle = 'Color' | 'Stroke' | 'Elevation' | 'Typography' | 'Spacing' | 'Corners' | 'Layout'
+
+// The state of a zero padding, margin, radius or gap (`zeroRow`): no
+// spacing. It is not a value with no token: it is not `missing`, not counted,
+// and gives no issue. `token` is the token of the group whose value is zero
+// (`zeroToken`), when the group has one: the row and the select show it in the
+// place of "None".
+export type EmptyState = { state: 'empty'; token: Token | null; negative?: never }
+
+// The state of a row: the state of its value (`matchValue`), or `empty`.
+export type RowState = ValueState | EmptyState
 
 export type InspectorRow = {
   label: string
@@ -34,7 +49,7 @@ export type InspectorRow = {
   // The token group of the value; null for a layout value, which has no
   // tokens and no state.
   group: TokenGroup | null
-  state: ValueState | null
+  state: RowState | null
   // The computed color for the swatch of a color value.
   swatch?: string
   // The CSS longhand properties of the row: four for one row of four equal
@@ -81,23 +96,32 @@ export function colorText(computed: string): string {
   return `#${hex.toUpperCase()}${alpha < 100 ? ` ${alpha}%` : ''}`
 }
 
-function stateToken(state: ValueState): Token | null {
+function stateToken(state: RowState): Token | null {
   return state.state === 'none' ? state.nearest : state.token
 }
 
-function sameState(a: ValueState | null, b: ValueState | null) {
+function sameState(a: RowState | null, b: RowState | null) {
   if (a === null || b === null) return a === b
   return a.state === b.state && stateToken(a)?.id === stateToken(b)?.id && a.negative === b.negative
 }
 
 // `tokens` are the tokens of the group.
-function isMissing(state: ValueState | null, tokens: readonly Token[]): boolean {
-  if (state === null || state.state === 'linked') return false
+function isMissing(state: RowState | null, tokens: readonly Token[]): boolean {
+  if (state === null || state.state === 'linked' || state.state === 'empty') return false
   return tokens.length > 0
 }
 
-// The groups whose tokens are lengths: their steps go from small to large.
+// The groups whose tokens are lengths: their lists go from small to large,
+// and the list of a select shows the value of each token.
 const lengthGroups: ReadonlySet<TokenGroup> = new Set(['spacing', 'radius', 'stroke'])
+
+export function isLengthGroup(group: TokenGroup): boolean {
+  return lengthGroups.has(group)
+}
+
+// The value of a zero length: of a row at zero (`zeroRow`), and `after` of the
+// item "None" of a spacing or a radius (`noneEdit`).
+export const zeroLength = '0px'
 
 // The tokens of a group in a fixed sequence: a length group from the smallest
 // to the largest value, any other group (color, shadow, text style) in the
@@ -105,12 +129,18 @@ const lengthGroups: ReadonlySet<TokenGroup> = new Set(['spacing', 'radius', 'str
 // to the end.
 export function groupTokens(group: TokenGroup, tokens: readonly Token[]): Token[] {
   const list = tokens.filter((token) => token.group === group)
-  if (!lengthGroups.has(group)) return list
+  if (!isLengthGroup(group)) return list
   const size = (token: Token) => (typeof token.value === 'string' ? parseLength(token.value) : null) ?? Infinity
   return list
     .map((token, index) => ({ token, index, size: size(token) }))
     .sort((a, b) => a.size - b.size || a.index - b.index)
     .map((entry) => entry.token)
+}
+
+// The token of a group whose value is zero (`0px`, a shadow `none`), or null.
+// It stands in the place of "None" in the select of a row.
+export function zeroToken(group: ValueGroup, tokens: readonly Token[]): Token | null {
+  return tokens.find((token) => token.group === group && typeof token.value === 'string' && emptyValue(group, token.value)) ?? null
 }
 
 // The tokens of a group (`groupTokens`) of the token list of a model.
@@ -120,13 +150,28 @@ function isInline(value: StyleValue): boolean {
   return value.source?.inline === true && !value.inherited
 }
 
-function valueRow(label: string, property: StyleProperty, value: StyleValue, groups: Groups): InspectorRow {
+// The state `empty` of a zero length of a row that `zeroRow` keeps: a length
+// of zero, or a gap that computes to `normal` (a flex or grid container with
+// no gap). Null for a value that is not zero, a margin declared `auto` (the
+// computed value is the used length), and a group with no tokens: such a row
+// would have no control.
+function emptyState(group: ValueGroup, value: StyleValue, tokens: readonly Token[]): EmptyState | null {
+  if (tokens.length === 0 || value.declared.some((text) => text.toLowerCase() === 'auto')) return null
+  if (value.computed !== 'normal' && parseLength(value.computed) !== 0) return null
+  return { state: 'empty', token: zeroToken(group, tokens) }
+}
+
+// `zeroRow`: the row stays at zero, with the state `empty` and the value
+// `0px` (a gap of `normal` too), thus an edit from it has `before: 0px`.
+function valueRow(label: string, property: StyleProperty, value: StyleValue, groups: Groups, zeroRow = false): InspectorRow {
   const group = value.group as ValueGroup
   const tokens = groups(group)
-  const state = matchValue(group, value.computed, value.declared, tokens)
+  const matched = matchValue(group, value.computed, value.declared, tokens)
+  const empty = matched === null && zeroRow ? emptyState(group, value, tokens) : null
+  const state = empty ?? matched
   const row: InspectorRow = {
     label,
-    value: group === 'color' ? colorText(value.computed) : value.computed,
+    value: empty ? zeroLength : group === 'color' ? colorText(value.computed) : value.computed,
     group,
     state,
     missing: isMissing(state, tokens),
@@ -139,7 +184,8 @@ function valueRow(label: string, property: StyleProperty, value: StyleValue, gro
   return row
 }
 
-type Part = { label: string; property: StyleProperty; value: StyleValue }
+// `zeroRow`: the part stays as a row at zero (see `valueRow`).
+type Part = { label: string; property: StyleProperty; value: StyleValue; zeroRow?: boolean }
 
 // The rows that have a state: a value with no state is not shown.
 function withState(rows: readonly InspectorRow[]): InspectorRow[] {
@@ -161,12 +207,15 @@ function partRows(
   groups: Groups,
   fourSides?: FourSides,
 ): InspectorRow[] {
-  const rows = parts.map((part) => valueRow(part.label, part.property, part.value, groups))
+  const rows = parts.map((part) => valueRow(part.label, part.property, part.value, groups, part.zeroRow))
   const first = rows[0]
+  // The value of a part to compare: a zero row has `0px`, also for a gap of
+  // `normal`.
+  const compared = (index: number) => (rows[index].state?.state === 'empty' ? rows[index].value : parts[index].value.computed)
   const one =
     first !== undefined &&
     parts.length === total &&
-    parts.every((part) => part.value.computed === parts[0].value.computed) &&
+    rows.every((_, index) => compared(index) === compared(0)) &&
     rows.every((row) => sameState(row.state, first.state))
   if (!one) return withState(rows)
   if (fourSides?.split) return withState([{ ...first, sides: fourSides }, ...rows.slice(1)])
@@ -179,23 +228,26 @@ function partRows(
   return withState([row])
 }
 
+// `zeroRow`: the sides stay as rows at zero (padding, margin).
 function sideRows(
   label: string,
   property: (side: Side) => StyleProperty,
   styles: ElementStyles,
   groups: Groups,
   fourSides?: FourSides,
+  zeroRow = false,
 ) {
   const parts = sides.map((side) => ({
     label: `${label} ${side}`,
     property: property(side),
     value: styles.values[property(side)],
+    zeroRow,
   }))
   return partRows(label, parts, sides.length, groups, fourSides)
 }
 
-function strokeRows(styles: ElementStyles, groups: Groups): InspectorRow[] {
-  const widths = sideRows('Width', (side) => `border-${side}-width` as const, styles, groups)
+function strokeRows(styles: ElementStyles, groups: Groups, widthSides: FourSides): InspectorRow[] {
+  const widths = sideRows('Width', (side) => `border-${side}-width` as const, styles, groups, widthSides)
   // The color of a side with no border is not shown.
   const withBorder = sides.filter(
     (side) => (parseLength(styles.values[`border-${side}-width` as const].computed) ?? 0) > 0,
@@ -274,11 +326,15 @@ export function inspectorModel(
   const values = styles.values
   const groups: Groups = (group) => groupTokens(group, tokens)
   const splitOf = (key: SidesKey): FourSides => ({ key, split: split.has(key) })
+  // A gap at zero has a row only in a flex or grid container: only there a
+  // gap does something.
+  const display = values.display.computed
+  const container = display.includes('flex') || display.includes('grid')
   const gap = partRows(
     'Gap',
     [
-      { label: 'Row gap', property: 'row-gap', value: values['row-gap'] },
-      { label: 'Column gap', property: 'column-gap', value: values['column-gap'] },
+      { label: 'Row gap', property: 'row-gap', value: values['row-gap'], zeroRow: container },
+      { label: 'Column gap', property: 'column-gap', value: values['column-gap'], zeroRow: container },
     ],
     2,
     groups,
@@ -292,14 +348,14 @@ export function inspectorModel(
         ...(styles.ownText ? [valueRow('Text', 'color', values.color, groups)] : []),
       ]),
     },
-    { title: 'Stroke', rows: strokeRows(styles, groups) },
+    { title: 'Stroke', rows: strokeRows(styles, groups, splitOf('Width')) },
     { title: 'Elevation', rows: withState([valueRow('Shadow', 'box-shadow', values['box-shadow'], groups)]) },
     { title: 'Typography', rows: styles.ownText ? textStyleRows(styles, groups) : [] },
     {
       title: 'Spacing',
       rows: [
-        ...sideRows('Padding', (side) => `padding-${side}` as const, styles, groups, splitOf('Padding')),
-        ...sideRows('Margin', (side) => `margin-${side}` as const, styles, groups, splitOf('Margin')),
+        ...sideRows('Padding', (side) => `padding-${side}` as const, styles, groups, splitOf('Padding'), true),
+        ...sideRows('Margin', (side) => `margin-${side}` as const, styles, groups, splitOf('Margin'), true),
         ...gap,
       ],
     },
@@ -311,6 +367,7 @@ export function inspectorModel(
           label: `Radius ${corner.replace('-', ' ')}`,
           property: `border-${corner}-radius` as const,
           value: values[`border-${corner}-radius` as const],
+          zeroRow: true,
         })),
         corners.length,
         groups,

@@ -2,17 +2,20 @@ import { CheckIcon, ClipboardTextIcon, PaperPlaneTiltIcon, WarningCircleIcon } f
 import { useEffect, useRef, useState } from 'react'
 import { project } from 'virtual:canvas-screens'
 import { failedDelay, sentenceCopyLabels, useCopy, type CopyState } from '../copy.ts'
+import { repliedCount } from '../edits/model.ts'
 import { useEditScreens } from '../edits/store.ts'
 import { Badge, Button, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
 import { agentSentence } from './agent-sentence.ts'
 import type { AgentWayAnswer } from '../../requests/api.ts'
 import {
   agentWayOnce,
+  changesText,
   clipboardWay,
   copyLabel,
   copyStatus,
   copyText,
   idle,
+  repliedHint,
   sendLabel,
   sendStatus,
   sendText,
@@ -38,6 +41,11 @@ import {
 // "Copy for the agent" is the small button after it: it copies the sentence,
 // for an agent that the command cannot reach.
 //
+// Next to the count, a second badge in the color of attention counts the
+// changes that the agent did not apply (the items with a reply,
+// `repliedCount`): such an item has no preview, thus with no badge the
+// toolbar looks the same as for a change that is not sent yet.
+//
 // The sentence names the guide of the project relative to the folder where
 // the agent works (`project.guide` of the list of screens).
 
@@ -47,6 +55,7 @@ const copyLabels = sentenceCopyLabels(sentence)
 export function RequestsButton() {
   const screens = useEditScreens()
   const count = Object.values(screens).reduce((sum, list) => sum + list.length, 0)
+  const replied = repliedCount(screens)
   const [copy, onCopy] = useCopy(sentence)
   const [send, setSend] = useState<SendState>(idle)
   // The result of the copy that a failed send made: the send button says it
@@ -102,11 +111,21 @@ export function RequestsButton() {
     void onCopy()
   }
 
-  const changes = `${count} ${count === 1 ? 'change' : 'changes'}`
+  const changes = changesText(count, replied)
+  // The tooltip names the items with a reply after its own text.
+  const hint = replied > 0 ? ` ${repliedHint(replied)}` : ''
   const badge = (
-    <Badge className="min-w-[18px] px-1.5 tabular-nums" variant={count === 0 ? 'outline' : 'default'} data-requests-count="">
-      {count}
-    </Badge>
+    <>
+      <Badge className="min-w-[18px] px-1.5 tabular-nums" variant={count === 0 ? 'outline' : 'default'} data-requests-count="">
+        {count}
+      </Badge>
+      {replied > 0 && (
+        <Badge className="px-1.5 tabular-nums" variant="warning" data-requests-replied={replied}>
+          <WarningCircleIcon aria-hidden />
+          {replied}
+        </Badge>
+      )}
+    </>
   )
 
   if (way.way === 'clipboard') {
@@ -139,7 +158,7 @@ export function RequestsButton() {
             {badge}
           </TooltipTrigger>
           <TooltipContent className="max-w-80" side="top">
-            {count === 0 ? 'Copy for the agent: no changes to apply' : `${changes}. ${label}`}
+            {count === 0 ? 'Copy for the agent: no changes to apply' : `${changes}. ${label}${hint}`}
           </TooltipContent>
         </Tooltip>
         <span className="sr-only" data-send-agent-status="" role="status">
@@ -181,7 +200,7 @@ export function RequestsButton() {
           {badge}
         </TooltipTrigger>
         <TooltipContent className="max-w-80" side="top">
-          {count === 0 ? 'No changes to apply' : `${changes}. ${label}`}
+          {count === 0 ? 'No changes to apply' : `${changes}. ${label}${hint}`}
         </TooltipContent>
       </Tooltip>
       <span className="sr-only" data-send-agent-status="" role="status">

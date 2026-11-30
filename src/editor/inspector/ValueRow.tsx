@@ -7,17 +7,18 @@ import { ValueSummaryView } from './ValueSummary.tsx'
 // - linked: the token name and a link mark;
 // - equal: the raw value, a mark, and the token with that value;
 // - none: the raw value, a mark, and the nearest token;
+// - empty (a zero spacing or radius): "None", or the token with the value
+//   zero, in a muted tone;
 // - a layout value (no state): the raw value.
 // A value that is not linked has the attention color when the token file has
 // tokens of its kind (`missing`), else a muted color.
 //
 // `value` stands in the place of the value line, and shows the value itself
-// (the select of a color or a text style), thus the row says the value once;
+// (the select of the tokens of the row), thus the row says the value once;
 // with none, the row shows the value (`ValueSummaryView`). `control` is a
-// control that shows below the value (the step control, the layout
-// controls). `actions` are the buttons of the row ("Link", "Use nearest", the
-// split of the sides), on a line of their own, thus the control keeps its
-// width.
+// control that shows below the value (the layout controls). `actions` are
+// the buttons of the row ("Link", "Use nearest", the split of the sides), on
+// a line of their own, thus the control keeps its width.
 
 type Props = { row: InspectorRow; value?: ReactNode; control?: ReactNode; actions?: ReactNode }
 

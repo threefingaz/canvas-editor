@@ -4,7 +4,6 @@ import {
   declaredValue,
   matchingSelector,
   ruleKind,
-  walkRules,
   type DeclarationsLike,
   type DeclaredValue,
   type RuleLike,
@@ -12,6 +11,8 @@ import {
   type ValueSource,
 } from './declarations.ts'
 import { previewedStyle, previewTextStyle, type TextDeclared, type ValueGroup } from './match.ts'
+import { candidatesOf, sheetIndex, type ElementKeys, type RuleIndex, type SheetLike } from './rule-index.ts'
+import { cssSpace } from './selector-text.ts'
 
 // Reads the style values of an element of a frame document: for each property
 // that the inspector shows, the computed value and the declaration that wins.
@@ -102,49 +103,185 @@ function cssProperty(part: keyof TextStyle): string {
   return part.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
 }
 
-function mediaApplies(window: FrameWindow, mediaText: string | undefined) {
-  return !mediaText || window.matchMedia(mediaText).matches
-}
-
 // True when a group rule or an import rule applies in the frame. A container
 // query, a scope and a layer count as applying: this reading does not
-// evaluate them.
-function ruleApplies(window: FrameWindow, rule: RuleLike): boolean {
+// evaluate them. `media` tests a media query.
+function ruleApplies(window: FrameWindow, rule: RuleLike, media: (text: string | undefined) => boolean): boolean {
   const kind = ruleKind(rule)
-  if (kind === 'media' || kind === 'import') return mediaApplies(window, rule.media?.mediaText)
+  if (kind === 'media' || kind === 'import') return media(rule.media?.mediaText)
   // `CSS.supports` gives false for a condition that it cannot read.
   if (kind === 'supports' && rule.conditionText) return window.CSS.supports(rule.conditionText)
   return true
 }
 
-function matchesSelector(node: Element, selector: string) {
-  try {
-    return node.matches(selector)
-  } catch {
-    return false
+// How a reading asks an element of the frame document. A form gives its
+// controls as its own properties (a control named `id`, `getAttribute` or
+// `matches` hides the member of the element), thus a reading takes the
+// members of the element class of the frame window, when the window has one.
+// A plain object in place of a node (the tests) is asked directly.
+type ElementReader = {
+  attribute: (node: Element, name: string) => string | null
+  tag: (node: Element) => string | null
+  matches: (node: Element, selector: string) => boolean
+}
+
+function elementReader(window: FrameWindow): ElementReader {
+  const element = (window as { Element?: { prototype: Element } }).Element?.prototype
+  const localName = element ? Object.getOwnPropertyDescriptor(element, 'localName')?.get : undefined
+  const getAttribute = element?.getAttribute
+  const matches = element?.matches
+  return {
+    attribute: (node, name) => {
+      if (getAttribute) return getAttribute.call(node, name)
+      return typeof node.getAttribute === 'function' ? node.getAttribute(name) : null
+    },
+    tag: (node) => {
+      const tag: unknown = localName ? localName.call(node) : (node as { localName?: unknown }).localName
+      return typeof tag === 'string' ? tag : null
+    },
+    matches: (node, selector) => {
+      try {
+        return (matches ?? node.matches).call(node, selector)
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+// What one reading shares for each element that it reads: the index of each
+// stylesheet of the frame document that applies, in the sequence of the
+// document, whether each group rule applies, and the result of each media
+// query. The signature of each sheet is tested one time for a reading.
+// `applies` tells whether a group rule applies. `current` tells whether what
+// the reading took from the document still holds: the window, the list of the
+// stylesheets, the index of each one, and the result of each media query.
+type PassState = {
+  document: Document
+  element: ElementReader
+  indexes: () => RuleIndex[]
+  applies: (rule: RuleLike) => boolean
+  current: () => boolean
+}
+
+// A stylesheet as the reading took it: the sheet as the index reads it,
+// whether it was disabled, the text of its media list, and its index (null
+// for a sheet that does not apply or cannot be read). A new text of the media
+// list is a change: the old text is the one whose query the reading tested.
+type TakenSheet = { sheet: StyleSheet; like: SheetLike; disabled: boolean; mediaText: string; index: RuleIndex | null }
+
+function passStateOf(document: Document, window: FrameWindow): PassState {
+  let indexes: RuleIndex[] | null = null
+  let taken: TakenSheet[] = []
+  const known = new Map<RuleLike, boolean>()
+  const queries = new Map<string, boolean>()
+  const media = (text: string | undefined) => {
+    if (!text) return true
+    let value = queries.get(text)
+    if (value === undefined) {
+      value = window.matchMedia(text).matches
+      queries.set(text, value)
+    }
+    return value
+  }
+  return {
+    document,
+    element: elementReader(window),
+    indexes: () => {
+      if (indexes) return indexes
+      indexes = []
+      taken = []
+      for (const sheet of Array.from(document.styleSheets)) {
+        const mediaText = sheet.media?.mediaText ?? ''
+        const applies = !sheet.disabled && media(mediaText)
+        const like = sheet as unknown as SheetLike
+        // A stylesheet that cannot be read (from a different origin) gives no
+        // index.
+        const index = applies ? sheetIndex(like) : null
+        taken.push({ sheet, like, disabled: sheet.disabled, mediaText, index })
+        if (index) indexes.push(index)
+      }
+      return indexes
+    },
+    applies: (rule) => {
+      let value = known.get(rule)
+      if (value === undefined) {
+        value = ruleApplies(window, rule, media)
+        known.set(rule, value)
+      }
+      return value
+    },
+    current: () => {
+      if (frameWindowOf(document) !== window) return false
+      for (const [text, value] of queries) if (window.matchMedia(text).matches !== value) return false
+      if (indexes === null) return true
+      const sheets = Array.from(document.styleSheets)
+      return (
+        sheets.length === taken.length &&
+        taken.every(
+          ({ sheet, like, disabled, mediaText, index }, position) =>
+            sheets[position] === sheet &&
+            sheet.disabled === disabled &&
+            (sheet.media?.mediaText ?? '') === mediaText &&
+            (index === null || sheetIndex(like) === index),
+        )
+      )
+    },
+  }
+}
+
+// A reading pass: what the `readStyles` calls of one reading share, thus a
+// parent and the root element are read one time for all the elements of a
+// screen, and a sheet, a group rule and a media query are tested one time.
+// A pass is for one document, which has its window when the pass is made, and
+// for a time in which the document does not change (the steps of
+// `issueSteps`, tested with `passHolds` between two tasks); a call with an
+// element of a different document is an error.
+export type StylePass = { state: PassState; sources: Map<Element, StyleSource[]> }
+
+export function stylePass(document: Document): StylePass {
+  const window = frameWindowOf(document)
+  if (!window) throw new Error('stylePass: the document has no window')
+  return { state: passStateOf(document, window), sources: new Map() }
+}
+
+// True while the pass can go on: the document did not change what the pass
+// read from it (its stylesheets, their rules, the result of each media
+// query), and it still has its window. A pass that read nothing holds while
+// its document has its window. A reading in slices tests it before each
+// slice (`issues/schedule.ts`); a change of the nodes of the document is for
+// the caller to see.
+export function passHolds(pass: StylePass): boolean {
+  return pass.state.current()
+}
+
+// ASCII white space, the separator of the classes in the attribute `class`.
+const classSeparator = new RegExp(`${cssSpace}+`)
+
+// The id, the classes and the tag of an element, for the lookup of the
+// index. The id and the classes are read from their attributes: the
+// `className` of an SVG element is no text.
+function keysOf(node: Element, element: ElementReader): ElementKeys {
+  const id = element.attribute(node, 'id')
+  const classText = element.attribute(node, 'class')
+  return {
+    id: id !== null && id !== '' ? id : null,
+    classes: classText ? classText.split(classSeparator).filter((name) => name !== '') : [],
+    tag: element.tag(node),
   }
 }
 
 // The sources of the node: each CSS rule of the frame document that matches
-// it, in the sequence of the document, then the inline style. Of a selector
-// list, only the parts that match the node count. A stylesheet that cannot be
-// read (from a different origin) is skipped.
-function sourcesOf(node: Element, window: FrameWindow): StyleSource[] {
+// it, in the sequence of the document, then the inline style. Only the rules
+// of the buckets of the element are tested (see `candidatesOf`), and of a
+// selector list, only the parts that match the node count.
+function sourcesOf(node: Element, state: PassState): StyleSource[] {
   const sources: StyleSource[] = []
-  for (const sheet of Array.from(node.ownerDocument.styleSheets)) {
-    if (sheet.disabled || !mediaApplies(window, sheet.media?.mediaText)) continue
-    let rules: ArrayLike<RuleLike>
-    try {
-      rules = sheet.cssRules as unknown as ArrayLike<RuleLike>
-    } catch {
-      continue
-    }
-    // The media of the sheet is a condition of each of its rules, as a media
-    // rule around them; `all` holds everywhere.
-    const sheetMedia = sheet.media?.mediaText.trim() ?? ''
-    const outer = sheetMedia === '' || sheetMedia.toLowerCase() === 'all' ? [] : [sheetMedia]
-    for (const { rule, media } of walkRules(rules, (group) => ruleApplies(window, group), outer)) {
-      const strength = matchingSelector(rule.selectorText, (part) => matchesSelector(node, part))
+  const keys = keysOf(node, state.element)
+  for (const index of state.indexes()) {
+    for (const { rule, media, chain } of candidatesOf(index, keys)) {
+      if (!chain.every(state.applies)) continue
+      const strength = matchingSelector(rule.selectorText, (part) => state.element.matches(node, part))
       if (!strength) continue
       const source: StyleSource = { style: rule.style, kind: 'rule', specificity: strength, position: sources.length }
       if (media) source.media = media
@@ -172,18 +309,22 @@ function hasOwnText(node: Element): boolean {
   return Array.from(children).some((child) => child.nodeType === textNode && (child.textContent ?? '').trim() !== '')
 }
 
-// The style values of an element of a frame document.
-export function readStyles(node: Element): ElementStyles {
+// The style values of an element of a frame document. `pass` is shared by
+// the calls of one task (see `StylePass`), and is for the document of the
+// element; with none, the call reads with a pass of its own.
+export function readStyles(node: Element, pass?: StylePass): ElementStyles {
   const window = frameWindowOf(node.ownerDocument)
   if (!window) throw new Error('readStyles: the element is not in a document with a window')
   const computed = window.getComputedStyle(node)
 
-  const sourcesByNode = new Map<Element, StyleSource[]>()
+  const shared = pass ?? stylePass(node.ownerDocument)
+  if (shared.state.document !== node.ownerDocument) throw new Error('readStyles: the pass is for a different document')
+  const state = shared.state
   const sourcesFor = (element: Element) => {
-    let sources = sourcesByNode.get(element)
+    let sources = shared.sources.get(element)
     if (!sources) {
-      sources = sourcesOf(element, window)
-      sourcesByNode.set(element, sources)
+      sources = sourcesOf(element, state)
+      shared.sources.set(element, sources)
     }
     return sources
   }
@@ -256,7 +397,7 @@ export function readStyles(node: Element): ElementStyles {
       matches: (selector) => {
         for (let element: Element | null = node; element; element = parentOf(element)) {
           if (textElements.size > 0 && !textElements.has(element)) continue
-          if (matchesSelector(element, selector)) return true
+          if (state.element.matches(element, selector)) return true
         }
         return false
       },
