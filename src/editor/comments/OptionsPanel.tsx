@@ -10,7 +10,7 @@ import { useSelection } from '../selection/store.ts'
 import { selectionTarget } from '../selection/target.ts'
 import { PanelSurface } from '../ui'
 import { bubble } from './bubble-store.ts'
-import type { BubbleTarget } from './bubble.ts'
+import { optionsDraftKey, type BubbleTarget } from './bubble.ts'
 import { FloatingHeader } from './FloatingHeader.tsx'
 import { elementAnchor, rowAnchor, targetSite, titleAnchor, usePanelPlace } from './floating.ts'
 import { OptionsBox } from './OptionsBox.tsx'
@@ -89,6 +89,8 @@ export function OptionsPanel({ target, live, view, box, document }: OptionsPanel
           autoFocus={blocked === null}
           className="border-t border-[color:var(--editor-line)] p-3"
           onSubmit={ask}
+          initial={bubble.draft(optionsDraftKey(target))}
+          onChange={(note) => bubble.setDraft(optionsDraftKey(target), note)}
         />
       </section>
     </PanelSurface>

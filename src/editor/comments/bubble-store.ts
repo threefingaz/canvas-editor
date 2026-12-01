@@ -1,19 +1,30 @@
 import { useSyncExternalStore } from 'react'
 import { sameElement, selection, type SelectionStore } from '../selection/store.ts'
-import { bubbleAfter, closedBubble, draftKey, draftScreen, joinDrafts, pinEvent, type Bubble, type BubbleEvent } from './bubble.ts'
+import {
+  bubbleAfter,
+  closedBubble,
+  draftKey,
+  draftScreen,
+  joinDrafts,
+  optionsDraftKey,
+  pinEvent,
+  type Bubble,
+  type BubbleEvent,
+} from './bubble.ts'
 import type { Pin } from './pins.ts'
 
 // The store of the comment bubble (`bubble.ts`) and of the drafts of new
-// comments. A draft is kept for its place (`draftKey`) until it is added or
-// emptied, thus a click on a different element closes the bubble and does
-// not lose the text. The drafts are not saved in a file, and a change of a
-// draft notifies no one: a box reads its draft when it opens. When the agent
-// writes the screen file while the user types, the draft and the bubble of
-// the selected element follow it to its new place (the event `moved`), and
-// the change of the selection that follows the file closes no bubble
-// (`keepOpen`): an element that is gone keeps its bubble open with the draft,
-// detached from its old place (the event `gone`), and the bubble of the
-// comments on the screen stays open while the user types in it.
+// comments and of the notes of the options panel. A draft is kept for its
+// place (`draftKey`, `optionsDraftKey`) until it is added or emptied, thus a
+// click on a different element closes the bubble and does not lose the
+// text. The drafts are not saved in a file, and a change of a draft notifies
+// no one: a box reads its draft when it opens. When the agent writes the
+// screen file while the user types, the draft and the bubble of the selected
+// element follow it to its new place (the event `moved`), and the change of
+// the selection that follows the file closes no bubble (`keepOpen`): an
+// element that is gone keeps its bubble open with the draft, detached from
+// its old place (the event `gone`), and the bubble of the comments on the
+// screen stays open while the user types in it.
 
 export type BubbleStore = {
   get: () => Bubble
@@ -30,6 +41,11 @@ export type BubbleStore = {
   // screen file and not the user; the bubble or options panel that is open
   // stays open (the values of the selection during `change` close nothing).
   keepOpen: (change: () => void) => void
+  // True while the text of a comment of the bubble is open for a change. That
+  // text is not a draft: a panel that closes loses it, thus a click on the
+  // empty canvas leaves the bubble and the selection alone meanwhile.
+  changeOpen: () => boolean
+  setChangeOpen: (open: boolean) => void
 }
 
 export function createBubbleStore(): BubbleStore {
@@ -38,15 +54,18 @@ export function createBubbleStore(): BubbleStore {
   const listeners = new Set<() => void>()
   // True while `keepOpen` runs its change.
   let holding = false
+  let changing = false
   const send = (event: BubbleEvent) => {
     if (holding && event.type === 'selected') return
     if (event.type === 'moved') {
-      const from = draftKey({ screenId: event.screenId, loc: event.from })
-      const to = draftKey({ screenId: event.screenId, loc: event.to })
-      const text = drafts.get(from)
-      if (text !== undefined && from !== to) {
-        drafts.set(to, joinDrafts(drafts.get(to) ?? '', text))
-        drafts.delete(from)
+      for (const keyOf of [draftKey, optionsDraftKey]) {
+        const from = keyOf({ screenId: event.screenId, loc: event.from })
+        const to = keyOf({ screenId: event.screenId, loc: event.to })
+        const text = drafts.get(from)
+        if (text !== undefined && from !== to) {
+          drafts.set(to, joinDrafts(drafts.get(to) ?? '', text))
+          drafts.delete(from)
+        }
       }
     }
     const next = bubbleAfter(current, event)
@@ -79,6 +98,10 @@ export function createBubbleStore(): BubbleStore {
       } finally {
         holding = outer
       }
+    },
+    changeOpen: () => changing,
+    setChangeOpen: (open) => {
+      changing = open
     },
   }
 }

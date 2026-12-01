@@ -1,6 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { CanvasDotPattern } from '../ui'
-import { canScroll, pan, wheelDelta, wheelZoomFactor, zoomAt, type Size, type View } from './viewport.ts'
+import {
+  backgroundClick,
+  canScroll,
+  pan,
+  pressOf,
+  releaseOf,
+  wheelDelta,
+  wheelZoomFactor,
+  zoomAt,
+  type CanvasPress,
+  type Size,
+  type View,
+} from './viewport.ts'
 
 // The canvas fills its parent. The world layer has the content (the frames)
 // and moves with a CSS transform. The wheel moves the canvas; Ctrl or Cmd with
@@ -11,6 +23,13 @@ import { canScroll, pan, wheelDelta, wheelZoomFactor, zoomAt, type Size, type Vi
 // A wheel with no Ctrl or Cmd inside an element with `data-canvas-scroll`
 // (the list and the text areas of the comment bubble, the note of the options
 // panel) scrolls that element while it can scroll in that direction.
+// A click with the main button on the background calls `onBackgroundClick`.
+// The background is the root itself: the dot pattern takes no pointer, and
+// the world layer has no size (each frame is placed with `absolute`). A frame,
+// a mark of the overlay, the toolbar and the cover layer of a pan are not the
+// background. The press and the release must be on the background too, and a
+// press with the middle button, with Space held, or during a pan gives no
+// such click (`pressOf`, `backgroundClick`).
 
 type CanvasProps = {
   view: View
@@ -20,11 +39,12 @@ type CanvasProps = {
   children?: ReactNode
   // Content above the canvas that does not move, for example the toolbar.
   overlay?: ReactNode
+  onBackgroundClick: () => void
 }
 
 type Drag = { pointerId: number; x: number; y: number }
 
-export function Canvas({ view, onViewChange, onResize, children, overlay }: CanvasProps) {
+export function Canvas({ view, onViewChange, onResize, children, overlay, onBackgroundClick }: CanvasProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState<Size>({ width: 0, height: 0 })
   const [spaceDown, setSpaceDown] = useState(false)
@@ -32,6 +52,7 @@ export function Canvas({ view, onViewChange, onResize, children, overlay }: Canv
   // The last pointer position of a drag. A ref, because more than one move
   // can come before the next render.
   const drag = useRef<Drag | null>(null)
+  const press = useRef<CanvasPress | null>(null)
 
   // The listeners are attached once; they call the latest callbacks.
   const callbacks = useRef({ onViewChange, onResize })
@@ -98,9 +119,15 @@ export function Canvas({ view, onViewChange, onResize, children, overlay }: Canv
   }, [])
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    const middle = event.button === 1
+    const next = pressOf({
+      button: event.button,
+      spaceDown,
+      panning: drag.current !== null,
+      onBackground: event.target === event.currentTarget,
+    })
+    press.current = next.press
     // A second pointer during a pan changes nothing: the pan keeps its anchor.
-    if (drag.current !== null || (!middle && !(spaceDown && event.button === 0))) return
+    if (!next.startsPan) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
@@ -122,6 +149,30 @@ export function Canvas({ view, onViewChange, onResize, children, overlay }: Canv
     setDragging(false)
   }
 
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    press.current = releaseOf(press.current, event.target === event.currentTarget)
+    endDrag(event)
+  }
+
+  const onPointerCancel = (event: PointerEvent<HTMLDivElement>) => {
+    press.current = null
+    endDrag(event)
+  }
+
+  // A press gives one click at most: a later click with no press of its own
+  // (a click from the keyboard or from a script) finds none.
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const last = press.current
+    press.current = null
+    const click = {
+      button: event.button,
+      onBackground: event.target === event.currentTarget,
+      press: last,
+      defaultPrevented: event.defaultPrevented,
+    }
+    if (backgroundClick(click)) onBackgroundClick()
+  }
+
   const cursor = dragging ? 'cursor-grabbing' : spaceDown ? 'cursor-grab' : ''
 
   // `overflow: clip`, not `hidden`: a box with `hidden` is still a scroll
@@ -135,9 +186,10 @@ export function Canvas({ view, onViewChange, onResize, children, overlay }: Canv
       data-canvas=""
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onLostPointerCapture={endDrag}
+      onClick={onClick}
     >
       {/* The pattern is anchored to the middle of the canvas, thus the offset of the world origin from there. */}
       <CanvasDotPattern

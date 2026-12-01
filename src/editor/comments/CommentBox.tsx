@@ -1,10 +1,11 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef } from 'react'
 import { commentLimit } from '../../requests/format.ts'
 import { submitKey } from '../focus.ts'
 import { useFocusAtEnd } from '../hooks.ts'
 import { commentText } from '../inspector/edit.ts'
 import { Button, Label, Textarea } from '../ui'
 import { cn } from '../ui/lib/utils.ts'
+import { useDraftText } from './use-draft-text.ts'
 
 // A text area for a comment for the agent, with a button that sends the text.
 // Enter with Ctrl or Cmd sends it too; Enter alone starts a new line. The
@@ -45,16 +46,8 @@ export function CommentBox(props: CommentBoxProps) {
   const onChange = props.mode === 'new' ? props.onChange : undefined
   const onCancel = props.mode === 'change' ? props.onCancel : undefined
   const id = useId()
-  const [value, setValue] = useState(initial)
-  // A draft that changed outside the box shows in it: when the element of the
-  // bubble moved to a place with a draft of its own, the store joined the two
-  // (`joinDrafts`). The box writes each text to the draft, thus `initial` is
-  // its own text at each other render.
-  const [draft, setDraft] = useState(initial)
-  if (props.mode === 'new' && initial !== draft) {
-    setDraft(initial)
-    setValue(initial)
-  }
+  // A new comment shows a draft that changed outside the box (`useDraftText`).
+  const [value, setValue] = useDraftText(initial, onChange)
   const text = commentText(value)
   const area = useRef<HTMLTextAreaElement>(null)
   useFocusAtEnd(area, autoFocus)
@@ -62,7 +55,6 @@ export function CommentBox(props: CommentBoxProps) {
   const send = () => {
     if (text === null || !onSubmit(text) || props.mode === 'change') return
     setValue('')
-    onChange?.('')
   }
 
   return (
@@ -77,10 +69,7 @@ export function CommentBox(props: CommentBoxProps) {
         value={value}
         maxLength={commentLimit}
         placeholder="Make this a table"
-        onChange={(event) => {
-          setValue(event.target.value)
-          onChange?.(event.target.value)
-        }}
+        onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (submitKey(event)) {
             event.preventDefault()

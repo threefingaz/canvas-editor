@@ -1,11 +1,12 @@
 import { CaretDownIcon } from '@phosphor-icons/react'
-import { useId, useRef, useState } from 'react'
+import { useId, useRef } from 'react'
 import { commentLimit, optionCounts } from '../../requests/format.ts'
 import { submitKey } from '../focus.ts'
 import { useFocusAtEnd } from '../hooks.ts'
 import { askLabel } from '../inspector/edit.ts'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Label, Textarea } from '../ui'
 import { cn } from '../ui/lib/utils.ts'
+import { useDraftText } from './use-draft-text.ts'
 
 // The box that asks the agent for options: a note of what the options are
 // about, and one button in two parts. The main part, "Ask for 3 options",
@@ -15,7 +16,11 @@ import { cn } from '../ui/lib/utils.ts'
 // part does not change. Enter with Ctrl or Cmd in the note sends the usual
 // count too. `onSubmit` says whether the request went to the store; only
 // then the note is empty again, thus a request that did not go out keeps its
-// note. The note takes the wheel while it can scroll (`data-canvas-scroll`).
+// note. The caller keeps the note as a draft (`initial`, `onChange`), thus a
+// panel that closes (a click on the empty canvas, a different selection) does
+// not lose it; a new `initial` is a note that changed outside the box, and
+// the box shows it (`useDraftText`). The note takes the wheel while it can
+// scroll (`data-canvas-scroll`).
 // With `blocked` (the reason why the screen takes no request for options) the
 // two parts are off, and the box says why. The list renders in a portal, as
 // the menu of the screen actions does (`data-options-menu`).
@@ -23,6 +28,9 @@ import { cn } from '../ui/lib/utils.ts'
 type OptionsBoxProps = {
   // True when the request went to the store.
   onSubmit: (count: number, note: string) => boolean
+  // The kept note when the box opens, and each new text of the note.
+  initial: string
+  onChange: (note: string) => void
   blocked: string | null
   className?: string
   autoFocus?: boolean
@@ -30,9 +38,9 @@ type OptionsBoxProps = {
   name: string
 }
 
-export function OptionsBox({ onSubmit, blocked, className, autoFocus, name }: OptionsBoxProps) {
+export function OptionsBox({ onSubmit, initial, onChange, blocked, className, autoFocus, name }: OptionsBoxProps) {
   const noteId = useId()
-  const [note, setNote] = useState('')
+  const [note, setNote] = useDraftText(initial, onChange)
   const area = useRef<HTMLTextAreaElement>(null)
 
   useFocusAtEnd(area, autoFocus)
@@ -64,10 +72,9 @@ export function OptionsBox({ onSubmit, blocked, className, autoFocus, name }: Op
             event.preventDefault()
             send(optionCounts.initial)
           } else if (event.key === 'Escape' && note !== '') {
-            // Escape leaves the text area and keeps the note, which the panel
-            // does not keep when it closes. The focus stays in the panel (the
-            // box), thus the keys of the selection do not act behind it, and
-            // a second Escape closes it.
+            // Escape leaves the text area and keeps the note open. The focus
+            // stays in the panel (the box), thus the keys of the selection do
+            // not act behind it, and a second Escape closes it.
             event.preventDefault()
             event.currentTarget.closest<HTMLElement>('[data-options-box]')?.focus()
           }

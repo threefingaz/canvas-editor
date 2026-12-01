@@ -77,12 +77,14 @@ import { Alert, AlertDescription, AlertTitle, PanelSurface } from './ui'
 
 // An error of the token file, at the top of the canvas: it shows with the
 // Preview switch on and off, while the inspector is closed too. A child of
-// its own, thus a new token file does not render the editor again.
+// its own, thus a new token file does not render the editor again. It takes
+// the pointer, as each notice at the top does: a click on it is not a click
+// on the empty canvas.
 function TokenFileError() {
   const { error } = useTokenFile()
   if (error === null) return null
   return (
-    <PanelSurface className="max-w-md rounded-lg shadow-lg" data-token-file-error="">
+    <PanelSurface className="pointer-events-auto max-w-md rounded-lg shadow-lg" data-token-file-error="">
       <Alert variant="destructive">
         <AlertTitle>The tokens are not loaded</AlertTitle>
         <AlertDescription>{error}</AlertDescription>
@@ -367,6 +369,16 @@ export default function App() {
     return base ? { id: base.id, width: base.width } : null
   }
 
+  // A click on the empty canvas only clears the selection; the listed screen
+  // and the tab stay. A panel closes only as at each change of the selection
+  // (`followSelection`), with its draft kept by its place, thus a detached
+  // panel, which has no selection, stays open with its text. While the text
+  // of a comment is open for a change, which is not a draft, it does nothing:
+  // Save, Cancel or Escape ends the change first.
+  const onBackgroundClick = () => {
+    if (!bubble.changeOpen()) selection.clear()
+  }
+
   const onPick = (id: string, point: Point) => {
     if (operating) {
       follow(id, point)
@@ -495,6 +507,7 @@ export default function App() {
           view={view}
           onViewChange={setView}
           onResize={onResize}
+          onBackgroundClick={onBackgroundClick}
           overlay={
             <>
               <FlowLayer
@@ -527,7 +540,7 @@ export default function App() {
                 {library !== null && <TokenFileError />}
                 {library?.level === 'connected' && <NoTokens />}
                 {notice && (
-                  <PanelSurface className="rounded-lg px-3 py-2 text-xs shadow-lg" data-operate-notice="">
+                  <PanelSurface className="pointer-events-auto rounded-lg px-3 py-2 text-xs shadow-lg" data-operate-notice="">
                     {notice}
                   </PanelSurface>
                 )}

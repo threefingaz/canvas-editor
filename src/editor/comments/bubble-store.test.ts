@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { createSelectionStore, type Selected } from '../selection/store.ts'
 import { createBubbleStore, followSelection } from './bubble-store.ts'
-import { draftKey, liveTarget, type Bubble } from './bubble.ts'
+import { draftKey, liveTarget, optionsDraftKey, type Bubble } from './bubble.ts'
 
 const target = { screenId: 'onboarding/welcome', loc: null }
 
@@ -32,6 +32,18 @@ describe('createBubbleStore', () => {
     expect(store.draft('b')).toBe('')
     store.setDraft('a', '')
     expect(store.draft('a')).toBe('')
+  })
+
+  test('the mark of a comment text open for a change is off at first and keeps what the bubble sets, notifying no one', () => {
+    const store = createBubbleStore()
+    let calls = 0
+    store.subscribe(() => calls++)
+    expect(store.changeOpen()).toBe(false)
+    store.setChangeOpen(true)
+    expect(store.changeOpen()).toBe(true)
+    store.setChangeOpen(false)
+    expect(store.changeOpen()).toBe(false)
+    expect(calls).toBe(0)
   })
 })
 
@@ -101,6 +113,16 @@ describe('an element that the agent moved or took out of the screen file', () =>
     store.setDraft(draftKey({ screenId, loc: from }), 'Shorter')
     store.send({ type: 'moved', screenId, from, to })
     expect(store.draft(draftKey({ screenId, loc: to }))).toBe('Make this a table\n\nShorter')
+  })
+
+  test('the note of the options panel of the place moves too, apart from its comment', () => {
+    const store = createBubbleStore()
+    store.setDraft(optionsDraftKey({ screenId, loc: from }), 'Denser rows')
+    store.setDraft(draftKey({ screenId, loc: from }), 'Make this a table')
+    store.send({ type: 'moved', screenId, from, to })
+    expect(store.draft(optionsDraftKey({ screenId, loc: from }))).toBe('')
+    expect(store.draft(optionsDraftKey({ screenId, loc: to }))).toBe('Denser rows')
+    expect(store.draft(draftKey({ screenId, loc: to }))).toBe('Make this a table')
   })
 
   test('a move of the selection keeps the bubble open at the new place', () => {

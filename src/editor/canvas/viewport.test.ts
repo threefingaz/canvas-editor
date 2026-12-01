@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
+  backgroundClick,
+  pressOf,
+  releaseOf,
   sameRect,
   canScroll,
   centerOn,
@@ -414,5 +417,93 @@ describe('titleRowRect', () => {
   test('a wide frame gives at most the largest width', () => {
     const view: View = { x: 0, y: 0, scale: 1 }
     expect(titleRowRect(view, { x: 0, y: 100, width: 1440, height: 900 }, 24, 320).width).toBe(320)
+  })
+})
+
+describe('pressOf', () => {
+  const plain = { button: 0, spaceDown: false, panning: false, onBackground: true }
+
+  test('a press with the main button starts no pan and keeps where it was', () => {
+    expect(pressOf(plain)).toEqual({ startsPan: false, press: { background: true, panned: false, released: false } })
+    expect(pressOf({ ...plain, onBackground: false }).press.background).toBe(false)
+  })
+
+  test('the middle button, and the main button with Space held, start a pan', () => {
+    expect(pressOf({ ...plain, button: 1 })).toEqual({
+      startsPan: true,
+      press: { background: true, panned: true, released: false },
+    })
+    expect(pressOf({ ...plain, spaceDown: true })).toMatchObject({ startsPan: true, press: { panned: true } })
+  })
+
+  test('a different button with Space held starts no pan', () => {
+    expect(pressOf({ ...plain, button: 2, spaceDown: true })).toMatchObject({ startsPan: false, press: { panned: false } })
+  })
+
+  test('a second pointer during a pan starts no pan, and its press counts as panned', () => {
+    expect(pressOf({ ...plain, panning: true })).toMatchObject({ startsPan: false, press: { panned: true } })
+    expect(pressOf({ ...plain, button: 1, panning: true })).toMatchObject({ startsPan: false, press: { panned: true } })
+  })
+})
+
+describe('releaseOf', () => {
+  test('keeps whether the release was on the background', () => {
+    const press = { background: true, panned: false, released: false }
+    expect(releaseOf(press, true)).toEqual({ ...press, released: true })
+    expect(releaseOf(press, false)).toEqual(press)
+  })
+
+  test('a release with no press gives no press', () => {
+    expect(releaseOf(null, true)).toBeNull()
+  })
+})
+
+describe('backgroundClick', () => {
+  const press = { background: true, panned: false, released: true }
+  const click = { button: 0, onBackground: true, press, defaultPrevented: false }
+
+  test('is true only for the main button, on the background, with no pan', () => {
+    const rows = [false, true].flatMap((main) =>
+      [false, true].flatMap((onBackground) =>
+        [false, true].map((panned) => ({
+          main,
+          onBackground,
+          panned,
+          result: backgroundClick({ ...click, button: main ? 0 : 2, onBackground, press: { ...press, panned } }),
+        })),
+      ),
+    )
+    expect(rows.filter((row) => row.result)).toEqual([{ main: true, onBackground: true, panned: false, result: true }])
+  })
+
+  test('is false for a press on a frame and a release on the background', () => {
+    expect(backgroundClick({ ...click, press: { ...press, background: false } })).toBe(false)
+  })
+
+  test('is false for a press on the background and a release on a frame', () => {
+    expect(backgroundClick({ ...click, press: { ...press, released: false } })).toBe(false)
+  })
+
+  test('is false for the click of a second pointer during a pan', () => {
+    const second = releaseOf(pressOf({ button: 0, spaceDown: false, panning: true, onBackground: true }).press, true)
+    expect(backgroundClick({ ...click, press: second })).toBe(false)
+  })
+
+  test('is false for the click at the end of a pan with Space held', () => {
+    const pan = releaseOf(pressOf({ button: 0, spaceDown: true, panning: false, onBackground: true }).press, true)
+    expect(backgroundClick({ ...click, press: pan })).toBe(false)
+  })
+
+  test('is false for a click whose default a listener prevented', () => {
+    expect(backgroundClick({ ...click, defaultPrevented: true })).toBe(false)
+  })
+
+  test('is false for a click with no press of its own (from the keyboard or a script)', () => {
+    expect(backgroundClick({ ...click, press: null })).toBe(false)
+  })
+
+  test('is true for a plain press and release on the background', () => {
+    const plain = releaseOf(pressOf({ button: 0, spaceDown: false, panning: false, onBackground: true }).press, true)
+    expect(backgroundClick({ ...click, press: plain })).toBe(true)
   })
 })

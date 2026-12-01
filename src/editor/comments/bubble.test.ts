@@ -15,6 +15,7 @@ import {
   joinDrafts,
   liveTarget,
   newBoxOf,
+  optionsDraftKey,
   pinEvent,
   type Bubble,
   type BubbleTarget,
@@ -360,5 +361,19 @@ describe('draftScreen', () => {
   test('gives the screen of a key of draftKey', () => {
     expect(draftScreen(draftKey({ screenId: 'onboarding/welcome', loc: null }))).toBe('onboarding/welcome')
     expect(draftScreen(draftKey({ screenId: 'a', loc: 'screens/a.tsx:3:5' }))).toBe('a')
+  })
+})
+
+describe('optionsDraftKey', () => {
+  const element = { screenId: 'onboarding/welcome', loc: 'screens/onboarding/welcome.tsx:12:7' }
+
+  test('is one key for a place, different from the key of its comment', () => {
+    expect(optionsDraftKey({ ...element })).toBe(optionsDraftKey(element))
+    expect(optionsDraftKey(element)).not.toBe(draftKey(element))
+    expect(optionsDraftKey({ ...element, loc: null })).not.toBe(optionsDraftKey(element))
+  })
+
+  test('gives its screen to draftScreen', () => {
+    expect(draftScreen(optionsDraftKey(element))).toBe('onboarding/welcome')
   })
 })

@@ -137,7 +137,14 @@ export function draftKey(target: BubbleTarget): string {
   return JSON.stringify([target.screenId, target.loc])
 }
 
-// The screen id of a key of `draftKey`.
+// The key of the draft of the note of the options panel of a place: one key
+// for each place, different from the key of its comment (`draftKey`), and
+// read by `draftScreen` too.
+export function optionsDraftKey(target: BubbleTarget): string {
+  return JSON.stringify([target.screenId, target.loc, 'options'])
+}
+
+// The screen id of a key of `draftKey` or `optionsDraftKey`.
 export function draftScreen(key: string): string {
   return (JSON.parse(key) as [string, unknown])[0]
 }

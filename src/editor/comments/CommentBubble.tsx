@@ -168,6 +168,12 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
   // does not open it again.
   const editingShown = editing !== null && comments.some((item) => item.edit.id === editing.id && sameComment(editing, item.edit))
   if (editing !== null && !editingShown) setEditing(null)
+  // The store knows that a text is open for a change: a click on the empty
+  // canvas then leaves the selection, and so the bubble, alone (`changeOpen`).
+  useEffect(() => {
+    bubble.setChangeOpen(editingShown)
+    return () => bubble.setChangeOpen(false)
+  }, [editingShown])
 
   const lost = target === null
   const name = bubbleName(state, site?.tag ?? null, comments)

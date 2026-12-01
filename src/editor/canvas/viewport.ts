@@ -211,3 +211,42 @@ export function canScroll(box: ScrollBox, dx: number, dy: number): boolean {
   const right = box.scrollLeft + box.clientWidth < box.scrollWidth - 1
   return (dy > 0 && down) || (dy < 0 && box.scrollTop > 0) || (dx > 0 && right) || (dx < 0 && box.scrollLeft > 0)
 }
+
+// The last press of a pointer on the canvas, for the click that follows it:
+// the press was on the background, it started a pan or came during one, and
+// its release was on the background too.
+export type CanvasPress = { background: boolean; panned: boolean; released: boolean }
+
+// A press of a pointer: whether it starts a pan (the middle button, or the
+// main button with Space held, when no pan runs) and its record.
+export function pressOf(input: { button: number; spaceDown: boolean; panning: boolean; onBackground: boolean }): {
+  startsPan: boolean
+  press: CanvasPress
+} {
+  const pans = input.button === 1 || (input.spaceDown && input.button === 0)
+  return {
+    startsPan: pans && !input.panning,
+    press: { background: input.onBackground, panned: pans || input.panning, released: false },
+  }
+}
+
+// The press after the release of its pointer.
+export function releaseOf(press: CanvasPress | null, onBackground: boolean): CanvasPress | null {
+  return press && { ...press, released: onBackground }
+}
+
+// True for a click on the background: the main button, a press and a release
+// on the background with no pan, and no listener that handled the click
+// before (its default is prevented). The browser sends the click of a press
+// and a release on two different elements to their common parent, the root of
+// the canvas, thus the press and the release must be on the background too.
+export function backgroundClick(input: {
+  button: number
+  onBackground: boolean
+  press: CanvasPress | null
+  defaultPrevented: boolean
+}): boolean {
+  const { press } = input
+  if (input.button !== 0 || input.defaultPrevented || !input.onBackground || press === null) return false
+  return press.background && press.released && !press.panned
+}
