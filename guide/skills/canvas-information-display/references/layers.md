@@ -35,7 +35,7 @@ A geographic map carries a hundred times more than an ordinary screen, and it is
 - **On a dense map, the own position is a large pale circle**: it is seen from two meters, and each name below it can be read. A small dot is not found, and a large solid one covers the street names.
 - **A link between a place and a list at its side is one very thin line.** It can cross each thing; it reads as a hair on the paper, not as a part of the plan, and nobody takes a crossed name for a deleted one.
 - **A grid for an index can be invisible**: the letters and digits at the edges are enough.
-- **A note of the author in a draft must not be taken for the design**, or somebody builds it into the product. On a screen in this repository, a remark of the author starts with the words "Not drawn:" (see section 5 of `SKILL.md` in the skill `canvas-screen-design`). Mark a text that is not written yet in the same way, thus it cannot be missed.
+- **A note of the author is not a layer of the picture.** In a draft it is taken for the design, and somebody builds it into the product, whatever its style and its mark. Write no note of the author on a screen: it goes into your report (section 5 of `SKILL.md` in the skill `canvas-screen-design`). A text that is not written yet is a likely text, named in the report.
 
 ## Layers that change with an action
 

@@ -78,7 +78,7 @@ A dashboard has a few numbers that stand alone. They are not tiles.
 A value that is not a change ("143 min") is good or bad only against a reference.
 
 - **Mark a value only when a reference exists**, and name the reference on the screen, one time: a goal, a limit, the value of the period before.
-- **If the task gives no reference, use the median of the set** (of the agents, the shops, the days), say so on the screen ("the median of the team is 51 min"), and name it in your report. Do not invent a goal.
+- **If the task gives no reference, use the median of the set** (of the agents, the shops, the days), name it on the screen as the reference, in the words of the product ("the median of the team is 51 min"), and say in your report that you chose it. Do not invent a goal.
 - **Mark the few values that are far from the reference**, not each value on its bad side: with eight things, the worst one or two.
 - **The mark is the error color and a word** next to the value. A thing with few cases (an agent with 12 requests) is not marked on a share.
 
@@ -90,7 +90,7 @@ A value that is not a change ("143 min") is good or bad only against a reference
 
 ## Sample data
 
-- **Invented data are marked, one time for a screen.** A remark of the author stands at the end of the screen, on a line of its own, and names what is invented: "Not drawn: real data. All values on this screen are a sample.", or, when a part comes from the task, "Not drawn: real data. The side lengths and the lists of what a unit holds are a sample." The caption of a chart is product text: it says how the values are counted and has the place of the source ("Source: …" is left out, not made up). Product text that you invent (a name of a shop, a list of what a unit holds) needs no remark; name it in your report.
+- **Invented data are named in the report, never on the screen.** The screen has no line that says that its values are a sample: a screen has only the text of the product (section 5 of `SKILL.md` in the skill `canvas-screen-design`). Say in your report which values you invented and which come from the task ("All values are a sample", or "The side lengths and the lists of what a unit holds are a sample"). The caption of a chart is product text: it says how the values are counted and has the place of the source ("Source: …" is left out, not made up). Product text that you invent (a name of a shop, a list of what a unit holds) is named in your report too.
 - **Invented data are plausible and consistent**: totals add up, shares give 100%, the week has its rhythm. Give them one feature that is worth showing (a weak week, a change of rank), thus the picture has something to say.
 
 ## Sizes and the token check

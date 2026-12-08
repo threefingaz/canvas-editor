@@ -16,7 +16,7 @@ Use this skill together with `canvas-screen-design`, which covers the screen aro
 Add these to the three items of `canvas-screen-design` at the start of your reply. The question is the task of that skill, seen as a question to the data: write the two as one item.
 
 1. **The question** that the person asks of the data, with real values: "Which of my 12 bakeries sold less in October than in September?"
-2. **The data**: what was measured, in which unit, for which time and place, how it was counted, and where it comes from. If you invent sample data, say so.
+2. **The data**: what was measured, in which unit, for which time and place, how it was counted, and where it comes from. If you invent sample data, say so in your report, not on the screen.
 3. **The answer** that the screen must give at one look, in one sentence.
 
 Choose the simplest form that carries the answer: a sentence for a few numbers, a table for values that the person looks up or ranks, a chart only for a shape or a relation.
@@ -26,7 +26,7 @@ Choose the simplest form that carries the answer: a sentence for a few numbers, 
 These rules hold for each picture of data.
 
 - **A chart shows numbers.** Its axes have a name, a unit and values. A picture with the shape of a chart and no numbers behind it is an illustration that pretends; do not make one.
-- **A chart has an author and a source**: who made it, where the data are from, how they were collected. In a product, a caption with the source and the date of the data. Invented data are marked as a sample, with no made-up source. The prices and terms of the product itself need no source.
+- **A chart has an author and a source**: who made it, where the data are from, how they were collected. In a product, a caption with the source and the date of the data. Invented data get no made-up source and no mark on the screen: your report names them. The prices and terms of the product itself need no source.
 - **Each size of a mark is computed from its value**, in the file, not typed by hand.
 - **The shape agrees with the numbers.** A bar that is two times as high stands for a value that is two times as large. Equal intervals are drawn equal.
 - **Bars start at zero.** If the range does not include zero, draw no filled bars and no base line: let the line hang free.

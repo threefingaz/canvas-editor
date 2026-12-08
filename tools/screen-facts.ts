@@ -73,6 +73,9 @@ export type ScreenFacts = {
   imports: (Place & { source: string })[]
   // The places of a placeholder text ("Lorem ipsum").
   placeholders: Place[]
+  // The places of a note of the author: a text about the picture itself
+  // ("Not drawn: …", "TODO"), which is not a text of the product.
+  authorNotes: Place[]
 }
 
 const length = /^-?(\d+\.?\d*|\.\d+)(px|rem|em)$/
@@ -375,6 +378,16 @@ export function tagValues(node: { attributes: readonly unknown[] }, code: string
 
 const placeholder = /lorem ipsum/i
 
+// A note of the author about the picture, in a text of a screen. Only the
+// usual marks are read: the check cannot tell each such note from a text of
+// the product.
+const authorNote = /\bnot drawn\b|не нарисован/i
+const openMark = /\b(?:TODO|TBD|FIXME)\b/
+
+export function isAuthorNote(text: string): boolean {
+  return authorNote.test(text) || openMark.test(text)
+}
+
 // Throws with the message of the parser when the code has a syntax error.
 // `library` is the sources of the library, or null when no library
 // is connected: then no element has the origin `library`. `scale` is the list
@@ -385,7 +398,7 @@ export function screenFacts(code: string, file: string, library: LibrarySources 
 
   const fragments = fragmentNames(program)
   const imports = importSources(program)
-  const facts: ScreenFacts = { elements: [], styles: [], raw: [], links: [], sets: [], behavior: [], classNames: [], imports: [], placeholders: [] }
+  const facts: ScreenFacts = { elements: [], styles: [], raw: [], links: [], sets: [], behavior: [], classNames: [], imports: [], placeholders: [], authorNotes: [] }
 
   for (const { at, source } of moduleSources(program)) {
     if (source.startsWith('.') || source.startsWith('/') || source.startsWith('virtual:')) facts.imports.push({ ...position(code, at), source })
@@ -414,6 +427,14 @@ export function screenFacts(code: string, file: string, library: LibrarySources 
     },
     JSXText(node) {
       if (placeholder.test(node.value)) facts.placeholders.push(position(code, node.start))
+      if (isAuthorNote(node.value)) facts.authorNotes.push(position(code, node.start))
+    },
+    // A text of a screen can also be a literal: `{'Not drawn: …'}`, a prop.
+    Literal(node) {
+      if (typeof node.value === 'string' && isAuthorNote(node.value)) facts.authorNotes.push(position(code, node.start))
+    },
+    TemplateElement(node) {
+      if (isAuthorNote(node.value.raw)) facts.authorNotes.push(position(code, node.start))
     },
     CallExpression(node) {
       // A hook: a screen is a picture of one state.

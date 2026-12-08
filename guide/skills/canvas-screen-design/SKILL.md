@@ -76,7 +76,8 @@ These rules hold for each screen. A simple screen needs only them.
 
 **The content**
 
-- Real and a little awkward content: a long name, item 138 of 169, an empty result. No placeholder text. Use the real count of items that the task gives. Where a picture is content and there is no picture file, draw a plain block of the correct proportions with a remark of the author that says what the picture shows ("Not drawn: a photo of the apron, front view"; see section 5).
+- Real and a little awkward content: a long name, item 138 of 169, an empty result. No placeholder text. Use the real count of items that the task gives. Where a picture is content and there is no picture file, draw a plain block of the correct proportions with no text on it, give it a name in the code that says what the picture shows ("A photo of the apron, front view"), and name it in your report.
+- Only the text of the product. Each text on a screen is a text that the person reads in the product. A note about the picture itself never goes on a screen (see section 5).
 
 ## 4. The design system has the last word on the look
 
@@ -109,7 +110,14 @@ Much of this skill is about behavior: an undo, a wait, a change between two stat
 - **A picture builds one behavior: a link to a different screen.** The control that leads to the next state links to the screen file of that state (the send button of a form links to the "sending" state), and the path back links to the screen before it. Write the link as [Screen files](../../screen-files.md) says, on a part of the design system that takes an address; the library skill names those parts. A control whose target you did not draw has no link: name it in your report.
 - **A step that no person takes has no link.** A wait ends by itself, and a picture cannot do that. The control that starts the wait links to the state that the person acts on next (the result), thus the flow can be clicked through; the state during the wait is drawn as a state that no link reaches, and your report names it.
 
-**A remark of the author** is a line on a picture that is not a part of the product: it tells the viewer what the picture leaves out or stands for (rows that are not drawn, a picture with no file, a text that is not written yet). Each remark starts with the words "Not drawn:" and is in the weakest text style of the design system, thus nobody takes it for product text and nobody builds it. A caption of the product (a source under a chart) uses the same style and has no such words. Use a remark only where the picture would mislead with no remark, and list the remarks in your report.
+**A screen has only the text of the product.** A note about the picture itself is not a part of the product: what is not drawn, what a block stands for, which values are a sample, what is not decided, what you assumed. Such a note never goes on a screen, in no text style and with no mark: a person who looks at the canvas reads each line as the design, and somebody builds it. It goes into your report. Where the picture leaves a thing out, draw what the product shows at that place, and nothing more:
+
+- rows that are not drawn: the line or the control that the product itself has for the rest ("Show 142 earlier orders"), or nothing when the rest loads by itself;
+- a picture with no file: a plain block of its proportions, with no text on it;
+- a text that is not written yet: a likely text, written as the product would say it;
+- invented data: plausible values, with no line that calls them a sample.
+
+When the user wants a note to stay with a screen, it is a comment of the editor on that screen, not a text in the file.
 
 Do not leave a rule of behavior out because the screen is a picture now. Design each state so that the behavior is possible when the screen operates later.
 
@@ -185,6 +193,7 @@ Then tell the user, in about 10 lines (the three items of section 1 do not count
 - the behavior that you did not build and that you rely on (an undo, a state during a wait, a hover, a motion), and the states that the screen has in use and that you did not draw, together in one or two lines;
 - for options, each option and its difference, in one line each;
 - the controls that have no link because their target is not drawn, in one line;
+- what the picture leaves out or stands for, in one line each: the rows that are not drawn, a block in the place of a picture, a text that you wrote in the place of one that is not written, invented data. This is the one place for such a note;
 - each finding of the check that stays, with its reason, in one line each.
 
 Give only the items that the user can want to change. Do not list each rule that you followed.

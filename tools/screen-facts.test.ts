@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRawValue, linkIds, screenFacts } from './screen-facts.ts'
+import { isAuthorNote, isRawValue, linkIds, screenFacts } from './screen-facts.ts'
 
 describe('isRawValue in an object', () => {
   it.each(['1px solid currentColor', 'translateY(-2px)', '16px !important', '14px/20px Inter', 'calc(100% - 2*8px)'])(
@@ -224,5 +224,19 @@ describe('the source of a local element', () => {
     expect(sourceOf('Local')).not.toHaveProperty('source')
     expect(sourceOf('Box')).not.toHaveProperty('source')
     expect(sourceOf('div')).not.toHaveProperty('source')
+  })
+})
+
+describe('isAuthorNote', () => {
+  it('finds the usual marks of a note about the picture', () => {
+    expect(isAuthorNote('Not drawn: 142 earlier orders')).toBe(true)
+    expect(isAuthorNote('Не нарисовано: фото')).toBe(true)
+    expect(isAuthorNote('TODO: the text')).toBe(true)
+  })
+
+  it('leaves a text of the product', () => {
+    expect(isAuthorNote('Show 142 earlier orders')).toBe(false)
+    expect(isAuthorNote('To do today')).toBe(false)
+    expect(isAuthorNote('The route is drawn on the map')).toBe(false)
   })
 })

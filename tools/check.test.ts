@@ -297,6 +297,25 @@ export default function S() {
     expect(findings.map((finding) => `${finding.line} ${finding.kind}`)).toEqual(['3 import', '6 behavior', '7 behavior', '7 class-name', '7 placeholder'])
   })
 
+  test('finds a note of the author in a text of the screen, and not in a comment of the code', () => {
+    const code = `import { Box } from '${lib.packages[0]}'
+export const meta = { title: 'T', width: 1440 }
+export default function S() {
+  return (
+    <Box>
+      {/* Not drawn: this comment renders nothing */}
+      <Box>Not drawn: 142 earlier orders</Box>
+      <Box>{'TODO: the text of the error'}</Box>
+      <Box aria-label="Not drawn: a photo of the apron" />
+      <Box>Show 142 earlier orders</Box>
+    </Box>
+  )
+}
+`
+    const { findings } = checkScreens([{ file: 'screens/a/one.tsx', code }], { library: lib })
+    expect(findings.map((finding) => `${finding.line} ${finding.kind}`)).toEqual(['7 author-note', '8 author-note', '9 author-note'])
+  })
+
   test('an import of a folder of the host that the pack names is the library, also with JSX in it', () => {
     const code = `import { Card } from '../../../src/ui/card'
 import { Row } from '../../../src/parts/row'

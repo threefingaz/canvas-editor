@@ -20,7 +20,9 @@
 // - `class-name`: a `className` attribute: a screen has no styles of its own;
 // - `import`: an import of the tool, or of a module with JSX that is not an
 //   own component of the project;
-// - `placeholder`: a placeholder text ("Lorem ipsum").
+// - `placeholder`: a placeholder text ("Lorem ipsum");
+// - `author-note`: a note of the author about the picture ("Not drawn: …",
+//   "TODO") in a text of the screen: a screen has only the text of the product.
 //
 // A note is not a finding: a screen that no link reaches, the block of each
 // option, the own components that a screen uses, and what is in the file of
@@ -56,6 +58,7 @@ export const findingKinds = [
   'class-name',
   'import',
   'placeholder',
+  'author-note',
 ] as const
 
 export type FindingKind = (typeof findingKinds)[number]
@@ -339,6 +342,7 @@ export function checkScreens(files: readonly ScreenFile[], options: CheckOptions
     for (const item of facts.classNames) placed.push({ ...base, kind: 'class-name', line: item.line, column: item.column, text: `${item.tag}: a \`className\` attribute` })
     for (const item of facts.imports.filter((item) => !isFromLibrary(item.source, entry.file) && forbiddenImport(entry.file, item.source, options.isComponent))) placed.push({ ...base, kind: 'import', line: item.line, column: item.column, text: `the import of '${item.source}': a screen imports only the library, an own component in \`${componentsFolder}/\`, and plain data` })
     for (const item of facts.placeholders) placed.push({ ...base, kind: 'placeholder', line: item.line, column: item.column, text: 'a placeholder text' })
+    for (const item of facts.authorNotes) placed.push({ ...base, kind: 'author-note', line: item.line, column: item.column, text: 'a note of the author on the screen: a screen has only the text of the product, and a note goes into the report' })
     findings.push(...placed.sort(compare))
   }
 

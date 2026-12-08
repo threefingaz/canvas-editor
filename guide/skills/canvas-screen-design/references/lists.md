@@ -27,7 +27,7 @@ On a screen that is a picture of one state, for a list of more than about 30 row
 - draw about 20 to 30 rows with real content, in two or more groups, thus the structure shows;
 - show the real totals in the headings and the index ("2025 · 58 orders");
 - choose the groups so that two or more of them fit into the drawn rows (months, when a year has 50 orders); the index can use a larger unit (years);
-- end with one line for the rest, as a remark of the author (see section 5 of `SKILL.md`): "Not drawn: 142 earlier orders, from 2025 to 2023". Say in the report that the rest loads in the same list.
+- end the drawn rows as the product ends a part of a list: with its own control for the rest ("Show 142 earlier orders"), or with nothing when the rest loads by itself. Write no note on the screen that rows are not drawn (see section 5 of `SKILL.md`): say in the report how many rows you drew, how many the list has, and how the rest loads.
 
 On a screen that operates, the list has all its rows, or loads the rest when the person gets near its end.
 

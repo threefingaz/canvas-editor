@@ -43,7 +43,7 @@ The two design skills (`canvas-screen-design` and `canvas-information-display`) 
 
 These three things hold also when the user asks for a different thing:
 
-1. **The form of a screen file:** one file for one screen, with `meta`; the parts of the library, and what is not from the library only where the user asked for it (an own component in `components/`, a screen brought as it is); no state, no handlers, and no import from the tool. [guide/screen-files.md](guide/screen-files.md) has the rules.
+1. **The form of a screen file:** one file for one screen, with `meta`; the parts of the library, and what is not from the library only where the user asked for it (an own component in `components/`, a screen brought as it is); no state, no handlers, no import from the tool, and no text that is not a text of the product: a note about the picture (what is not drawn, what is a sample) goes into your report, never on a screen. [guide/screen-files.md](guide/screen-files.md) has the rules.
 2. **No change of the library:** not of its pack in `packs/`, and not of `tokens.json`. When a task needs one, say so in your reply. The one exception is the setup of the library itself (`canvas-library-setup`: its two levels, and an update of the library), and the provider step of `canvas-screen` ("Before the tokens are set up").
 3. **No change outside `screens/` and `components/` for a request**, except the request files in `.canvas/requests/` and the issues files of the options that a `keep` deletes, as [guide/requests.md](guide/requests.md) says. What a command of the tool writes (`dist/` of `canvas build`) is not your change.
 
