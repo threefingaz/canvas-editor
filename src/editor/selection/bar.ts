@@ -57,6 +57,29 @@ export function barActions(state: { option: boolean; block: string | null; site:
   }
 }
 
+// The reason why a group has no "Ask for options".
+export const noGroupOptions = {
+  option: 'One of the elements is on an option screen, and an option has no options.',
+  inComponent: 'One of the elements is inside an own component, which has no options.',
+}
+
+// The actions of the bar of a group (more than one selected element). The
+// bar always has the three, thus it keeps its width while the group changes.
+export const groupBar: readonly BarAction[] = ['comment', 'options', 'remove']
+
+// For each action of the bar of a group, the reason why it is off, or null
+// when it works. `block`: the reason why the group takes no edit
+// (`groupBlock`: a screen with an open `keep`, an element with no place in
+// the code); it turns each action off. `option`: one of the elements is on an
+// option screen; `inComponent`: one is inside an own component of the
+// project. Such an element has no "Ask for options" (`barActions`), and a
+// request for a part of the group would not be what the user sees selected,
+// thus the action is off for all and says why.
+export function groupOff(state: { block: string | null; option: boolean; inComponent: boolean }): Record<BarAction, string | null> {
+  const options = state.option ? noGroupOptions.option : state.inComponent ? noGroupOptions.inComponent : null
+  return { comment: state.block, options: state.block ?? options, remove: state.block }
+}
+
 const arrowLabels: Record<Arrow, string> = {
   left: 'Move left (←)',
   right: 'Move right (→)',

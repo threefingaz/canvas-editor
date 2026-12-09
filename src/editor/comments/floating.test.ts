@@ -4,7 +4,7 @@ import type { Item } from '../edits/model.ts'
 import { loc, record } from '../locate/fiber-fixtures.ts'
 import type { Fiber } from '../locate/fiber.ts'
 import type { FrameDocument } from '../selection/pick.ts'
-import { bubbleAfter, liveTarget, newBoxOf, type Bubble } from './bubble.ts'
+import { bubbleAfter, liveTarget, newBoxOf, type OpenBubble } from './bubble.ts'
 import { nodeOf, panelPlace, targetSite } from './floating.ts'
 
 const chipLoc = 'screens/a.tsx:12:9'
@@ -104,10 +104,10 @@ describe('targetSite of a detached panel', () => {
     // The agent removed the selected element at `chipLoc`; a Chip that was
     // below it is at that place now (the nodes of the frame).
     const { document, nodes } = frame()
-    const open: Bubble = { kind: 'new', target: { screenId, loc: chipLoc } }
+    const open: OpenBubble = { kind: 'new', target: { screenId, loc: chipLoc } }
     const live = targetSite(liveTarget(open), document as unknown as Document, null, [])
     expect(live.node).toBe(nodes[0])
-    const detached = bubbleAfter(open, { type: 'gone', screenId, loc: chipLoc }) as Exclude<Bubble, { kind: 'closed' }>
+    const detached = bubbleAfter(open, { type: 'gone', screenId, loc: chipLoc }) as OpenBubble
     const found = targetSite(liveTarget(detached), document as unknown as Document, null, [])
     expect(found).toEqual({ node: null, site: null })
     // The box keeps the draft with the warning, and Add (which needs a node

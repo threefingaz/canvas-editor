@@ -9,9 +9,13 @@ import {
   bubblePlace,
   bubbleScreen,
   closedBubble,
+  commentedLocs,
+  closesGroup,
   commentsOf,
   draftKey,
   draftScreen,
+  groupDraftKey,
+  groupTexts,
   joinDrafts,
   liveTarget,
   newBoxOf,
@@ -57,12 +61,12 @@ describe('bubbleAfter', () => {
   })
 
   test('a reload of the frame selects the same element again: the bubble stays open', () => {
-    for (const state of open) expect(bubbleAfter(state, { type: 'selected', same: true })).toBe(state)
+    for (const state of open) expect(bubbleAfter(state, { type: 'selected', same: true, count: 1 })).toBe(state)
   })
 
   test('a different element, or no element, closes the bubble', () => {
-    for (const state of open) expect(bubbleAfter(state, { type: 'selected', same: false })).toEqual(closedBubble)
-    expect(bubbleAfter(closedBubble, { type: 'selected', same: false })).toBe(closedBubble)
+    for (const state of open) expect(bubbleAfter(state, { type: 'selected', same: false, count: 1 })).toEqual(closedBubble)
+    expect(bubbleAfter(closedBubble, { type: 'selected', same: false, count: 1 })).toBe(closedBubble)
   })
 
   test('the last comment of a pin goes (an undo, a discard, the request file): the bubble closes', () => {
@@ -116,8 +120,8 @@ describe('bubbleAfter with the options panel', () => {
   })
 
   test('a different selection closes the options panel; the same element after a reload keeps it', () => {
-    expect(bubbleAfter(options, { type: 'selected', same: false })).toEqual(closedBubble)
-    expect(bubbleAfter(options, { type: 'selected', same: true })).toBe(options)
+    expect(bubbleAfter(options, { type: 'selected', same: false, count: 1 })).toEqual(closedBubble)
+    expect(bubbleAfter(options, { type: 'selected', same: true, count: 1 })).toBe(options)
   })
 
   test('a change of the comments does not close the options panel', () => {
@@ -242,18 +246,18 @@ describe('bubbleAfter with a moved element', () => {
   })
 
   test('each keeps its key, thus the panel stays mounted with its text and focus', () => {
-    for (const state of [fresh, pin, options] as Exclude<Bubble, { kind: 'closed' }>[]) {
-      const next = bubbleAfter(state, moved) as Exclude<Bubble, { kind: 'closed' }>
+    for (const state of [fresh, pin, options] as OpenBubble[]) {
+      const next = bubbleAfter(state, moved) as OpenBubble
       expect(bubblePlace(next)).toBe(bubblePlace(state))
       const again = bubbleAfter(next, { ...moved, from: moved.to, to: 'screens/onboarding/welcome.tsx:18:7' })
-      expect(bubblePlace(again as Exclude<Bubble, { kind: 'closed' }>)).toBe(bubblePlace(state))
+      expect(bubblePlace(again as OpenBubble)).toBe(bubblePlace(state))
     }
   })
 
   test('an open event for the moved panel keeps its key; one for a different panel does not', () => {
-    const movedPin = bubbleAfter(pin, moved) as Exclude<Bubble, { kind: 'closed' }>
+    const movedPin = bubbleAfter(pin, moved) as OpenBubble
     const added = bubbleAfter(movedPin, { type: 'open-pin', screenId: element.screenId, ids: ['e1', 'e2', 'e7'], target: there })
-    expect(bubblePlace(added as Exclude<Bubble, { kind: 'closed' }>)).toBe(bubblePlace(pin))
+    expect(bubblePlace(added as OpenBubble)).toBe(bubblePlace(pin))
     const other = bubbleAfter(movedPin, { type: 'open-new', target: there })
     expect(other).toEqual({ kind: 'new', target: there })
     const fromClosed = bubbleAfter(closedBubble, { type: 'open-pin', screenId: element.screenId, ids: ['e1'], target: there })
@@ -273,8 +277,8 @@ describe('bubbleAfter with a gone element', () => {
   const gone = { type: 'gone', screenId: element.screenId, loc: element.loc! } as const
 
   test('the bubble, the pin and the options panel of the place stay open, detached, with their key and place', () => {
-    for (const state of [fresh, pin, options] as Exclude<Bubble, { kind: 'closed' }>[]) {
-      const next = bubbleAfter(state, gone) as Exclude<Bubble, { kind: 'closed' }>
+    for (const state of [fresh, pin, options] as OpenBubble[]) {
+      const next = bubbleAfter(state, gone) as OpenBubble
       expect(next).toMatchObject({ ...state, detached: true })
       expect(bubblePlace(next)).toBe(bubblePlace(state))
       expect(liveTarget(state)).toEqual(element)
@@ -297,7 +301,7 @@ describe('bubbleAfter with a gone element', () => {
     expect(bubbleAfter(detached, moved)).toBe(detached)
     expect(bubbleAfter(detached, { type: 'open-pin', screenId: element.screenId, ids: ['e1', 'e2'], target: element })).toEqual(pin)
     expect(bubbleAfter(detached, { type: 'open-new', target: element })).toEqual(fresh)
-    expect(bubbleAfter(detached, { type: 'selected', same: false })).toEqual(closedBubble)
+    expect(bubbleAfter(detached, { type: 'selected', same: false, count: 1 })).toEqual(closedBubble)
   })
 })
 
@@ -352,7 +356,7 @@ describe('bubblePlace', () => {
   })
 
   test('each kind and each place have their own key', () => {
-    const keys = new Set(open.map((state) => bubblePlace(state as Exclude<Bubble, { kind: 'closed' }>)))
+    const keys = new Set(open.map((state) => bubblePlace(state as OpenBubble)))
     expect(keys.size).toBe(open.length)
   })
 })
@@ -375,5 +379,145 @@ describe('optionsDraftKey', () => {
 
   test('gives its screen to draftScreen', () => {
     expect(draftScreen(optionsDraftKey(element))).toBe('onboarding/welcome')
+  })
+})
+
+describe('bubbleAfter with the panel of a group', () => {
+  const group: Bubble = { kind: 'group', panel: 'comment' }
+
+  test('the event opens it, also in the place of a panel of a place; the same event keeps the state', () => {
+    expect(bubbleAfter(closedBubble, { type: 'open-group', panel: 'comment' })).toEqual(group)
+    expect(bubbleAfter(fresh, { type: 'open-group', panel: 'comment' })).toEqual(group)
+    expect(bubbleAfter(group, { type: 'open-group', panel: 'comment' })).toBe(group)
+    expect(bubbleAfter(group, { type: 'open-group', panel: 'options' })).toEqual({ kind: 'group', panel: 'options' })
+  })
+
+  test('an open event of a place replaces it, with no key of its own', () => {
+    expect(bubbleAfter(group, { type: 'open-new', target: element })).toEqual({ kind: 'new', target: element })
+    expect(bubbleAfter(group, { type: 'open-options', target: screen })).toEqual({ kind: 'options', target: screen })
+    expect(bubbleAfter(group, pinEvent(element.screenId, { key: element.loc!, ids: ['e1'] }))).toMatchObject({ kind: 'pin' })
+  })
+
+  test('the same group keeps it; a different selection and the close event close it', () => {
+    expect(bubbleAfter(group, { type: 'selected', same: true, count: 2 })).toBe(group)
+    expect(bubbleAfter(group, { type: 'selected', same: false, count: 3 })).toBe(closedBubble)
+    expect(bubbleAfter(group, { type: 'close' })).toBe(closedBubble)
+  })
+
+  test('fewer than two elements close it, also when the event says that the selection is the same', () => {
+    expect(bubbleAfter(group, { type: 'selected', same: true, count: 1 })).toBe(closedBubble)
+    expect(bubbleAfter(group, { type: 'selected', same: false, count: 0 })).toBe(closedBubble)
+    // A panel of a place stays with one element that is the same.
+    expect(bubbleAfter(fresh, { type: 'selected', same: true, count: 1 })).toBe(fresh)
+  })
+
+  test('closesGroup: only the panel of a group, and only for a selection that is no group', () => {
+    expect(closesGroup(group, { type: 'selected', same: true, count: 1 })).toBe(true)
+    expect(closesGroup(group, { type: 'selected', same: false, count: 2 })).toBe(false)
+    expect(closesGroup(fresh, { type: 'selected', same: true, count: 1 })).toBe(false)
+    expect(closesGroup(closedBubble, { type: 'selected', same: false, count: 0 })).toBe(false)
+  })
+
+  test('a moved and a gone element, and the count of the comments of a pin, change nothing', () => {
+    expect(bubbleAfter(group, { type: 'moved', screenId: element.screenId, from: element.loc!, to: 'screens/a.tsx:1:1' })).toBe(group)
+    expect(bubbleAfter(group, { type: 'gone', screenId: element.screenId, loc: element.loc! })).toBe(group)
+    expect(bubbleAfter(group, { type: 'comments', left: 0 })).toBe(group)
+  })
+
+  test('it has no screen and is at no place', () => {
+    expect(bubbleScreen(group)).toBeNull()
+    expect(bubbleAt(group, element)).toBe(false)
+    expect(bubbleAt(group, screen)).toBe(false)
+  })
+})
+
+// The keys of the elements of a group, for the key of its draft.
+const group = ['a', 'b']
+
+describe('groupDraftKey', () => {
+  test('one key for each panel of a group', () => {
+    expect(groupDraftKey('comment', group)).toBe(groupDraftKey('comment', group))
+    expect(groupDraftKey('comment', group)).not.toBe(groupDraftKey('options', group))
+  })
+
+  test('the same elements in each sequence have one key, and a different group a different one', () => {
+    expect(groupDraftKey('comment', ['b', 'a'])).toBe(groupDraftKey('comment', ['a', 'b']))
+    expect(groupDraftKey('comment', ['a', 'b', 'c'])).not.toBe(groupDraftKey('comment', group))
+    expect(groupDraftKey('comment', ['a', 'c'])).not.toBe(groupDraftKey('comment', group))
+  })
+
+  test('a group of one element with the id of a screen is still the key of no screen', () => {
+    expect(draftScreen(groupDraftKey('comment', ['onboarding/welcome']))).toBeNull()
+    expect(draftScreen(groupDraftKey('comment', []))).toBeNull()
+  })
+
+  test('is the key of no screen, also not of a screen with the id of its word', () => {
+    for (const panel of ['comment', 'options'] as const) {
+      expect(draftScreen(groupDraftKey(panel, group))).toBeNull()
+      for (const screenId of ['group', panel]) {
+        expect(groupDraftKey(panel, group)).not.toBe(draftKey({ screenId, loc: null }))
+        expect(groupDraftKey(panel, group)).not.toBe(optionsDraftKey({ screenId, loc: null }))
+        expect(draftScreen(draftKey({ screenId, loc: null }))).toBe(screenId)
+      }
+    }
+  })
+})
+
+describe('the draft key of the note of the options of a group', () => {
+  const note = groupDraftKey('options', group)
+
+  test('is one key, not the key of the comment of the group', () => {
+    expect(groupDraftKey('options', group)).toBe(note)
+    expect(note).not.toBe(groupDraftKey('comment', group))
+  })
+
+  test('is not the key of the note or the comment of a place, also of a screen with the id options', () => {
+    for (const screenId of ['options', 'group']) {
+      for (const loc of [null, 'options', 'screens/options.tsx:3:5']) {
+        expect(note).not.toBe(optionsDraftKey({ screenId, loc }))
+        expect(note).not.toBe(draftKey({ screenId, loc }))
+      }
+    }
+    expect(draftScreen(note)).toBeNull()
+    expect(draftScreen(optionsDraftKey({ screenId: 'options', loc: null }))).toBe('options')
+  })
+})
+
+describe('groupTexts', () => {
+  const at = (line: number) => `screens/onboarding/welcome.tsx:${line}:7`
+  const say = (item: Item, text: string): Item => ({ ...item, edit: { ...item.edit, change: { kind: 'comment', text } } })
+
+  test('the texts that each place has as a comment, from the lists of each screen', () => {
+    const first = [say(comment('e1', 12), 'Duplicate'), say(comment('e2', 12), 'Shorter'), say(comment('e3', 14), 'Duplicate')]
+    const second = [say(comment('e4', 16), 'Duplicate'), say(comment('e5', 16), 'Shorter')]
+    expect(groupTexts([first, second], [at(12), at(14), at(16)])).toEqual(['Duplicate'])
+    expect(groupTexts([first, second], [at(12), at(16)])).toEqual(['Duplicate', 'Shorter'])
+  })
+
+  test('a stale comment, a comment on the screen and an edit of a different kind do not count', () => {
+    const items = [
+      say(comment('e1', 12), 'Duplicate'),
+      say(comment('e2', 14, true), 'Duplicate'),
+      say(comment('e3', null), 'Duplicate'),
+      { edit: { id: 'e4', target: comment('x', 14).edit.target, width: 1440, change: { kind: 'remove' } } } satisfies Item,
+    ]
+    expect(groupTexts([items], [at(12), at(14)])).toEqual([])
+    expect(groupTexts([items], [at(12)])).toEqual(['Duplicate'])
+  })
+
+  test('a place of an own component has its comment in one screen of the group', () => {
+    const first = [say(comment('e1', 12), 'Duplicate')]
+    expect(groupTexts([first, []], [at(12), at(12)])).toEqual(['Duplicate'])
+  })
+
+  test('none with no place', () => {
+    expect(groupTexts([[say(comment('e1', 12), 'Duplicate')]], [])).toEqual([])
+  })
+
+  test('commentedLocs: the places that have a comment with the text', () => {
+    const first = [say(comment('e1', 12), 'Duplicate'), say(comment('e2', 14), 'Shorter'), say(comment('e3', 18, true), 'Duplicate')]
+    const second = [say(comment('e4', 16), 'Duplicate'), say(comment('e5', null), 'Duplicate')]
+    expect([...commentedLocs([first, second], 'Duplicate')]).toEqual([at(12), at(16)])
+    expect([...commentedLocs([first, second], 'Longer')]).toEqual([])
   })
 })

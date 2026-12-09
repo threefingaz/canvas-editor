@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from 'react'
-import { sameElement, selection, type SelectionStore } from '../selection/store.ts'
+import { sameSelection, selection, type SelectionStore } from '../selection/store.ts'
 import {
   bubbleAfter,
   closedBubble,
+  closesGroup,
   draftKey,
   draftScreen,
+  groupDraftKey,
+  groupPanelKinds,
   joinDrafts,
   optionsDraftKey,
   pinEvent,
@@ -24,7 +27,12 @@ import type { Pin } from './pins.ts'
 // the selection that follows the file closes no bubble (`keepOpen`): an
 // element that is gone keeps its bubble open with the draft, detached from
 // its old place (the event `gone`), and the bubble of the comments on the
-// screen stays open while the user types in it.
+// screen stays open while the user types in it. The panel of a group keeps
+// its draft too, by the elements of the group (`groupDraftKey`): when its
+// elements have new places after such a change, the drafts go to the key of
+// the group as it is then (`moveGroupDrafts`), also while the panel is
+// closed. The panel closes when fewer than two elements are left, also in
+// such a change.
 
 export type BubbleStore = {
   get: () => Bubble
@@ -34,6 +42,10 @@ export type BubbleStore = {
   draft: (key: string) => string
   // An empty text removes the draft.
   setDraft: (key: string, text: string) => void
+  // Gives the draft of the key `from` to the key `to`, joined with the draft
+  // there (`joinDrafts`); nothing with no draft at `from`, thus a second call
+  // changes nothing.
+  moveDraft: (from: string, to: string) => void
   // Removes each draft of a screen, after a screen action gave it a new id or
   // deleted it.
   dropDrafts: (screenId: string) => void
@@ -55,17 +67,21 @@ export function createBubbleStore(): BubbleStore {
   // True while `keepOpen` runs its change.
   let holding = false
   let changing = false
+  const moveDraft = (from: string, to: string) => {
+    const text = drafts.get(from)
+    if (text === undefined || from === to) return
+    drafts.set(to, joinDrafts(drafts.get(to) ?? '', text))
+    drafts.delete(from)
+  }
   const send = (event: BubbleEvent) => {
-    if (holding && event.type === 'selected') return
+    // A change that follows the file closes no panel, but for the panel of a
+    // group that is no longer a group: its bar, the anchor, is gone.
+    if (holding && event.type === 'selected' && !closesGroup(current, event)) return
     if (event.type === 'moved') {
       for (const keyOf of [draftKey, optionsDraftKey]) {
         const from = keyOf({ screenId: event.screenId, loc: event.from })
         const to = keyOf({ screenId: event.screenId, loc: event.to })
-        const text = drafts.get(from)
-        if (text !== undefined && from !== to) {
-          drafts.set(to, joinDrafts(drafts.get(to) ?? '', text))
-          drafts.delete(from)
-        }
+        moveDraft(from, to)
       }
     }
     const next = bubbleAfter(current, event)
@@ -85,6 +101,7 @@ export function createBubbleStore(): BubbleStore {
       if (text === '') drafts.delete(key)
       else drafts.set(key, text)
     },
+    moveDraft,
     dropDrafts: (screenId) => {
       for (const key of [...drafts.keys()]) {
         if (draftScreen(key) === screenId) drafts.delete(key)
@@ -106,15 +123,17 @@ export function createBubbleStore(): BubbleStore {
   }
 }
 
-// Sends each new value of the selection to the bubble: a different element
-// or no element closes it (`bubbleAfter`). The result stops it.
-export function followSelection(store: BubbleStore, selected: Pick<SelectionStore, 'get' | 'subscribe'>): () => void {
-  let last = selected.get()
+// Sends each new value of the selection to the bubble: a different element,
+// a different group or no element closes it (`bubbleAfter`); the same
+// elements in the same sequence (`sameSelection`) keep it. The result stops
+// it.
+export function followSelection(store: BubbleStore, selected: Pick<SelectionStore, 'list' | 'subscribe'>): () => void {
+  let last = selected.list()
   return selected.subscribe(() => {
-    const next = selected.get()
-    const same = sameElement(last, next)
+    const next = selected.list()
+    const same = sameSelection(last, next)
     last = next
-    store.send({ type: 'selected', same })
+    store.send({ type: 'selected', same, count: next.length })
   })
 }
 
@@ -123,6 +142,13 @@ export function followSelection(store: BubbleStore, selected: Pick<SelectionStor
 export const bubble = createBubbleStore()
 const stopFollow = followSelection(bubble, selection)
 import.meta.hot?.dispose(stopFollow)
+
+// Gives the drafts of the panel of a group (`groupDraftKey`) to the key of
+// the group as it is after a change that follows the screen file: `from` and
+// `to` are the keys of its elements before and after (`applyFollow`).
+export function moveGroupDrafts(from: readonly string[], to: readonly string[], store: Pick<BubbleStore, 'moveDraft'> = bubble) {
+  for (const kind of groupPanelKinds) store.moveDraft(groupDraftKey(kind, from), groupDraftKey(kind, to))
+}
 
 export function useBubble(): Bubble {
   return useSyncExternalStore(bubble.subscribe, bubble.get, bubble.get)

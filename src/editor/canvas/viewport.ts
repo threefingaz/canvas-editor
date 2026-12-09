@@ -17,6 +17,23 @@ export function sameRect(a: Rect | null | undefined, b: Rect | null | undefined)
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
+// True when `rect` is whole inside `outer`, its edges too. `slack`: how far
+// out of `outer` an edge of `rect` can be.
+export function inside(rect: Rect, outer: Rect, slack = 0): boolean {
+  return (
+    rect.x >= outer.x - slack &&
+    rect.y >= outer.y - slack &&
+    rect.x + rect.width <= outer.x + outer.width + slack &&
+    rect.y + rect.height <= outer.y + outer.height + slack
+  )
+}
+
+// True when two rectangles meet: they share an area. A touch of an edge only
+// is no meeting.
+export function meets(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+}
+
 export const minScale = 0.05
 export const maxScale = 4
 
@@ -132,6 +149,8 @@ export function inView(rect: Rect, size: Size, margin: number, strips: Strips): 
 // The point that a zoom of the toolbar or of a key keeps in its place: the
 // middle of the selection (in canvas coordinates) when it is in the view,
 // thus the selection stays in the view; else the middle of the canvas.
+// `selection` is the rectangle of the one selected element: null with none
+// and with more than one.
 export function zoomAnchor(size: Size, selection: Rect | null): Point {
   if (selection !== null && inView(selection, size, 0, noStrips)) return middleOf(selection)
   return { x: size.width / 2, y: size.height / 2 }
@@ -213,21 +232,43 @@ export function canScroll(box: ScrollBox, dx: number, dy: number): boolean {
 }
 
 // The last press of a pointer on the canvas, for the click that follows it:
-// the press was on the background, it started a pan or came during one, and
-// its release was on the background too.
-export type CanvasPress = { background: boolean; panned: boolean; released: boolean }
+// the press was on the background, it started a pan or came during one, its
+// rectangle of a selection passed the threshold (`marqueed`, also for a
+// rectangle that was canceled), and its release was on the background too.
+export type CanvasPress = { background: boolean; panned: boolean; marqueed: boolean; released: boolean }
 
 // A press of a pointer: whether it starts a pan (the middle button, or the
-// main button with Space held, when no pan runs) and its record.
-export function pressOf(input: { button: number; spaceDown: boolean; panning: boolean; onBackground: boolean }): {
+// main button with Space held, when no pan runs), whether it can start the
+// rectangle of a selection, and its record. A rectangle starts with the main
+// button and no pan, on the background or on the overlay of a frame
+// (`onFrame`), with Preview off (`operating`), when the drag of the selected
+// element did not take the press (`moveTook`).
+export function pressOf(input: {
+  button: number
+  spaceDown: boolean
+  panning: boolean
+  onBackground: boolean
+  onFrame: boolean
+  operating: boolean
+  moveTook: boolean
+}): {
   startsPan: boolean
+  startsMarquee: boolean
   press: CanvasPress
 } {
   const pans = input.button === 1 || (input.spaceDown && input.button === 0)
+  const panned = pans || input.panning
+  const onCanvas = input.onBackground || input.onFrame
   return {
     startsPan: pans && !input.panning,
-    press: { background: input.onBackground, panned: pans || input.panning, released: false },
+    startsMarquee: input.button === 0 && !panned && onCanvas && !input.operating && !input.moveTook,
+    press: { background: input.onBackground, panned, marqueed: false, released: false },
   }
+}
+
+// The press after its rectangle passed the threshold.
+export function marqueedPress(press: CanvasPress | null): CanvasPress | null {
+  return press && { ...press, marqueed: true }
 }
 
 // The press after the release of its pointer.
@@ -236,10 +277,13 @@ export function releaseOf(press: CanvasPress | null, onBackground: boolean): Can
 }
 
 // True for a click on the background: the main button, a press and a release
-// on the background with no pan, and no listener that handled the click
-// before (its default is prevented). The browser sends the click of a press
-// and a release on two different elements to their common parent, the root of
-// the canvas, thus the press and the release must be on the background too.
+// on the background with no pan and no rectangle of a selection (a rectangle
+// from the background that ends on the background would else clear the
+// selection that its release just made), and no listener that handled the
+// click before (its default is prevented). The browser sends the click of a
+// press and a release on two different elements to their common parent, the
+// root of the canvas, thus the press and the release must be on the
+// background too.
 export function backgroundClick(input: {
   button: number
   onBackground: boolean
@@ -248,5 +292,5 @@ export function backgroundClick(input: {
 }): boolean {
   const { press } = input
   if (input.button !== 0 || input.defaultPrevented || !input.onBackground || press === null) return false
-  return press.background && press.released && !press.panned
+  return press.background && press.released && !press.panned && !press.marqueed
 }

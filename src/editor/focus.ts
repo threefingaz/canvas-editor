@@ -101,20 +101,29 @@ export function focusOnCanvas(element: { tagName: string; closest(selector: stri
   return element.closest('[data-canvas]') != null && element.closest('[data-toolbar]') == null
 }
 
-// What Escape does, in this order: it cancels a drag of the selected
-// element, then closes the floating panel (the comment bubble or the options
-// panel; only one of them is open), then turns the Preview switch off, then
-// clears the selection. Null when there is nothing to do. A field that uses
-// Escape for its own work (it puts back its text) prevents the default, and
-// the editor then does not call this.
-export type EscapeAction = 'cancel-drag' | 'close-floating' | 'operate-off' | 'clear-selection'
+// True when a click, or the release of the rectangle of a selection, adds to
+// the selection: Shift, Ctrl or Cmd is down.
+export function addsToSelection(event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.shiftKey || event.ctrlKey || event.metaKey
+}
+
+// What Escape does, in this order: it cancels the rectangle of a selection,
+// then a drag of the selected element, then closes the floating panel (the
+// comment bubble, the options panel or the panel of a group; only one of them
+// is open), then turns the Preview switch off, then clears the selection.
+// Null when there is nothing to do. A field that uses Escape for its own work
+// (it puts back its text) prevents the default, and the editor then does not
+// call this.
+export type EscapeAction = 'cancel-marquee' | 'cancel-drag' | 'close-floating' | 'operate-off' | 'clear-selection'
 
 export function escapeAction(state: {
+  marquee: boolean
   dragging: boolean
   floating: boolean
   operating: boolean
   selected: boolean
 }): EscapeAction | null {
+  if (state.marquee) return 'cancel-marquee'
   if (state.dragging) return 'cancel-drag'
   if (state.floating) return 'close-floating'
   if (state.operating) return 'operate-off'

@@ -2,7 +2,8 @@ import type { Token } from '../../tokens/format.ts'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/components/primitives'
 import { currentItem, noneLabel, pickedToken, selectItems, selectLabel, valueSummary, type TokenPick } from './edit.ts'
 import { isLengthGroup, type InspectorRow } from './model.ts'
-import { Swatch, ValueSummaryView } from './ValueSummary.tsx'
+import { mixedLabel } from './shared.ts'
+import { MixedValue, Swatch, ValueSummaryView } from './ValueSummary.tsx'
 
 // The control of a style value: a select of the tokens of the group of the
 // row, never a free value. The list shows each token by its kind:
@@ -24,14 +25,22 @@ import { Swatch, ValueSummaryView } from './ValueSummary.tsx'
 // token that the value is equal to, or of the nearest token, links the value
 // (`pickedToken`). The select stays mounted after a pick (the view of the
 // styles reads them again with no new tree), thus it keeps the focus.
-export function TokenControl({ row, onPick }: { row: InspectorRow; onPick: (pick: TokenPick) => void }) {
+//
+// `mixed`: the row stands for more than one selected element whose values
+// differ (`sharedSections`). The closed select then says "Mixed", no item is
+// the current one, and each pick is a change.
+type Props = { row: InspectorRow; mixed?: boolean; onPick: (pick: TokenPick) => void }
+
+const mixedTitle = 'Mixed: the selected elements have different values. Pick a token to give it to each of them.'
+
+export function TokenControl({ row, mixed = false, onPick }: Props) {
   const items = selectItems(row)
   return (
     <Select
       items={items.map((item) => ({ label: item.token?.name ?? noneLabel, value: item.value }))}
-      value={currentItem(row)}
+      value={mixed ? null : currentItem(row)}
       onValueChange={(value) => {
-        const pick = pickedToken(row, value === null ? null : String(value))
+        const pick = pickedToken(row, value === null ? null : String(value), mixed)
         if (pick) onPick(pick)
       }}
     >
@@ -39,12 +48,13 @@ export function TokenControl({ row, onPick }: { row: InspectorRow; onPick: (pick
         size="sm"
         placeholderTone="default"
         className="w-full min-w-0 flex-1 justify-between"
-        aria-label={selectLabel(row)}
-        title={valueSummary(row).title}
+        aria-label={mixed ? `${row.label}: ${mixedLabel}` : selectLabel(row)}
+        title={mixed ? mixedTitle : valueSummary(row).title}
+        data-mixed={mixed ? '' : undefined}
         data-token-control={row.group ?? undefined}
       >
         <SelectValue>
-          <ValueSummaryView row={row} />
+          {mixed ? <MixedValue /> : <ValueSummaryView row={row} />}
         </SelectValue>
       </SelectTrigger>
       <SelectContent align="end" alignItemWithTrigger={false}>

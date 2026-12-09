@@ -100,7 +100,9 @@ function stateToken(state: RowState): Token | null {
   return state.state === 'none' ? state.nearest : state.token
 }
 
-function sameState(a: RowState | null, b: RowState | null) {
+// The same state with the same token (the nearest one of a value with no
+// token).
+export function sameState(a: RowState | null, b: RowState | null) {
   if (a === null || b === null) return a === b
   return a.state === b.state && stateToken(a)?.id === stateToken(b)?.id && a.negative === b.negative
 }

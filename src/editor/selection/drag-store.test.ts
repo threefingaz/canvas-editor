@@ -73,3 +73,16 @@ describe('createDragStore', () => {
     expect(count).toBe(3)
   })
 })
+
+describe('engaged', () => {
+  test('true from the press until the drag ends', () => {
+    const store = createDragStore()
+    expect(store.engaged()).toBe(false)
+    store.send(press)
+    expect(store.engaged()).toBe(true)
+    store.send(move(10, 0), line)
+    expect(store.engaged()).toBe(true)
+    store.send({ type: 'cancel' })
+    expect(store.engaged()).toBe(false)
+  })
+})

@@ -28,6 +28,11 @@ export type EditsStore = {
   // history record. True when the list of the screen changed: false when the
   // edit gave the same list (an edit that merged into the same item).
   apply: (screenId: string, edit: Edit, replaces?: readonly string[]) => boolean
+  // More than one edit in one history record, each as `apply` takes it, in
+  // their sequence: one change of the user for more than one element (a
+  // selection of several elements), thus one undo takes them all back. True
+  // when a list changed.
+  applyAll: (changes: readonly EditChange[]) => boolean
   discard: (screenId: string, id: string) => void
   // A new text for a comment (`replaceComment`); an empty text discards it.
   changeComment: (screenId: string, id: string, text: string) => void
@@ -45,6 +50,9 @@ export type EditsStore = {
   retarget: (screenId: string, id: string, line: number, column: number) => void
   subscribe: (listener: () => void) => () => void
 }
+
+// One edit of `applyAll`.
+export type EditChange = { screenId: string; edit: Edit; replaces?: readonly string[] }
 
 const none: Item[] = []
 
@@ -111,13 +119,25 @@ export function createEditsStore(): EditsStore {
     else set(next)
   }
 
+  const applyAll = (changes: readonly EditChange[]): boolean => {
+    let next = history.present
+    for (const { screenId, edit, replaces = [] } of changes) {
+      const list = own(next, screenId) ?? none
+      const changed = addEdit(replaces.reduce(discard, list), edit)
+      if (changed !== list) next = withScreen(next, screenId, changed)
+    }
+    if (next === history.present) return false
+    set(record(history, next))
+    return true
+  }
+
   return {
     screens: () => history.present,
     get,
     canUndo: () => canUndo(history),
     canRedo: () => canRedo(history),
-    apply: (screenId, edit, replaces = []) =>
-      change(screenId, (list) => addEdit(replaces.reduce(discard, list), edit)),
+    apply: (screenId, edit, replaces) => applyAll([{ screenId, edit, replaces }]),
+    applyAll,
     discard: (screenId, id) => {
       change(screenId, (list) => discard(list, id))
     },

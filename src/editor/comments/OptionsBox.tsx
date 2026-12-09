@@ -24,6 +24,9 @@ import { useDraftText } from './use-draft-text.ts'
 // With `blocked` (the reason why the screen takes no request for options) the
 // two parts are off, and the box says why. The list renders in a portal, as
 // the menu of the screen actions does (`data-options-menu`).
+// With `totalOf` (the box of a group, where one request makes more than one
+// item) the box says the total of the usual count above the button, and
+// the total of each other count in the title of its item.
 
 type OptionsBoxProps = {
   // True when the request went to the store.
@@ -36,9 +39,11 @@ type OptionsBoxProps = {
   autoFocus?: boolean
   // The value of `data-options-box`, for a check from the console.
   name: string
+  // The text of the total of a request with a count, for a group.
+  totalOf?: (count: number) => string
 }
 
-export function OptionsBox({ onSubmit, initial, onChange, blocked, className, autoFocus, name }: OptionsBoxProps) {
+export function OptionsBox({ onSubmit, initial, onChange, blocked, className, autoFocus, name, totalOf }: OptionsBoxProps) {
   const noteId = useId()
   const [note, setNote] = useDraftText(initial, onChange)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -86,6 +91,11 @@ export function OptionsBox({ onSubmit, initial, onChange, blocked, className, au
           {blocked}
         </p>
       )}
+      {totalOf && blocked === null && (
+        <p className="m-0 text-right text-xs text-[color:var(--muted-foreground)]" data-options-total="">
+          {totalOf(optionCounts.initial)}
+        </p>
+      )}
       <div className="flex items-center justify-end gap-px">
         <Button
           size="xs"
@@ -109,7 +119,7 @@ export function OptionsBox({ onSubmit, initial, onChange, blocked, className, au
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-auto" data-options-menu="">
             {optionCounts.more.map((count) => (
-              <DropdownMenuItem key={count} onClick={() => send(count)} data-options-ask={count}>
+              <DropdownMenuItem key={count} title={totalOf?.(count)} onClick={() => send(count)} data-options-ask={count}>
                 {askLabel(count)}
               </DropdownMenuItem>
             ))}

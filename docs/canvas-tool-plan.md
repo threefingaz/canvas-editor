@@ -106,12 +106,17 @@ Decided on 2026-11-22. A move is a change of what the user sees in the frame, bu
 - **A value has one of three states.** Linked: the code uses the token. Equal but not linked: the code has a fixed value that is equal to a token. No token: a fixed value that is equal to no token; the inspector proposes the nearest token. The second and the third state are in the list of values with no token.
 - **A text style is one token** that sets size, line height and letter spacing together, when the library has text styles. The inspector shows the three values as separate rows only when the code is different from the style.
 - **Token edits are local.** A token change applies at the selected place, not to the value of the token in the library. The tool is not a theme editor.
+- **The selection is a list of elements** (2026-12-08). The user selects more than one element, also of more than one screen (the same button in a desktop frame, a mobile frame and a state), and changes all of them in one step. The store gives "the one selected element", which is null for a group, and the list. Refused: one main element with the others next to it, because an action of one element (a move, the bubble of a place) would then go to a part of the selection with no sign of it. Each part for one element is thus not there for a group, and a move among the siblings stays for one element.
+- **Three ways make a group:** a click with Shift, Ctrl or Cmd, which adds one element or takes it out; "Select all the same" of the bar of one element, on its screen or on each screen; and a rectangle that the user drags, which takes each element that is whole inside it and has no parent whole inside it, in each frame that it crosses.
+- **The Design tab of a group shows the rows that each element has.** A row whose values differ says "Mixed", and a pick gives each element the token, by its id among the tokens of its own frame width. The tab reads at most 50 elements (`groupLimit`); above it the bar of the group, a comment and Remove still work.
+- **A screen that takes no edit blocks the whole group**, with a reason: a change of a part of the group would not be what the user sees selected.
 
 ### Edits
 
 - **With a preview in version 1:** token changes, spacing and layout properties, a new sequence in the parent, removal, and text changes.
 - **With no preview, written as a comment for the agent:** a change of props or variant, a new element, a duplicate, and a move to a different parent.
 - **An edit has one target: one place in the code of the screen.** If that place draws more than one copy, for example cards in a list, all copies change, and the tool says so. Version 1 has no "each use of this component" option.
+- **A change of a group is one usual edit for each place in the code** (2026-12-08). An edit still has one target: the request format has no edit with many targets, and the file API, the preview and the guide of the agent did not change for a group. The edits of a group are one record of the history, thus one undo takes the change back from each element and each screen. Two copies of one place are one target, and a place inside an own component, selected in more than one screen, gets one edit, in the request of the first screen of the group that has it: the agent would else change one line more than one time. When a screen of the group already has an open edit of that place that the new edit merges with (the same kind, for a style edit the same property; not a comment and not an item with a reply of the agent), the new edit goes to that screen and merges there: the preview is by screen, thus the other screens still show the old value, and the same pick again would else write a second edit of the line into a second request file.
 - **An edit applies at the width of its frame.** If the code has one value for all widths, the agent changes that value. If the code has different values for different widths, the agent changes only the value for the width of the frame, and the request gives the width.
 - **Comments are tasks for the agent,** not review notes for people. A comment can refer to an element, to one property of an element, or to a screen as a whole. A new screen is a request that the user types to the agent; it is not a function of the tool. (On 2026-11-21 the user chose the simple form for version 1: a comment is on an element or on the screen, with no status and no thread. See "Comments, preview and the site".)
 
@@ -240,9 +245,15 @@ Copied on 2026-11-15: 159 files, approximately 18,600 lines. The type check and 
 - A click on a screen selects an element and does not operate it: a link does not navigate, and a button does not start its action. With Preview on, nothing is selected, and a click on a link moves the canvas (see "Preview and links").
 - The pointer shows an outline on the element below it. The selected element has a frame and the bar of the selection (see "The canvas: the bar, the pins and the bubble").
 - The header of the Design tab shows the element type, the name of the component, and the breadcrumb to the parents. The name of the component keeps its width; the role text is cut first.
-- Escape clears the selection, after a drag, the bubble, the options panel and Preview (`escapeAction`).
+- Escape clears the selection, after a rectangle of a selection, a drag, the bubble, the options panel or the panel of a group, and Preview (`escapeAction`).
 - A click with the main button on the empty canvas only clears the selection too (since 2026-12-01; `onBackgroundClick` of `Canvas`, `pressOf`, `releaseOf` and `backgroundClick` in `viewport.ts`); the listed screen and the tab of the panel stay. The bubble or the options panel of the element closes as at each change of the selection, and the drafts of the comments and of the note of the options panel stay by their place; with nothing selected, an open panel stays, also a detached one. While the text of a comment is open for a change, the click does nothing, thus that text is not lost. The empty canvas is the root of the canvas only, and the press and the release must be there too; the click at the end of a pan clears nothing.
 - Remove on the bar, or Delete or Backspace with each tab of the panel, removes the element (in the preview: hides it); the selection clears only when the store changed.
+- **More than one element** (since 2026-12-08; the plan is `docs/plans/completed/20261208-multi-selection.md`, and `docs/development.md`, `selection/`, has the modules). The selection is a list, in the sequence of the clicks, of each screen. Each selected element has its frame, and the elements of a screen are found again together after a reload of its frame, in one change of the selection (two siblings whose lines both moved are not taken for each other); an element that the agent removed, that the preview hides or whose screen is gone leaves the group.
+  - A click with Shift, Ctrl or Cmd adds the element or takes it out; with a modifier on no element it keeps the selection, the listed screen and the tab (`clickSelection`).
+  - "Select all the same" is a button with a menu on the bar of one element: "On this screen" and "On each screen". It takes each element with the same tag name in the code and the same origin, not hidden by the preview (`samePicks`) and not cut by the crop of an option, as the rectangle. The location of an element does not carry the import of its tag, thus an own component is told from a different one with the same name by its component (`sameComponent`).
+  - The rectangle: a press with the main button on a frame or on the empty canvas and a move of 4 px on the screen or more, with no Space and with Preview off. Only the one selected element that can move starts the drag of a move; each other press starts the rectangle. At the release, each element that is whole inside it and has no parent whole inside it is selected, in each frame that the rectangle crosses; an element that the preview hides, or that the crop of an option cuts or does not show, is left out. With a modifier at the release the elements are added; with none they are the new selection, and a rectangle with no element clears it. The click of the release picks nothing and clears nothing (a guard). A lost pointer capture, a blur of the window and Escape cancel it, and the wheel does not move the view while it runs.
+  - A group has a bar of its own: the count ("3 elements"), Comment (key `C`), Ask for options and Remove (Delete or Backspace), each off with a reason when the group takes no edit, and no arrows of a move. Comment and Ask for options open the panel of the group next to the bar: a comment box with the quick requests that each element has, or the options box with the total ("3 elements × 3 options: 9 option screens"). "Add" makes one comment for each place, a request one `options` item for each place; an element of an option screen or inside an own component has no options, thus the button is then off for the group.
+  - The parts for one element read "the one selected element", null for a group: its bar, its bubble and options panel, the move, the drag, and the zoom anchor (a zoom with a group keeps the middle of the canvas). A click on a row of a list replaces a group with one element. A pin of the title row keeps a group that has an element in its screen, and a screen action takes the elements of a moved or deleted screen out of the group.
 
 ### The canvas: the bar, the pins and the bubble
 
@@ -294,6 +305,14 @@ Rules for the controls:
 - **A value with no token shows as the raw value**, for example `20px`, with a mark for its state (equal but not linked, or no token), and with the proposed token.
 - **A summary at the top** of the inspector gives the number of values with no token for the selected element.
 - A token change is a CSS preview on the element.
+
+**A group** (since 2026-12-08). With more than one element selected, the Design tab shows the count of the elements and of their screens, their names ("3 Button, Typography"), and the rows that each element has: the same section, label, properties and token group.
+
+- A row whose values or states differ says "Mixed" and has no current item (the rows that are linked to one token are not mixed, also when a `media` value gives the token a different value in a frame of a different width); a pick gives each element that token, found by its id in the tokens of the width of its own frame, and an element that has it already gets no edit. "Link" and "Use nearest" are only on a row that is not mixed. A layout control of a mixed row has no pressed item.
+- A row of four sides that is one row for one element and four rows for a different one is split for all.
+- The Content section shows when each element has an editable text: the one text, or an empty field with the placeholder "Mixed"; a commit gives each element the text.
+- When one screen of the group has an open `keep` or left the list, or one element has no place in the code, the header says why and the rows have no control.
+- The styles are read in slices of 10 ms, as the Issues list. Above 50 elements (`groupLimit`) the tab shows the count and a message, and reads no styles.
 
 ### Element to code
 
@@ -469,6 +488,7 @@ The editor keeps the first text of each changed element and the earlier inline `
 Built in step 3. The list of edits of each screen is in `src/editor/edits/store.ts`; undo and redo work on the full list of all screens, with a limit of 100 records.
 
 - An edit has one target, the width of its frame, and one change. If the place draws more than one copy, all copies change, and the header of the Design tab says "N copies change".
+- A change of a group (since 2026-12-08) is a list of such edits, one for each place, each with the `before` of its own element and the width of its own frame (`groupChanges` in `src/editor/selection/group.ts`), written in one history record (`applyAll` of the store). The Changes list, the dots of the edits, the request files and the agent see usual edits.
 - A new style edit takes its properties out of the earlier edits on the same target and keeps the first `before` of each. An earlier edit with no properties left goes out. A text, text style or order edit replaces the earlier edit of its kind on the same target and keeps its `before`. A later sequence edit in the same parent replaces the sequence edit of a sibling, in one history record, thus `before` and `after` are always positions in the code.
 - An edit whose `after` is equal to its `before` goes out; equal means the same value and the same token id, thus "Link" (the same value with a token) is a real edit.
 - The inspector offers: a select for each value that can take a token (tokens only, no free number field; until 2026-11-27 a step control for spacing, radius and shadow); "Link" for a row that is equal to a token and "Use nearest" for a row with no token; a button that splits padding, margin, the width of a border and the corners into one row for each side; segmented controls for direction, wrap, alignment and justification of a flex or grid container; a Content section with a text input. Remove on the bar of the selection (also the Delete and Backspace keys) removes the element and clears the selection; until step 10 it was a bin icon in the header of the inspector. A move is made on the canvas (a drag, the arrows of the bar, the arrow keys); until 2026-11-22 it was "Move earlier" and "Move later" in the Layout section.
@@ -1075,8 +1095,57 @@ The proof (2026-11-27, in the same host):
 - Each row of the Design tab with a warning on the 11 screens (382 rows on 174 elements) has its select and "Link" or "Use nearest", but on a screen with an open `keep`, whose header says why.
 - Not tried: the real work library; a token that the agent did not apply at work, which was not reproduced. The interface was checked in the browser pane, in the light and the dark theme, not by the user with his own mouse.
 
+## A selection of several elements (2026-12-08)
+
+The reason: the user repeated each change for each element. The plan is `docs/plans/completed/20261208-multi-selection.md`. It is exported with the tag `v0.2.11`.
+
+**What was built.** The selection store holds a list; a click with Shift, Ctrl or Cmd, "Select all the same" and a rectangle make a group, also across screens; the Design tab shows the shared rows and the shared text of a group and changes them for each element; the bar of a group has Comment, Ask for options and Remove, with a panel for a comment, the quick requests and the options. A change of a group is one usual edit for each place in the code in one record of the history. The request format, the file API, the preview and the guide did not change. "Selection", "Inspector" and "Edits" above have the design, and `docs/development.md` the modules.
+
+**Changes from the first design** (the review of the plan, and the work):
+
+- The panel of a group is a bubble kind of its own, not a new target of the bubble of a place: about 25 places read the screen and the place of that target.
+- A place of an own component gets one edit for all screens of the group.
+- The Design tab has a limit of elements, and reads the styles in slices: the reading of 50 elements in one task was over 50 ms with a large stylesheet.
+- The rectangle has a guard of the click of its release.
+- An element that the crop of an option cuts is no candidate of a rectangle. The first rule cut the rectangle of an element to the crop: a rectangle around the whole crop then selected the root element of the screen, and Remove took the whole screen.
+- The editor does not know the import source of a `local` element, thus "Select all the same" tells two own components with one name apart by their component function, not by their import.
+
+**The measure** (the dev build in the browser pane on this machine; a task over 50 ms is counted with a `PerformanceObserver` of `longtask`):
+
+| The case | Before the slices, the reading in one task | With the slices, from the selection to the rows |
+|---|---|---|
+| The sample screens (72 elements in 4 frames, 108 tokens), 10 elements | 5 ms | 42 ms, no task over 50 ms |
+| The sample screens, 50 elements of 3 screens | 14 ms | 66 ms, no task over 50 ms |
+| The sample screens, the 17 `Typography` of each screen | | 87 ms, no task over 50 ms |
+| The sample screens, the 8 `Button` of each screen | | 104 ms, one task of 57 ms (the render of their 12 selects, as for one element) |
+| The sample screens, all 72 elements | 15 ms | over the limit: the message in 19 ms, no reading |
+| The host with the large stylesheet (666 elements in 11 frames), 10 elements of one screen | 17 ms | 45 ms, no task over 50 ms |
+| That host, the 10 `Button` of 9 screens | | 105 ms, no task over 50 ms |
+| That host, 50 elements of one screen | 51 to 69 ms | 100 ms, no task over 50 ms |
+| That host, 50 elements of 11 screens | | 154 ms, no task over 50 ms |
+| That host, the 208 `Text` of each screen | 248 ms | over the limit: 30 ms |
+| That host, all 666 elements | 563 ms | over the limit |
+
+- One selected element gives a task of 50 to 85 ms on the sample screens and of 65 to 108 ms in that host, in the dev build, before this work too.
+- A token change of 50 elements on the sample screens (45 edits in 3 screens) and its undo: no task over 50 ms. In the host with the large stylesheet: one task of 99 ms at first, 39 ms of it the 50 walks of the document for the copies, which one walk for each document took out (`groupMembers`); one task of 57 to 71 ms stays (see "Open issues").
+
+**The proof** (the browser pane, with the sample screens and a temporary flow with two own components of one name, removed after it; the request and issues files of the user stayed equal byte for byte):
+
+- A rectangle around a heading and its paragraph selected their parent; a click with Shift added a button; a pick of a margin token gave two usual `style` edits in the request file, and one undo took the two out.
+- An element inside an own component, selected in two screens of two widths, gave one edit with its target in `components/`, in the request file of the first screen.
+- "On each screen" for an own component took the elements of the two screens that import the same file, and not the component with the same name of a different file.
+- Two copies of one place, selected with a rectangle: Remove gave one `remove` edit with `copies: 2`.
+- An open `keep` blocked the group with the title of the screen and the reason; with Preview on nothing was selected and no rectangle started; an element that the agent removed left the group; a deleted screen took its element out, and the panel of a group of two closed; 60 elements showed the message of the limit.
+- The parts of one element worked as before: the bar, an arrow key, the drag, the bubble, the options panel, the zoom anchor, the click on the empty canvas, a pin of the title row.
+- Not checked by a person with a mouse. The middle of a rectangle, Escape during it and the rectangle with Shift were checked with pointer events of a script; the loss of the pointer capture during a drag, and an element with no place in the code, by unit tests only. Not tried: a trackpad, Ctrl on Windows, the work library.
+
 ## Open issues
 
+- **Fifty new edits in one step** (2026-12-08). A token change of a group of 50 elements, in a host with a large stylesheet, gives one task of 57 to 71 ms. It is not the Design tab: 50 new edits of one screen that go into the edits store with nothing selected give the same task, and 25 edits give none. It is the way of many new edits through the preview and the measure of the marks of the canvas; Remove of a group takes it too, and has no limit of elements. Possible fix: the preview and the measure of the marks in slices. (When a group change is slow at work)
+- **The rectangle selects an element that the page hides.** A candidate of the rectangle is each element with a size, also one with `visibility: hidden` or `opacity: 0`, or one that a parent clips in a frame with no crop; a click cannot pick such an element. "Select all the same" takes them too. (When it gets in the way)
+- **"On each screen" reads only the frames that are loaded.** A frame with no document yet (right after the editor opens) is left out with no sign. (When it gets in the way)
+- **Two own components with one name and the same text** from two files are one for "Select all the same": the location of an element does not carry the import of its tag. (When it gets in the way)
+- **A group over the limit has no rows and no text.** Above 50 elements the Design tab reads no styles, thus the Content section is not there either. (When the user needs a change of more elements at once)
 - **The measure of a large application shell** (2026-11-25). For a screen whose content scrolls inside a root as tall as the viewport, each measure reads the heights of each element of the frame document and forces up to eight layouts, and a measure runs after each change of the frame document (each change of the preview writes into it). Since 2026-11-27 the measures go through a queue of 8 ms for each animation frame, thus many frames do not measure in one task, but one measure is not cheaper. It is not a loop, and a long page that scrolls by itself is not read. A list of the parts kept between two measures would make it cheaper; it is not built.
 
 Each item is for a later step. The step is in brackets. Seven items left this list on 2026-11-22 with the work for the four needs: the states after a change of their screen, the link of a new state, a comment with an `options` item, a comment that asks for a state that exists, and the fixed values of library components in the Issues list.
@@ -1147,11 +1216,11 @@ Each item is for a later step. The step is in brackets. Seven items left this li
 
 ## Current state
 
-`docs/development.md`, section "Current state", has the state of the branches, of the clean repository and its last tag, and what is not done yet; this section does not repeat it. In short: steps 1 to 12, the move on the canvas, the four needs, own components, the brought screen, "What the project knows", the performance of a token change with the token controls (2026-11-27, exported with the tag `v0.2.8`), and the click on the empty canvas that clears the selection (2026-12-01, not exported yet) are done. Not done yet: the checks of the user with his own mouse and trackpad, and the second test in the work environment.
+`docs/development.md`, section "Current state", has the state of the branches, of the clean repository and its last tag, and what is not done yet; this section does not repeat it. In short: steps 1 to 12, the move on the canvas, the four needs, own components, the brought screen, "What the project knows", the performance of a token change with the token controls (2026-11-27, exported with the tag `v0.2.8`), the click on the empty canvas that clears the selection (2026-12-01, exported with the tag `v0.2.9`), the rule that a screen has only the text of the product (2026-12-08, exported with the tag `v0.2.10`), and the selection of several elements (2026-12-08, on the branch, not exported yet) are done. Not done yet: the checks of the user with his own mouse and trackpad, and the second test in the work environment.
 
 ## Next steps
 
-The implementation plans of the done steps are in `docs/plans/completed/`: `20261116-canvas-read-only-path.md` (steps 1 and 2), `20261118-canvas-edits-and-requests.md` (steps 3 and 4), `20261120-library-packs.md` (the library packs, a part of step 5), `20261121-comments-preview-site.md` (steps 6, 7 and 8), `20261121-options-and-state-map.md` (step 9), `20261121-canvas-first-editor.md` (step 10), `20261122-move-on-canvas.md` (the move on the canvas, after step 10), `20261122-four-needs.md` (the four needs, after step 10), `20261123-independent-tool.md` (step 12), `20261127-performance-and-spacing.md` (the performance of a token change and the token controls, after step 12) and `20261201-click-on-canvas-clears-selection.md` (the click on the empty canvas that clears the selection). Each later step gets its own plan. Read "Open issues" before you write the plan of a step.
+The implementation plans of the done steps are in `docs/plans/completed/`: `20261116-canvas-read-only-path.md` (steps 1 and 2), `20261118-canvas-edits-and-requests.md` (steps 3 and 4), `20261120-library-packs.md` (the library packs, a part of step 5), `20261121-comments-preview-site.md` (steps 6, 7 and 8), `20261121-options-and-state-map.md` (step 9), `20261121-canvas-first-editor.md` (step 10), `20261122-move-on-canvas.md` (the move on the canvas, after step 10), `20261122-four-needs.md` (the four needs, after step 10), `20261123-independent-tool.md` (step 12), `20261127-performance-and-spacing.md` (the performance of a token change and the token controls, after step 12), `20261201-click-on-canvas-clears-selection.md` (the click on the empty canvas that clears the selection) and `20261208-multi-selection.md` (the selection of several elements). Each later step gets its own plan. Read "Open issues" before you write the plan of a step.
 
 1. **Preparation.** Done on 2026-11-16.
 2. **Read-only path.** Done on 2026-11-16.

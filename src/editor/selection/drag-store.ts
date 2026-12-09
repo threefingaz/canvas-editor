@@ -15,6 +15,9 @@ export type DragStore = {
   get: () => DragView
   // True while a drag runs (not for a press below the threshold).
   dragging: () => boolean
+  // True when the drag took the press: a press below the threshold, or a
+  // drag that runs.
+  engaged: () => boolean
   // Applies the event, keeps `line` while the next state is a drag, and
   // gives back the move to apply and whether the click is stopped.
   send: (event: DragEvent, line?: Rect | null) => { moveTo: number | null; stopClick: boolean }
@@ -29,6 +32,7 @@ export function createDragStore(): DragStore {
   return {
     get: () => current,
     dragging: () => current.drag.kind === 'dragging',
+    engaged: () => current.drag.kind !== 'idle',
     send: (event, line = null) => {
       const result = dragAfter(current.drag, event)
       const nextLine = result.state.kind === 'dragging' ? (event.type === 'move' ? line : current.line) : null

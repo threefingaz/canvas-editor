@@ -22,6 +22,7 @@ import { pinsSourceOf, useFramePins, type PinsSource } from '../comments/use-pin
 import { keepView, type KeepState } from '../edits/keep.ts'
 import { optionsAsked } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
+import { addsToSelection } from '../focus.ts'
 import { frameWindowOf } from '../frame-window.ts'
 import { keepEdit } from '../inspector/edit.ts'
 import type { TabEvent } from '../inspector/tabs.ts'
@@ -127,8 +128,9 @@ type FrameProps = {
   onLoad: (id: string, document: Document) => void
   // The pointer moves above the frame (a point) or leaves it (null).
   onHover: (id: string, point: Point | null) => void
-  // A click on the frame.
-  onPick: (id: string, point: Point) => void
+  // A click on the frame. `add`: with Shift, Ctrl or Cmd, which adds the
+  // element to the selection or takes it out.
+  onPick: (id: string, point: Point, add: boolean) => void
   // A click on the title of the frame, on its count of issues, on the mark of
   // the asked options or on a pin of its title row.
   onTitle: (id: string, event: Exclude<TabEvent, 'pick'>) => void
@@ -345,7 +347,7 @@ export function Frame({
             data-frame-overlay={screen.id}
             onPointerMove={(event) => onHover(screen.id, framePoint(event))}
             onPointerLeave={() => onHover(screen.id, null)}
-            onClick={(event) => event.button === 0 && onPick(screen.id, framePoint(event))}
+            onClick={(event) => event.button === 0 && onPick(screen.id, framePoint(event), addsToSelection(event))}
           />
         </>
       )}

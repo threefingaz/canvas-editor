@@ -1,6 +1,18 @@
 import type { Point } from '../canvas/viewport.ts'
 import { frameWindowOf } from '../frame-window.ts'
-import { elementOf, elementsAt, fiberOf, hostNode, screenElement, siteOf, type Fiber, type Site } from '../locate/fiber.ts'
+import { cached, groupBy } from '../lists.ts'
+import type { Origin } from '../../requests/format.ts'
+import {
+  elementOf,
+  elementsAt,
+  fiberOf,
+  hostNode,
+  sameComponent,
+  screenElement,
+  siteOf,
+  type Fiber,
+  type Site,
+} from '../locate/fiber.ts'
 
 // From a point of a frame document to the screen element there, and from a
 // location and an index to the element again in a new frame document.
@@ -88,6 +100,19 @@ export function pickAt(document: FrameDocument, point: Point, hidden: Hidden): P
   return picked && !hidden(picked.node) ? picked : null
 }
 
+// What a click on a frame does with the selection. `add`: the click is with
+// Shift, Ctrl or Cmd. `picked`: the element at the point, or null.
+export type Click<T> = { action: 'select' | 'toggle'; picked: T } | { action: 'clear' } | null
+
+// A plain click selects the element, or clears the selection with no element
+// there. A click with a modifier adds the element to the selection or takes
+// it out (`toggle`), and with no element there it does nothing (null): a
+// selection of several elements is not lost by a click next to one.
+export function clickSelection<T>(add: boolean, picked: T | null): Click<T> {
+  if (picked !== null) return { action: add ? 'toggle' : 'select', picked }
+  return add ? null : { action: 'clear' }
+}
+
 // The element with the same location and index in the document; null when it
 // is gone. The name is read again: an edit can change the tag.
 export function findAgain(document: FrameDocument, loc: string, index: number): Picked | null {
@@ -101,28 +126,89 @@ export function nodesAt(document: FrameDocument, loc: string): Element[] {
   return instances(elementsOf(document), loc).map((instance) => instance.node)
 }
 
-// The first DOM node of each copy of each place of the document, by location,
-// in one walk of the document: `nodesAt` for all places at once.
-export function nodesByLoc(document: FrameDocument): Map<string, Element[]> {
-  const result = new Map<string, Element[]>()
-  for (const { node, site } of sitesIn(document)) {
-    const list = result.get(site.loc)
-    if (!list) result.set(site.loc, [node])
-    else if (list.at(-1) !== node) list.push(node)
+// A screen element of a frame document: its first DOM node, its site, the
+// type of its record (`Fiber.type`), and `index`, its position among the
+// elements with its location (the copies of its place), in document order, as
+// `instances` counts them and a click gives it. Null for an element that
+// repeats the location of an inner element of its node: it is no copy of its
+// own.
+export type Entry = { node: Element; site: Site; type: unknown; index: number | null }
+
+// Each screen element of the frame document: one entry for each copy of a
+// place, in document order of the nodes, inner first for the elements of one
+// node. One walk of the document gives the index of each copy.
+export function sitesIn(document: FrameDocument): Entry[] {
+  const result: Entry[] = []
+  const counts = new Map<string, number>()
+  for (const node of elementsOf(document)) {
+    const seen = new Set<string>()
+    for (const element of elementsAt(node)) {
+      const site = siteOf(element)
+      if (!site) continue
+      let index: number | null = null
+      if (!seen.has(site.loc)) {
+        seen.add(site.loc)
+        index = counts.get(site.loc) ?? 0
+        counts.set(site.loc, index + 1)
+      }
+      result.push({ node, site, type: element.type, index })
+    }
   }
   return result
 }
 
-// Each screen element of the frame document with its first DOM node and its
-// site: one entry for each copy of a place, in document order of the nodes,
-// inner first for the elements of one node.
-export function sitesIn(document: FrameDocument): { node: Element; site: Site }[] {
-  const result: { node: Element; site: Site }[] = []
-  for (const node of elementsOf(document)) {
-    for (const element of elementsAt(node)) {
-      const site = siteOf(element)
-      if (site) result.push({ node, site })
-    }
+// Each copy of each place of the document, by location, in the sequence of
+// their indexes: `findAgain` for all places at once, in one walk of the
+// document.
+export function picksByLoc(document: FrameDocument): Map<string, Picked[]> {
+  const picks = sitesIn(document).flatMap(({ node, site, index }): Picked[] =>
+    index === null ? [] : [{ node, loc: site.loc, name: site.tag, index }],
+  )
+  return groupBy(picks, (picked) => picked.loc)
+}
+
+// The first DOM node of each copy of each place of the document, by location,
+// in one walk of the document: `nodesAt` for all places at once.
+export function nodesByLoc(document: FrameDocument): Map<string, Element[]> {
+  const result = new Map<string, Element[]>()
+  for (const [loc, picks] of picksByLoc(document)) result.set(loc, picks.map((picked) => picked.node))
+  return result
+}
+
+// `nodesByLoc` of each document, read one time for each: for a list of
+// elements of more than one frame.
+export function locReader(): (document: Document) => Map<string, Element[]> {
+  const places = new Map<Document, Map<string, Element[]>>()
+  return (document) => cached(places, document, () => nodesByLoc(document))
+}
+
+// What "Select all the same" looks for: the tag name of an element in the
+// code, its origin, and the type of its record (`Fiber.type`).
+export type Like = { tag: string; origin: Origin; type: unknown }
+
+// The `Like` of a screen element (its outer record); null when it has no
+// place in the code.
+export function likeOf(element: Fiber | null): Like | null {
+  const site = element && siteOf(element)
+  return site ? { tag: site.tag, origin: site.origin, type: element.type } : null
+}
+
+// Each screen element of the document that is the same as `like`, with its
+// index, in document order: the same tag name in the code (`Button`,
+// `Card.Header`, `div`) and the same origin, and for a `local` element the
+// same component (`sameComponent`): an own component `Button` is not the
+// `Button` of the library, and two components with one name from two files
+// are two (but for two whose functions have the same text, which the editor
+// cannot tell apart). An element that the preview hides is left out, and
+// still counts for the index of the copies after it. One walk of the
+// document gives the indexes (`sitesIn`), not one walk for each match.
+// `like` can be of a different frame document.
+export function samePicks(document: FrameDocument, like: Like, hidden: Hidden): Picked[] {
+  const result: Picked[] = []
+  for (const { node, site, type, index } of sitesIn(document)) {
+    if (index === null || site.tag !== like.tag || site.origin !== like.origin) continue
+    if (site.origin === 'local' && !sameComponent(type, like.type)) continue
+    if (!hidden(node)) result.push({ node, loc: site.loc, name: site.tag, index })
   }
   return result
 }
@@ -143,28 +229,49 @@ export type Refind =
   // The frame has a new document, but the screen is not rendered yet.
   | { action: 'wait' }
   | { action: 'select'; picked: Picked }
-  // The element is gone.
+  // The element is gone: it leaves the selection.
   | { action: 'clear' }
 
-// What the selection does when the document of its frame changes, or when the
-// frame document changes inside: a reload of the frame gives a new document,
-// and a hot update of the library can render the screen again with new nodes.
-// `placeOf` gives the place of the element in the new document: the same
-// place for a new render of the same document; after a change of the screen
-// file, the place that the anchor pass gives it (`followPlace`), or null when
-// it is not certain. The old place is never tried on its own: after the agent
-// changed lines above the element, a sibling can be there. The element is
-// selected at its place (`picked.loc`), or the selection clears.
+// What a selected element does when the document of its frame changes, or
+// when the frame document changes inside: a reload of the frame gives a new
+// document, and a hot update of the library can render the screen again with
+// new nodes. `placeOf` gives the place of the element in the new document:
+// the same place for a new render of the same document; after a change of the
+// screen file, the place that the anchor pass gives it (`followPlace`), or
+// null when it is not certain. The old place is never tried on its own: after
+// the agent changed lines above the element, a sibling can be there. The
+// element is selected at its place (`picked.loc`), or it leaves the selection
+// (the other elements of a group stay). `find` gives the element at a place
+// and an index of the document: `refindAll`, the one caller, reads the places
+// of the document in one walk for all its elements.
 export function refind(
   selected: Found,
   document: FrameDocument,
-  placeOf: (loc: string) => string | null = (loc) => loc,
+  placeOf: (loc: string) => string | null,
+  find: (loc: string, index: number) => Picked | null,
 ): Refind {
   if (selected.node.ownerDocument === document && selected.node.isConnected) return { action: 'keep' }
   if (!screenRendered(document)) return { action: 'wait' }
   const place = placeOf(selected.loc)
-  const picked = place === null ? null : findAgain(document, place, selected.index)
+  const picked = place === null ? null : find(place, selected.index)
   return picked ? { action: 'select', picked } : { action: 'clear' }
+}
+
+// `refind` for each selected element of one frame, in their sequence, with
+// one walk of the document for all (`picksByLoc`), and none while each node
+// is still in the document. `placeOf` gives the place of an element (`loc`,
+// `index`) in the new document.
+export function refindAll<S extends Found>(
+  selected: readonly S[],
+  document: FrameDocument,
+  placeOf: (entry: S) => string | null = (entry) => entry.loc,
+): Refind[] {
+  let picks: Map<string, Picked[]> | null = null
+  const find = (loc: string, index: number) => {
+    picks ??= picksByLoc(document)
+    return picks.get(loc)?.[index] ?? null
+  }
+  return selected.map((entry) => refind(entry, document, () => placeOf(entry), find))
 }
 
 // The place of an element among the element children of its parent node.

@@ -50,9 +50,11 @@ import { ScreenDialogs } from './screens/ScreenMenu.tsx'
 import { viewAfter } from './screens/screen-actions.ts'
 import { moveDrag } from './selection/drag-store.ts'
 import { canvasCropOf, canvasRectOf } from './selection/geometry.ts'
-import { hitAt, pickAt, type Hovered } from './selection/pick.ts'
+import { candidatesOf, crossed, insideOf, marqueePicks, uncutNode } from './selection/marquee.ts'
+import { marquee } from './selection/marquee-store.ts'
+import { clickSelection, hitAt, pickAt, sitesIn, type Hovered } from './selection/pick.ts'
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx'
-import { selection } from './selection/store.ts'
+import { selection, type Selected } from './selection/store.ts'
 import { useEditorTheme } from './theme.ts'
 import { useTokenFile } from './tokens/editor-tokens.ts'
 import { Alert, AlertDescription, AlertTitle, PanelSurface } from './ui'
@@ -308,10 +310,11 @@ export default function App() {
     if (size.current) setView(centerOn(bounds, size.current, fitStrips, fitAllPadding))
   }
 
-  // The rectangle of the selected node in the frame document and the place
-  // of its frame, read at the moment of a zoom; null with no selection, or
-  // when the node is not in the current document of its frame. The editor
-  // does not subscribe to the selection: it reads the store.
+  // The rectangle of the node of the one selected element in the frame
+  // document and the place of its frame, read at the moment of a zoom; null
+  // with no selection, with more than one selected element, or when the node
+  // is not in the current document of its frame. The editor does not
+  // subscribe to the selection: it reads the store.
   const selectedPlace = (): { box: FrameBox; nodeRect: Rect } | null => {
     const selected = selection.get()
     if (!selected || !inLiveFrame(selected.node)) return null
@@ -325,8 +328,9 @@ export default function App() {
   const selectedRect = (view: View, place: { box: FrameBox; nodeRect: Rect }): Rect | null =>
     inCrop(canvasRectOf(view, place.box, place.nodeRect), canvasCropOf(view, place.box))
 
-  // A zoom of the toolbar or of a key keeps the selection in its place when
-  // it is in the view, else the middle of the canvas (`zoomAnchor`).
+  // A zoom of the toolbar or of a key keeps the one selected element in its
+  // place when it is in the view, else the middle of the canvas, also with
+  // more than one selected element (`zoomAnchor`).
   const zoomBy = (zoom: (current: View, anchor: Point) => View) => {
     const place = selectedPlace()
     const canvas = size.current ?? { width: 0, height: 0 }
@@ -379,27 +383,63 @@ export default function App() {
     if (!bubble.changeOpen()) selection.clear()
   }
 
-  const onPick = (id: string, point: Point) => {
+  // The screens of the selected elements, read at the moment of a click.
+  const selectedScreens = () => selection.list().map((entry) => entry.screenId)
+
+  // A click with Shift, Ctrl or Cmd (`add`) adds the element to the
+  // selection or takes it out, and such a click on no element changes
+  // nothing, also not the listed screen and the tab (`clickSelection`).
+  const onPick = (id: string, point: Point, add: boolean) => {
     if (operating) {
       follow(id, point)
       return
     }
     const document = frameDocuments.get(id)
     const picked = document ? pickAt(document, point, hiddenOf(id)) : null
+    const click = clickSelection(add, picked)
+    if (click === null) return
     setListed(id)
     setTab(tabAfter('pick'))
-    if (picked) selection.select({ ...picked, screenId: id })
-    else selection.clear()
+    if (click.action === 'clear') selection.clear()
+    else selection[click.action]({ ...click.picked, screenId: id })
+  }
+
+  // The release of the rectangle of a selection (`marquee.ts`), in canvas
+  // coordinates: each element that is whole inside it, and has no element
+  // above it that is whole inside it, is selected, in each frame that the
+  // rectangle crosses. Only these frames are read, at the release. An
+  // element that the preview hides, or that the crop of its frame cuts or
+  // does not show (`uncutNode`), is not selected. With a modifier (`add`) the
+  // elements are added to the selection; else they are the new selection,
+  // and a rectangle with no element clears it, as a click on no element.
+  const onMarquee = (rect: Rect, add: boolean) => {
+    const found: Selected[] = []
+    for (const box of crossed(rect, layout.frames, view)) {
+      const id = box.screen.id
+      const document = frameDocuments.get(id)
+      if (!document) continue
+      const hidden = hiddenOf(id)
+      const entries = sitesIn(document)
+      const candidates = candidatesOf(entries, (node) => (hidden(node) ? null : uncutNode(view, box, node)))
+      found.push(...marqueePicks(entries, candidates, insideOf(rect, candidates)).map((picked) => ({ ...picked, screenId: id })))
+    }
+    if (found.length === 0) {
+      if (!add) onBackgroundClick()
+      return
+    }
+    setListed(found[0].screenId)
+    setTab(tabAfter('pick'))
+    selection.set(found, add)
   }
 
   // A click on the title of a frame, on its count of issues, on its mark of
   // the asked options or on a pin of its title row shows the Changes tab of
   // its screen, and clears the selection, except for a pin of the title row
-  // with a selection in its screen (`clearsSelection`).
+  // with a selected element in its screen (`clearsSelection`).
   const onTitle = (id: string, event: Exclude<TabEvent, 'pick'>) => {
     setListed(id)
     setTab(tabAfter(event))
-    if (clearsSelection(event, selection.get()?.screenId ?? null, id)) selection.clear()
+    if (clearsSelection(event, selectedScreens(), id)) selection.clear()
   }
 
   // A click on a row of the Project tab: the Changes tab lists the screen, as
@@ -411,14 +451,14 @@ export default function App() {
   }
 
   // After a screen action of the menu of a frame: the Changes tab follows the
-  // new id of its screen, or lists none after a delete; the selection and the
-  // bubble of a screen whose id changed clear, because its frame is a new one
-  // (`viewAfter`).
+  // new id of its screen, or lists none after a delete; the selected elements
+  // and the bubble of a screen whose id changed go, because its frame is a
+  // new one (`viewAfter`). The elements of the other screens stay selected.
   const onScreenAction = (plan: AppliedAction) => {
-    const view = { selected: selection.get()?.screenId ?? null, bubble: bubbleScreen(bubble.get()) }
+    const view = { selected: selectedScreens(), bubble: bubbleScreen(bubble.get()) }
     const after = viewAfter(plan.screens, { ...view, listed: null })
     setListed((current) => viewAfter(plan.screens, { ...view, listed: current }).listed)
-    if (after.clearSelection) selection.clear()
+    if (after.dropSelection.length > 0) selection.dropScreens(new Set(after.dropSelection))
     if (after.closeBubble) bubble.send({ type: 'close' })
   }
 
@@ -460,14 +500,16 @@ export default function App() {
     setLinkFrame(null)
   }
 
-  // The one Escape of the editor (`escapeAction`): it cancels a drag of the
-  // selected element (`moveDrag`, read at the key), else closes the comment
-  // bubble or the options panel and keeps the selection, else turns the
-  // Preview switch off, else clears the selection. A field that uses Escape
-  // for its own work prevents the default; an Escape of a composition and one
-  // behind a dialog of the screen actions do nothing. The keys of the view (`viewKey`)
-  // do nothing while a field that takes text has the focus. The keys of the
-  // bar of the selection (C, Delete) are its own (`SelectionBar.tsx`).
+  // The one Escape of the editor (`escapeAction`): it cancels the rectangle
+  // of a selection (`marquee`, read at the key), else a drag of the selected
+  // element (`moveDrag`, read at the key), else closes the comment bubble,
+  // the options panel or the panel of a group and keeps the selection, else
+  // turns the Preview switch off, else clears the selection. A field that
+  // uses Escape for its own work prevents the default; an Escape of a
+  // composition and one behind a dialog of the screen actions do nothing. The
+  // keys of the view (`viewKey`) do nothing while a field that takes text has
+  // the focus. The keys of the bar of the selection (C, Delete) are its own
+  // (`SelectionBar.tsx`).
   useWindowKeys((event) => {
     if (event.defaultPrevented) return
     if (event.key === 'Escape') {
@@ -475,14 +517,16 @@ export default function App() {
       // dialog of the screen actions, is theirs.
       if (event.isComposing || screenDialogOpen()) return
       const action = escapeAction({
+        marquee: marquee.running(),
         dragging: moveDrag.dragging(),
         floating: bubble.get().kind !== 'closed',
         operating,
-        selected: selection.get() !== null,
+        selected: selection.list().length > 0,
       })
       if (action === null) return
       event.preventDefault()
-      if (action === 'cancel-drag') moveDrag.send({ type: 'cancel' })
+      if (action === 'cancel-marquee') marquee.send({ type: 'cancel' })
+      else if (action === 'cancel-drag') moveDrag.send({ type: 'cancel' })
       else if (action === 'close-floating') bubble.send({ type: 'close' })
       else if (action === 'operate-off') toggleOperate()
       else if (action === 'clear-selection') selection.clear()
@@ -493,7 +537,7 @@ export default function App() {
     if (key === 'fit-all') fitAll()
     else if (key === 'actual') zoomReset()
     else {
-      const id = selection.get()?.screenId ?? listedId
+      const id = selection.list()[0]?.screenId ?? listedId
       if (id === null) return
       fitFrame(id)
     }
@@ -508,6 +552,7 @@ export default function App() {
           onViewChange={setView}
           onResize={onResize}
           onBackgroundClick={onBackgroundClick}
+          onMarquee={onMarquee}
           overlay={
             <>
               <FlowLayer

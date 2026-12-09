@@ -1,6 +1,7 @@
 import { EqualsIcon, LinkSimpleIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { valueSummary } from './edit.ts'
 import type { InspectorRow } from './model.ts'
+import { mixedLabel } from './shared.ts'
 
 // The view of what the value of a row says (`valueSummary`). The value line of
 // `ValueRow` and the closed select of `TokenControl` render it, thus the two
@@ -43,6 +44,15 @@ export function ValueSummaryView({ row }: { row: InspectorRow }) {
           <span className="min-w-0 truncate">{hint.text}</span>
         </span>
       )}
+    </span>
+  )
+}
+
+// The value of a row of more than one selected element whose values differ.
+export function MixedValue() {
+  return (
+    <span className="min-w-0 flex-1 truncate font-normal text-[color:var(--muted-foreground)]" data-mixed-value="">
+      {mixedLabel}
     </span>
   )
 }

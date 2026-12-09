@@ -149,19 +149,22 @@ export function flowsOf(list: readonly ActionScreen[]): string[] {
 }
 
 // The editor after an applied action: the screen of the Changes tab follows
-// its new id, or is null when it was deleted; the selection and the bubble of
-// a screen whose id changed clear, because its frame is a new one.
-export type ViewAfter = { listed: string | null; clearSelection: boolean; closeBubble: boolean }
+// its new id, or is null when it was deleted; the selected elements and the
+// bubble of a screen whose id changed go, because its frame is a new one.
+// `selected`: the screen of each selected element. `dropSelection`: the ids
+// of the screens whose elements leave the selection, each one time; the
+// elements of the other screens stay.
+export type ViewAfter = { listed: string | null; dropSelection: string[]; closeBubble: boolean }
 
 export function viewAfter(
   changes: readonly IdChange[],
-  view: { listed: string | null; selected: string | null; bubble: string | null },
+  view: { listed: string | null; selected: readonly string[]; bubble: string | null },
 ): ViewAfter {
   const moved = new Map(changes.flatMap((change) => (change.from === null ? [] : [[change.from, change.to] as const])))
   const follow = (id: string | null) => (id !== null && moved.has(id) ? moved.get(id)! : id)
   return {
     listed: follow(view.listed),
-    clearSelection: view.selected !== null && moved.has(view.selected),
+    dropSelection: [...new Set(view.selected)].filter((id) => moved.has(id)),
     closeBubble: view.bubble !== null && moved.has(view.bubble),
   }
 }

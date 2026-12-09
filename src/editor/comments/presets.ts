@@ -197,6 +197,25 @@ export function screenPresets(screen: PresetScreen, widths: readonly number[], h
   ]
 }
 
+// The quick requests of a group of elements: the requests that the list of
+// each element has (by their key), in the sequence of the first list. Each
+// text says "this element", and each element gets it as its own comment. No
+// list gives none.
+export function groupPresets(lists: readonly (readonly Preset[])[]): Preset[] {
+  const [first, ...others] = lists
+  if (first === undefined) return []
+  return first.filter((preset) => others.every((list) => list.some((other) => other.key === preset.key)))
+}
+
+// The texts that each place of a group has as a comment (`texts`: the texts
+// of the comments of each place): a quick request with such a text is done
+// for the group. No place gives none.
+export function sharedTexts(texts: readonly (readonly string[])[]): string[] {
+  const [first, ...others] = texts
+  if (first === undefined) return []
+  return [...new Set(first)].filter((text) => others.every((list) => list.includes(text)))
+}
+
 // The keys of the presets whose text is already a comment of the place: the
 // bubble shows them as done, thus a second click adds no second comment.
 export function donePresets(presets: readonly Preset[], texts: readonly string[]): Set<string> {

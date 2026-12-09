@@ -7,7 +7,7 @@
 // editor can be those of the window (a pointer event) or of the canvas (the
 // selection layer); the two functions do not depend on which.
 
-import { toScreen, type Point, type Rect, type View } from '../canvas/viewport.ts'
+import { meets, toScreen, type Point, type Rect, type Size, type Strips, type View } from '../canvas/viewport.ts'
 
 // `frameRect` is the place of a frame in the editor: only its top left corner
 // is used, thus a point or a rectangle fits.
@@ -37,4 +37,28 @@ export function canvasRectOf(view: View, box: Point, nodeRect: Rect): Rect {
 // (`inCrop` in `canvas/part.ts`).
 export function canvasCropOf(view: View, box: Point & { crop?: Rect }): Rect | null {
   return box.crop ? canvasRectOf(view, box, box.crop) : null
+}
+
+// The rectangle around the rectangles that are known; null with none.
+export function unionOf(rects: readonly (Rect | null)[]): Rect | null {
+  const known = rects.filter((rect): rect is Rect => rect !== null)
+  if (known.length === 0) return null
+  const left = Math.min(...known.map((rect) => rect.x))
+  const top = Math.min(...known.map((rect) => rect.y))
+  const right = Math.max(...known.map((rect) => rect.x + rect.width))
+  const bottom = Math.max(...known.map((rect) => rect.y + rect.height))
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+// The rectangle around the rectangles (in canvas coordinates) that the view
+// shows: those that meet the free part of the canvas (the canvas less the
+// strips; a touch of an edge only is no meeting). With none in the view, the
+// rectangle around all that are known, thus a thing placed at it goes to the
+// nearest edge of the canvas; null with none known. The bar of a group is
+// placed at it: with elements in two frames far apart, the bar stays at the
+// ones that the user sees.
+export function shownUnion(rects: readonly (Rect | null)[], canvas: Size, strips: Strips): Rect | null {
+  const free = { x: 0, y: strips.top, width: canvas.width, height: canvas.height - strips.bottom - strips.top }
+  const shown = rects.filter((rect) => rect !== null && meets(rect, free))
+  return unionOf(shown.length > 0 ? shown : rects)
 }

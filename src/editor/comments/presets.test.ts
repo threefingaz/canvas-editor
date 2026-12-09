@@ -1,7 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import { commentLimit } from '../../requests/format.ts'
 import { commentText } from '../inspector/edit.ts'
-import { donePresets, elementPresets, linkPresets, opensList, screenPresets, type Preset } from './presets.ts'
+import {
+  donePresets,
+  elementPresets,
+  groupPresets,
+  linkPresets,
+  opensList,
+  screenPresets,
+  sharedTexts,
+  type Preset,
+} from './presets.ts'
 
 const keys = (presets: readonly Preset[]) => presets.map((preset) => preset.key)
 
@@ -174,6 +183,46 @@ describe('donePresets', () => {
 
   test('none with no comments', () => {
     expect(donePresets(elementPresets('host', false), []).size).toBe(0)
+  })
+})
+
+describe('groupPresets', () => {
+  test('one list gives it as it is', () => {
+    expect(keys(groupPresets([elementPresets('library', false)]))).toEqual(keys(elementPresets('library', false)))
+  })
+
+  test('the requests that each element has, in the sequence of the first list', () => {
+    const shared = groupPresets([elementPresets('library', false), elementPresets('host', false)])
+    expect(keys(shared)).toEqual(['duplicate', 'stand-out-more', 'stand-out-less', 'shorten-text', 'next-state', 'error-state', 'simplify'])
+    const reversed = groupPresets([elementPresets('host', false), elementPresets('library', false)])
+    expect(keys(reversed)).toEqual(keys(shared))
+  })
+
+  test('an element of an option takes the requests for a state from all', () => {
+    const shared = groupPresets([elementPresets('library', false), elementPresets('library', true)])
+    expect(keys(shared)).toEqual(keys(elementPresets('library', true)))
+  })
+
+  test('the screens that each screen of the group can link to', () => {
+    const shared = groupPresets([linkPresets(screens, 'onboarding/welcome'), linkPresets(screens, 'onboarding/workspace')])
+    expect(keys(shared)).toEqual(['link:onboarding/workspace-email-error', 'link:settings/workspace'])
+  })
+
+  test('none with no list, and with an element that has no request', () => {
+    expect(groupPresets([])).toEqual([])
+    expect(groupPresets([elementPresets('library', false), []])).toEqual([])
+  })
+})
+
+describe('sharedTexts', () => {
+  test('the texts that each place has, each one time', () => {
+    expect(sharedTexts([['a', 'b', 'a'], ['b', 'a'], ['a', 'c']])).toEqual(['a'])
+    expect(sharedTexts([['a', 'b']])).toEqual(['a', 'b'])
+  })
+
+  test('none with no place, and with a place with no comment', () => {
+    expect(sharedTexts([])).toEqual([])
+    expect(sharedTexts([['a'], []])).toEqual([])
   })
 })
 

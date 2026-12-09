@@ -372,6 +372,22 @@ describe('the pick in the select of a row', () => {
     expect(pickedToken(row, null)).toBeNull()
     expect(pickedToken(row, 'palette.primary.main')).toBeNull()
   })
+
+  test('a mixed row has no current item: each item of the row is a change', () => {
+    const linked = paddingRow({ state: 'linked', token: spacing(2) })
+    expect(pickedToken(linked, 'spacing.2', true)).toEqual(spacing(2))
+    expect(pickedToken(linked, 'spacing.2', false)).toBeNull()
+    expect(pickedToken(linked, 'spacing.4', true)).toEqual(spacing(4))
+    // "None" of a zero row is a change too.
+    const zero = paddingRow({ state: 'empty', token: null }, '0px')
+    expect(pickedToken(zero, noneItem)).toBeNull()
+    expect(pickedToken(zero, noneItem, true)).toBe('none')
+    // What is not an item of the row is still no pick.
+    expect(pickedToken(linked, null, true)).toBeNull()
+    expect(pickedToken(linked, 'palette.primary.main', true)).toBeNull()
+    const withZero = paddingRow({ state: 'linked', token: spacing(2) }, '16px', { tokens: [spacing(0), ...steps] })
+    expect(pickedToken(withZero, noneItem, true)).toBeNull()
+  })
 })
 
 // The item "None" of a spacing, a radius and a shadow: the value goes to zero

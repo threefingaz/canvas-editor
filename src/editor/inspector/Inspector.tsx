@@ -1,45 +1,26 @@
 import {
-  ArrowsInCardinalIcon,
-  ArrowsOutCardinalIcon,
   ChatCircleTextIcon,
   CheckIcon,
   CopyIcon,
   CursorClickIcon,
   ListChecksIcon,
-  LinkSimpleIcon,
-  MagnetIcon,
   SquaresFourIcon,
 } from '@phosphor-icons/react'
-import {
-  Fragment,
-  startTransition,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { library, screens, type ScreenEntry } from 'virtual:canvas-screens'
 import type { Edit, Target } from '../../requests/format.ts'
-import { messageOf } from '../../tokens/format.ts'
 import { bubble } from '../comments/bubble-store.ts'
 import { useCopy, type CopyState } from '../copy.ts'
-import { editBlock } from '../edits/keep.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
-import { frameWindowOf, inLiveFrame } from '../frame-window.ts'
 import { IssuesPanel } from '../issues/IssuesPanel.tsx'
 import { breadcrumb, elementOf, fiberName, siteOf, type Fiber, type Site } from '../locate/fiber.ts'
 import { ownTextNode } from '../preview/apply.ts'
-import { editAttribute } from '../preview/css.ts'
 import { Project } from '../project/Project.tsx'
 import { nodesAt, pickElement } from '../selection/pick.ts'
-import { selection, selectionKey, useSelection, type Selected } from '../selection/store.ts'
+import { isGroup, selection, selectionKey, useSelectionList, type Selected } from '../selection/store.ts'
 import { selectionTarget } from '../selection/target.ts'
 import { useTokenFile } from '../tokens/editor-tokens.ts'
 import { frameTokens } from '../tokens/frame-tokens.ts'
-import { readStyles, type ElementStyles } from '../tokens/read-styles.ts'
 import {
   Alert,
   AlertDescription,
@@ -50,7 +31,6 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-  Button,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -64,9 +44,9 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  TextInputControl,
 } from '../ui'
 import { Changes } from './Changes.tsx'
+import { ContentSection } from './ContentSection.tsx'
 import {
   controlOf,
   isLayoutProperty,
@@ -79,9 +59,13 @@ import {
   textEditable,
 } from './edit.ts'
 import { LayoutControl, type Axes } from './LayoutControls.tsx'
+import { GroupView } from './GroupView.tsx'
 import { inspectorModel, type InspectorRow, type InspectorSection, type SidesKey } from './model.ts'
+import { RowActions } from './RowActions.tsx'
+import { actionToken } from './shared.ts'
 import { isTab, type Tab } from './tabs.ts'
 import { TokenControl } from './TokenControl.tsx'
+import { stylesOf, useEditBlock, useStyleChanges, useTextChanges } from './use-styles.ts'
 import { ValueRow } from './ValueRow.tsx'
 
 // The column at the right of the editor, with three tabs (`tabs.ts`). Design:
@@ -94,26 +78,29 @@ import { ValueRow } from './ValueRow.tsx'
 // each side (`sidesAction`). The Layout section has a segmented control for the
 // direction, the wrap, the alignment and the justification of a flex or grid
 // container. The Content section changes the text of an element whose place
-// gives one text. With nothing selected, Design says so. Changes: the listed
-// screen (the screen of the last click on a frame, its title or a pin), its
-// title and file, its Changes list and then its Issues list, in one column
-// that scrolls; the tab shows the count of the items of the Changes list.
-// Its header has "Comment on the screen" and "Ask for options" of the screen
-// (not for an option), as the title row of the frame has them: at a low zoom
-// the title row has no room for its buttons. They move the canvas to the
-// title row first (`onShowTitle`), where the bubble or the options panel
-// opens. A click on a row selects its element and moves the canvas to it
-// when it is not in the view (`onReveal`); the tab stays. A comment, a
-// request for options, a move and a removal are made on the canvas: the bar
-// of the selection (`SelectionBar.tsx`), the bubble of a comment and the
-// options panel (`CommentBubble.tsx`). While a screen has an open request to keep an
-// option, its elements take no edit (the option replaces their markup), and
-// the view of an element says why. An edit goes to the edits store, and the
-// preview shows it in the frame. Project: each screen of the project by flow,
-// with its counts (`project/Project.tsx`); a click on a row lists the screen
-// in Changes and fits its frame (`onOpenScreen`). With the Preview switch on, the editor does
-// not render the column (`App.tsx`), and an error of the token file shows at
-// the top of the canvas.
+// gives one text. With nothing selected, Design says so. With more than one
+// element selected (a click with Shift), Design shows the values that the
+// elements share, and a change goes to each of them (`GroupView.tsx`).
+// Changes: the listed screen (the screen of the last click on a frame, its
+// title or a pin), its title and file, its Changes list and then its Issues
+// list, in one column that scrolls; the tab shows the count of the items of
+// the Changes list. Its header has "Comment on the screen" and "Ask for
+// options" of the screen (not for an option), as the title row of the frame
+// has them: at a low zoom the title row has no room for its buttons. They
+// move the canvas to the title row first (`onShowTitle`), where the bubble or
+// the options panel opens. A click on a row selects its element and moves the
+// canvas to it when it is not in the view (`onReveal`); the tab stays. A
+// comment, a request for options, a move and a removal are made on the
+// canvas: the bar of the selection (`SelectionBar.tsx`), the bubble of a
+// comment and the options panel (`CommentBubble.tsx`). While a screen has an
+// open request to keep an option, its elements take no edit (the option
+// replaces their markup), and the view of an element says why. An edit goes
+// to the edits store, and the preview shows it in the frame. Project: each
+// screen of the project by flow, with its counts (`project/Project.tsx`); a
+// click on a row lists the screen in Changes and fits its frame
+// (`onOpenScreen`). With the Preview switch on, the editor does not render
+// the column (`App.tsx`), and an error of the token file shows at the top of
+// the canvas.
 
 // Builds an edit from the target and the width of the frame.
 type Build = (target: Target, width: number) => Edit | null
@@ -167,7 +154,8 @@ export function Inspector({
   onShowTitle,
   onReveal,
 }: InspectorProps) {
-  const selected = useSelection()
+  const list = useSelectionList()
+  const selected = list.length === 1 ? list[0] : null
   const screen = screenId === null ? undefined : screens.find((entry) => entry.id === screenId)
   return (
     <aside className="relative h-full w-[300px] shrink-0" data-inspector="">
@@ -193,7 +181,9 @@ export function Inspector({
             </TabsList>
           </div>
           <TabsContent value="design" className="flex min-h-0 flex-col">
-            {selected ? (
+            {isGroup(list.length) ? (
+              <GroupView selected={list} />
+            ) : selected ? (
               <ElementView key={selectionKey(selected)} selected={selected} />
             ) : (
               <NothingSelected />
@@ -239,7 +229,10 @@ function NothingSelected() {
           <CursorClickIcon />
         </EmptyMedia>
         <EmptyTitle>Nothing selected</EmptyTitle>
-        <EmptyDescription>Click an element in a frame to see its place in the code and its style values.</EmptyDescription>
+        <EmptyDescription>
+          Click an element in a frame to see its place in the code and its style values. Click with Shift to select more
+          than one element and change them together.
+        </EmptyDescription>
       </EmptyHeader>
     </Empty>
   )
@@ -323,80 +316,6 @@ function ScreenChanges({ screen, document, onShowScreen, onShowTitle, onReveal }
   )
 }
 
-type ReadResult = { styles: ElementStyles | null; error: string | null }
-
-// The styles of the element. No styles when the node is no longer in a live
-// frame (a frame reloads, and the selection finds the element again; until
-// then the node stays in the old document, which has no window). An error of
-// the reading is shown in place of the sections.
-function stylesOf(node: Element): ReadResult {
-  if (!inLiveFrame(node)) return { styles: null, error: null }
-  try {
-    return { styles: readStyles(node), error: null }
-  } catch (error) {
-    console.error(error)
-    return { styles: null, error: messageOf(error) }
-  }
-}
-
-// A count that grows when the styles of the node can have changed: its class,
-// its inline style or the edits of the preview on it, or the style elements of
-// its frame (a hot update of the theme of the library writes new rules there,
-// and the preview writes its rules there). The end of a transition counts
-// too: the computed value of a property with a transition (the fill of a
-// Button) reaches the new value only at the end.
-//
-// The new count renders in a transition of React: the reading of the styles
-// and the rows of the sections render in tasks of their own, not in the task
-// of the click whose edit the preview wrote (a large stylesheet makes the
-// reading cost some milliseconds).
-function useStyleChanges(node: Element): number {
-  const [count, increase] = useReducer((value: number) => value + 1, 0)
-  useEffect(() => {
-    const frameWindow = frameWindowOf(node.ownerDocument)
-    if (!frameWindow) return
-    const observer = new frameWindow.MutationObserver(() => startTransition(() => increase()))
-    observer.observe(node, { attributes: true, attributeFilter: ['class', 'style', editAttribute] })
-    const head = node.ownerDocument.head
-    if (head) observer.observe(head, { childList: true, subtree: true, characterData: true })
-    const ended = (event: Event) => {
-      if (event.target === node) increase()
-    }
-    node.addEventListener('transitionend', ended)
-    node.addEventListener('transitioncancel', ended)
-    return () => {
-      observer.disconnect()
-      node.removeEventListener('transitionend', ended)
-      node.removeEventListener('transitioncancel', ended)
-    }
-  }, [node])
-  return count
-}
-
-// Renders again when the own text of the node changes: the preview of a text
-// edit sets it, and React can put in a new text node. A change of a text
-// deeper in the node does not count.
-function useTextChanges(node: Element) {
-  const [, increase] = useReducer((value: number) => value + 1, 0)
-  useEffect(() => {
-    const frameWindow = frameWindowOf(node.ownerDocument)
-    if (!frameWindow) return
-    const observer = new frameWindow.MutationObserver((records) => {
-      if (records.some((record) => record.target === node || record.target.parentNode === node)) increase()
-    })
-    observer.observe(node, { childList: true, characterData: true, subtree: true })
-    return () => observer.disconnect()
-  }, [node])
-}
-
-// The reason why the screen takes no edit (`editBlock`), or null. A text or
-// null: the view renders again only when it changes, not at each edit of the
-// screen, thus an edit does not render the rows of the sections.
-function useEditBlock(screenId: string): string | null {
-  const get = () => editBlock(edits.get(screenId))
-  return useSyncExternalStore(edits.subscribe, get, get)
-}
-
 function ElementView({ selected }: { selected: Selected }) {
   // The element is read from the location of the selection, not from the
   // node: an element that renders no node of its own shares its node with an
@@ -410,7 +329,8 @@ function ElementView({ selected }: { selected: Selected }) {
   // A change of the styles reads them again (`changes` of `StylesView`). The
   // view stays mounted, thus a control keeps its focus after an edit: a pick
   // in a select changes the preview, and the preview changes the styles.
-  const changes = useStyleChanges(selected.node)
+  const nodeList = useMemo(() => [selected.node], [selected.node])
+  const changes = useStyleChanges(nodeList)
   const tag = selected.node.tagName.toLowerCase()
   const role = site?.origin === 'host' ? 'HTML element' : `component${component ? ` ${component}` : ''}, renders <${tag}>`
   // The count of copies that the place in the code draws: an edit changes
@@ -419,7 +339,7 @@ function ElementView({ selected }: { selected: Selected }) {
   const nodes = nodesAt(selected.node.ownerDocument, selected.loc)
   const copies = nodes.length
   // The text of the place: one text node in each copy, the same in all.
-  useTextChanges(selected.node)
+  useTextChanges(nodeList)
   const texts = nodes.map((node) => ownTextNode(node)?.nodeValue ?? null)
   const text = textEditable(texts) ? texts[0] : null
   // The rows of four sides that the user split; they stay split while the
@@ -592,7 +512,7 @@ function StylesView({ node, changes, onEdit, split, onSplit, content }: StylesPr
                       }
                       actions={
                         onEdit && (rowAction(row) !== null || sidesAction(row) !== null) ? (
-                          <RowActions row={row} onEdit={onEdit} onSplit={onSplit} />
+                          <ElementRowActions row={row} onEdit={onEdit} onSplit={onSplit} />
                         ) : undefined
                       }
                     />
@@ -637,76 +557,20 @@ function LayoutRow({ row, section, onEdit }: { row: InspectorRow; section: Inspe
   )
 }
 
-// The buttons of a row: "Link" for a value equal to a token, "Use nearest"
-// for a value with a nearest token, and the split or the join of four sides.
-function RowActions({ row, onEdit, onSplit }: { row: InspectorRow; onEdit: Apply; onSplit: (key: SidesKey) => void }) {
-  const action = rowAction(row)
-  const state = row.state
-  const nearest = state?.state === 'none' ? state.nearest : null
-  const sidesKind = sidesAction(row)
-  const sides = sidesKind === null ? undefined : row.sides
+// The buttons of a row of one element (`RowActions.tsx`): "Link" and "Use
+// nearest" give the row the token of its action, and the split or the join
+// goes to the sides of the row.
+function ElementRowActions({ row, onEdit, onSplit }: { row: InspectorRow; onEdit: Apply; onSplit: (key: SidesKey) => void }) {
+  const token = actionToken(row)
+  const sides = row.sides
   return (
-    <>
-      {action === 'link' && state?.state === 'equal' && (
-        <Button
-          size="xs"
-          variant="ghost"
-          title={`Link to ${state.token.name}`}
-          onClick={() => onEdit((target, width) => rowEdit(row, state.token, target, width))}
-          data-row-action="link"
-        >
-          <LinkSimpleIcon data-icon="inline-start" />
-          Link
-        </Button>
-      )}
-      {action === 'nearest' && nearest && (
-        <Button
-          size="xs"
-          variant="ghost"
-          title={`Use ${nearest.name}`}
-          onClick={() => onEdit((target, width) => rowEdit(row, nearest, target, width))}
-          data-row-action="nearest"
-        >
-          <MagnetIcon data-icon="inline-start" />
-          Use nearest
-        </Button>
-      )}
-      {sides && (
-        <span data-row-action={sidesKind}>
-          <PanelIconButton
-            label={sidesKind === 'join' ? 'One value for all sides' : 'One value for each side'}
-            onClick={() => onSplit(sides.key)}
-          >
-            {sidesKind === 'join' ? <ArrowsInCardinalIcon /> : <ArrowsOutCardinalIcon />}
-          </PanelIconButton>
-        </span>
-      )}
-    </>
-  )
-}
-
-// The text of the element. The input saves the text on Enter and when it loses
-// the focus; Escape puts back the text. An empty text puts back the text too.
-// The text field commits on Enter and again on the blur that Enter calls, in
-// one run of the event, before the panel renders the new text. The second
-// commit of the same value in that run does nothing: after a text back to its
-// code value, the first one took the edit out, and the second one, with the
-// shown (previewed) text of this render, would make a new edit from it back
-// to the code. The mark goes away when the run ends.
-function ContentSection({ text, onText }: { text: string; onText: (text: string) => void }) {
-  const sent = useRef<string | null>(null)
-  const commit = (next: string) => {
-    if (sent.current === next) return
-    sent.current = next
-    queueMicrotask(() => {
-      sent.current = null
-    })
-    onText(next)
-  }
-  return (
-    <PanelSection title="Content" spacing="technical" data-section="Content">
-      <TextInputControl name="Text" value={text} commitOnBlur onValueChange={commit} />
-    </PanelSection>
+    <RowActions
+      action={rowAction(row)}
+      token={token}
+      sidesKind={sidesAction(row)}
+      onAction={() => token && onEdit((target, width) => rowEdit(row, token, target, width))}
+      onSplit={() => sides && onSplit(sides.key)}
+    />
   )
 }
 

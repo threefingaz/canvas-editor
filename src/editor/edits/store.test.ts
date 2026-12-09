@@ -84,6 +84,76 @@ describe('edits store', () => {
     expect(ids(store, welcome)).toEqual(['e1', 'e2'])
   })
 
+  test('applyAll writes the edits of two screens in one history record', () => {
+    const store = createEditsStore()
+    const listener = vi.fn()
+    store.subscribe(listener)
+    const changed = store.applyAll([
+      { screenId: welcome, edit: edit('e1') },
+      { screenId: profile, edit: edit('e2', undefined, { file: 'screens/settings/profile.tsx' }) },
+      { screenId: welcome, edit: edit('e3', text('a', 'b'), { line: 20 }) },
+    ])
+    expect(changed).toBe(true)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(ids(store, welcome)).toEqual(['e1', 'e3'])
+    expect(ids(store, profile)).toEqual(['e2'])
+
+    store.undo()
+    expect(store.screens()).toEqual({})
+    expect(store.canUndo()).toBe(false)
+    store.redo()
+    expect(ids(store, welcome)).toEqual(['e1', 'e3'])
+    expect(ids(store, profile)).toEqual(['e2'])
+    expect(store.canRedo()).toBe(false)
+  })
+
+  test('applyAll with a list that changes nothing makes no history record', () => {
+    const store = createEditsStore()
+    expect(store.applyAll([])).toBe(false)
+    expect(store.canUndo()).toBe(false)
+
+    store.apply(welcome, edit('e1', text('Welcome', 'Hello')))
+    const list = store.get(welcome)
+    const listener = vi.fn()
+    store.subscribe(listener)
+    // The same text again merges into the same item.
+    expect(store.applyAll([{ screenId: welcome, edit: edit('e2', text('Welcome', 'Hello')) }])).toBe(false)
+    expect(store.get(welcome)).toBe(list)
+    expect(listener).not.toHaveBeenCalled()
+    store.undo()
+    expect(store.screens()).toEqual({})
+  })
+
+  test('applyAll takes out the edits that an edit replaces, in the same record', () => {
+    const store = createEditsStore()
+    const order = (before: number, after: number): Change => ({ kind: 'order', before, after, of: 3, previewed: true })
+    store.apply(welcome, edit('e1', order(0, 1), { line: 12 }))
+    store.applyAll([
+      { screenId: welcome, edit: edit('e2', order(2, 1), { line: 14 }), replaces: ['e1', 'missing'] },
+      { screenId: profile, edit: edit('e3') },
+    ])
+    expect(ids(store, welcome)).toEqual(['e2'])
+    expect(ids(store, profile)).toEqual(['e3'])
+    store.undo()
+    expect(ids(store, welcome)).toEqual(['e1'])
+    expect(ids(store, profile)).toEqual([])
+  })
+
+  test('applyAll merges an edit with an earlier edit of its target, also one of the same list', () => {
+    const store = createEditsStore()
+    store.apply(welcome, edit('e1', text('Welcome', 'Hello')))
+    store.applyAll([
+      { screenId: welcome, edit: edit('e2', text('Hello', 'Hi')) },
+      { screenId: profile, edit: edit('e3', text('Name', 'Your name')) },
+      { screenId: profile, edit: edit('e4', text('Your name', 'Full name')) },
+    ])
+    expect(store.get(welcome)).toEqual([{ edit: edit('e2', text('Welcome', 'Hi')) }])
+    expect(store.get(profile)).toEqual([{ edit: edit('e4', text('Name', 'Full name')) }])
+    store.undo()
+    expect(store.get(welcome)).toEqual([{ edit: edit('e1', text('Welcome', 'Hello')) }])
+    expect(store.get(profile)).toEqual([])
+  })
+
   test('discard takes an edit out', () => {
     const store = createEditsStore()
     store.apply(welcome, edit('e1'))

@@ -28,6 +28,7 @@ import {
 } from './bubble.ts'
 import { CommentBox } from './CommentBox.tsx'
 import { FloatingHeader } from './FloatingHeader.tsx'
+import { GroupPanel } from './GroupPanel.tsx'
 import { elementAnchor, rowAnchor, targetSite, titleAnchor, usePanelPlace } from './floating.ts'
 import { OptionsPanel } from './OptionsPanel.tsx'
 import { lostPin, screenPin } from './pins.ts'
@@ -62,8 +63,9 @@ import { QuickRequests } from './QuickRequests.tsx'
 // element or for the screen. A click adds one through `add`, as the button
 // "Add" does, and leaves the draft of the box as it is.
 //
-// The layer holds the options panel too (`OptionsPanel.tsx`): the store has
-// one state for the two, thus only one of them is open.
+// The layer holds the options panel too (`OptionsPanel.tsx`), and the panel
+// of a group of selected elements (`GroupPanel.tsx`): the store has one state
+// for them, thus only one of them is open.
 
 type CommentBubbleProps = {
   view: View
@@ -81,7 +83,16 @@ export function CommentBubble({ view, frames, documents, shown }: CommentBubbleP
   useEffect(() => {
     if (gone) bubble.send({ type: 'close' })
   }, [gone])
-  if (!shown || state.kind === 'closed' || !box) return null
+  if (!shown || state.kind === 'closed') return null
+  // The panel of a group is of no frame: it is at the bar of the group.
+  if (state.kind === 'group') {
+    return (
+      <div className="pointer-events-none absolute inset-0 overflow-clip" data-bubble-layer="">
+        <GroupPanel panel={state.panel} />
+      </div>
+    )
+  }
+  if (!box) return null
   const key = bubblePlace(state)
   const document = documents.get(box.screen.id) ?? null
   return (

@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'vitest'
+import { applyFollow, followChange } from '../selection/follow.ts'
 import { createSelectionStore, type Selected } from '../selection/store.ts'
-import { createBubbleStore, followSelection } from './bubble-store.ts'
-import { draftKey, liveTarget, optionsDraftKey, type Bubble } from './bubble.ts'
+import { createBubbleStore, followSelection, moveGroupDrafts } from './bubble-store.ts'
+import { draftKey, groupDraftKey, liveTarget, optionsDraftKey, type OpenBubble } from './bubble.ts'
 
 const target = { screenId: 'onboarding/welcome', loc: null }
+
+// The keys of the elements of a group, for the key of its draft.
+const group = ['a', 'b']
 
 describe('createBubbleStore', () => {
   test('an event that changes the state notifies; one that changes nothing does not', () => {
@@ -15,9 +19,9 @@ describe('createBubbleStore', () => {
     store.send({ type: 'open-new', target })
     expect(store.get()).toEqual({ kind: 'new', target })
     expect(calls).toBe(1)
-    store.send({ type: 'selected', same: true })
+    store.send({ type: 'selected', same: true, count: 1 })
     expect(calls).toBe(1)
-    store.send({ type: 'selected', same: false })
+    store.send({ type: 'selected', same: false, count: 1 })
     expect(store.get()).toEqual({ kind: 'closed' })
     expect(calls).toBe(2)
   })
@@ -47,6 +51,36 @@ describe('createBubbleStore', () => {
   })
 })
 
+describe('moveDraft', () => {
+  test('gives the draft to a new key, joined with the draft there, one time', () => {
+    const store = createBubbleStore()
+    store.setDraft('a', 'On each button')
+    store.moveDraft('a', 'b')
+    expect([store.draft('a'), store.draft('b')]).toEqual(['', 'On each button'])
+    // A second call, and a key with no draft, change nothing.
+    store.moveDraft('a', 'b')
+    store.moveDraft('c', 'b')
+    expect(store.draft('b')).toBe('On each button')
+    store.setDraft('a', 'Denser')
+    store.moveDraft('a', 'b')
+    expect(store.draft('b')).toBe('On each button\n\nDenser')
+    store.moveDraft('b', 'b')
+    expect(store.draft('b')).toBe('On each button\n\nDenser')
+  })
+})
+
+describe('moveGroupDrafts', () => {
+  test('gives the comment and the note of a group to the key of its elements now, with no panel open', () => {
+    const store = createBubbleStore()
+    store.setDraft(groupDraftKey('comment', group), 'On each button')
+    store.setDraft(groupDraftKey('options', group), 'Denser')
+    moveGroupDrafts(group, ['a', 'c'], store)
+    expect(store.draft(groupDraftKey('comment', group))).toBe('')
+    expect(store.draft(groupDraftKey('comment', ['a', 'c']))).toBe('On each button')
+    expect(store.draft(groupDraftKey('options', ['a', 'c']))).toBe('Denser')
+  })
+})
+
 describe('dropDrafts', () => {
   test('removes each draft of one screen, and keeps the drafts of the others', () => {
     const store = createBubbleStore()
@@ -59,6 +93,17 @@ describe('dropDrafts', () => {
     expect(store.draft(draftKey(target))).toBe('')
     expect(store.draft(draftKey(element))).toBe('')
     expect(store.draft(draftKey(other))).toBe('Keep')
+  })
+
+  test('keeps the drafts of a group, also for a screen with the id of their word', () => {
+    const store = createBubbleStore()
+    store.setDraft(groupDraftKey('comment', group), 'On each button')
+    store.setDraft(groupDraftKey('options', group), 'Denser')
+    store.setDraft(draftKey({ screenId: 'comment', loc: null }), 'On the screen')
+    for (const id of ['comment', 'options', 'group']) store.dropDrafts(id)
+    expect(store.draft(groupDraftKey('comment', group))).toBe('On each button')
+    expect(store.draft(groupDraftKey('options', group))).toBe('Denser')
+    expect(store.draft(draftKey({ screenId: 'comment', loc: null }))).toBe('')
   })
 })
 
@@ -81,6 +126,62 @@ describe('followSelection', () => {
     expect(store.get().kind).toBe('new')
     selected.select(at('b', {}))
     expect(store.get().kind).toBe('closed')
+  })
+
+  test('the same group with new nodes after a reload keeps the bubble', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([at('a', {}), at('b', {})], false)
+    store.send({ type: 'open-new', target })
+    selected.replaceAll([[at('a', {}), at('a', {})]])
+    selected.replaceAll([[at('b', {}), at('b', {})]])
+    expect(store.get().kind).toBe('new')
+    selected.set([at('a', {}), at('b', {})], false)
+    expect(store.get().kind).toBe('new')
+  })
+
+  test('a new element of a group, one that goes out, and a new sequence close the bubble', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([at('a', {}), at('b', {})], false)
+    store.send({ type: 'open-new', target })
+    selected.toggle(at('c', {}))
+    expect(store.get().kind).toBe('closed')
+    store.send({ type: 'open-new', target })
+    selected.toggle(at('c', {}))
+    expect(store.get().kind).toBe('closed')
+    store.send({ type: 'open-new', target })
+    selected.set([at('b', {}), at('a', {})], false)
+    expect(store.get().kind).toBe('closed')
+  })
+
+  test('a second element next to the one element closes the bubble of that element', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.select(at('a', {}))
+    store.send({ type: 'open-new', target })
+    selected.toggle({ ...at('b', {}), screenId: 'onboarding/welcome-mobile' })
+    expect(store.get().kind).toBe('closed')
+  })
+
+  test('the event has the count of the selected elements', () => {
+    const selected = createSelectionStore()
+    const events: unknown[] = []
+    const store = { ...createBubbleStore(), send: (event: unknown) => events.push(event) }
+    followSelection(store, selected)
+    selected.select(at('a', {}))
+    selected.toggle(at('b', {}))
+    selected.replaceAll([[at('b', {}), at('b', {})]])
+    selected.clear()
+    expect(events).toEqual([
+      { type: 'selected', same: false, count: 1 },
+      { type: 'selected', same: false, count: 2 },
+      { type: 'selected', same: true, count: 2 },
+      { type: 'selected', same: false, count: 0 },
+    ])
   })
 
   test('no element closes the bubble, and the stop ends the follow', () => {
@@ -162,7 +263,7 @@ describe('an element that the agent moved or took out of the screen file', () =>
     store.send({ type: 'gone', screenId, loc: from })
     store.keepOpen(() => selected.clear())
     expect(store.get()).toMatchObject({ kind: 'new', target: { screenId, loc: from }, detached: true })
-    expect(liveTarget(store.get() as Exclude<Bubble, { kind: 'closed' }>)).toBeNull()
+    expect(liveTarget(store.get() as OpenBubble)).toBeNull()
     expect(store.draft(draftKey({ screenId, loc: from }))).toBe('Make this a table')
   })
 
@@ -190,5 +291,77 @@ describe('an element that the agent moved or took out of the screen file', () =>
     store.keepOpen(() => selected.select(at(to)))
     selected.select(at('screens/onboarding/welcome.tsx:3:5'))
     expect(store.get().kind).toBe('closed')
+  })
+})
+
+describe('the panel of a group', () => {
+  const screenId = 'onboarding/welcome'
+  const at = (loc: string): Selected => ({ screenId, loc, index: 0, name: 'Button', node: {} as Element })
+  const first = at('screens/onboarding/welcome.tsx:12:7')
+  const second = at('screens/onboarding/welcome.tsx:15:7')
+
+  // What `Follow` of the overlay does for an element that the agent took out
+  // of the screen file (`followChange`, `applyFollow`): `gone` only for the
+  // one selected element, read before the change, and the change under
+  // `keepOpen`.
+  const takeOut = (store: ReturnType<typeof createBubbleStore>, selected: ReturnType<typeof createSelectionStore>, entry: Selected) => {
+    applyFollow(followChange([entry], [{ action: 'clear' }], selected.get() !== null), store, selected, (from, to) => moveGroupDrafts(from, to, store))
+  }
+
+  test('a group of two with its panel open, one element goes under keepOpen: the panel closes, the draft stays', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([first, second], false)
+    store.send({ type: 'open-group', panel: 'comment' })
+    store.setDraft(groupDraftKey('comment', group), 'Shorter labels')
+    const events: string[] = []
+    const send = store.send
+    store.send = (event) => {
+      events.push(event.type)
+      send(event)
+    }
+    takeOut(store, selected, second)
+    expect(selected.get()).toEqual(first)
+    expect(store.get()).toEqual({ kind: 'closed' })
+    expect(store.draft(groupDraftKey('comment', group))).toBe('Shorter labels')
+    // No `moved` and no `gone` went out: the element that is left has no
+    // panel of a place that would open detached.
+    expect(events).toEqual(['selected'])
+  })
+
+  test('a group of three that loses one under keepOpen keeps its panel', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([first, second, at('screens/onboarding/welcome.tsx:18:7')], false)
+    store.send({ type: 'open-group', panel: 'comment' })
+    takeOut(store, selected, second)
+    expect(selected.list()).toHaveLength(2)
+    expect(store.get()).toEqual({ kind: 'group', panel: 'comment' })
+  })
+
+  test('a reload of the frames keeps it; a change of the user closes it, and the draft stays', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([first, second], false)
+    store.send({ type: 'open-group', panel: 'comment' })
+    store.setDraft(groupDraftKey('comment', group), 'Shorter labels')
+    store.keepOpen(() => selected.replaceAll([[first, { ...first, node: {} as Element }]]))
+    expect(store.get().kind).toBe('group')
+    selected.toggle(second)
+    expect(store.get().kind).toBe('closed')
+    expect(store.draft(groupDraftKey('comment', group))).toBe('Shorter labels')
+  })
+
+  test('a panel of a place still stays open under keepOpen with one element left', () => {
+    const selected = createSelectionStore()
+    const store = createBubbleStore()
+    followSelection(store, selected)
+    selected.set([first, second], false)
+    store.send({ type: 'open-new', target: { screenId, loc: null } })
+    takeOut(store, selected, second)
+    expect(store.get().kind).toBe('new')
   })
 })

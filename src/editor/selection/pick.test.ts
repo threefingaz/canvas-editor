@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'vitest'
 import { loc, record } from '../locate/fiber-fixtures.ts'
-import { fiberOf, screenElement, type Fiber } from '../locate/fiber.ts'
+import { fiberOf, sameComponent, screenElement, type Fiber } from '../locate/fiber.ts'
 import {
+  clickSelection,
   findAgain,
   hiddenBy,
   hitAt,
+  likeOf,
   nodesAt,
   nodesByLoc,
   pickAt,
   pickElement,
+  picksByLoc,
   refind,
+  refindAll,
+  samePicks,
   screenRendered,
   siblingsOf,
   sitesIn,
@@ -109,6 +114,72 @@ describe('sitesIn', () => {
   test('a document with no body gives nothing', () => {
     expect(sitesIn({ ...frameDocument([], null), body: null })).toEqual([])
   })
+
+  test('each copy of a `map` has its index among the copies of its place, as a click gives it', () => {
+    const { nodes, chips } = screen()
+    const document = frameDocument(nodes, null)
+    const result = sitesIn(document)
+    expect(result.map((entry) => entry.index)).toEqual([0, 0, 1, 2])
+    for (const entry of result) {
+      expect(findAgain(document, entry.site.loc, entry.index!)?.node).toBe(entry.node)
+    }
+    expect(pickAt(frameDocument(nodes, chips[2].span), { x: 0, y: 0 }, nothing)?.index).toBe(result[3].index)
+  })
+
+  test('the inner and the outer element of one node each have the index of their own place', () => {
+    const { nodes } = rows()
+    const document = frameDocument(nodes, null)
+    const result = sitesIn(document)
+    expect(result.map((entry) => [entry.site.loc, entry.index])).toEqual([
+      [cardLoc, 0],
+      [rowLoc, 0],
+      [cardLoc, 1],
+      [rowLoc, 1],
+    ])
+    for (const entry of result) {
+      expect(findAgain(document, entry.site.loc, entry.index!)?.node).toBe(entry.node)
+    }
+  })
+
+  test('an element that repeats the location of an inner element of its node has no index, and counts no copy', () => {
+    const root = record(null, null, null)
+    const [first, second] = [0, 1].map(() => {
+      // A component that renders itself through a second one: two records
+      // with one location on one node, and one of a different place between.
+      const outer = record(Row, loc(rowLoc, 'Row', 'local'), root)
+      const card = record(CardRoot, loc(cardLoc, 'Card', 'library'), outer)
+      const inner = record(Row, loc(rowLoc, 'Row', 'local'), card)
+      return host('div', inner, null).node
+    })
+    const document = frameDocument([first, second], null)
+    expect(sitesIn(document).map((entry) => [entry.site.loc, entry.index])).toEqual([
+      [rowLoc, 0],
+      [cardLoc, 0],
+      [rowLoc, null],
+      [rowLoc, 1],
+      [cardLoc, 1],
+      [rowLoc, null],
+    ])
+    expect(nodesByLoc(document).get(rowLoc)).toEqual([first, second])
+    expect(findAgain(document, rowLoc, 1)?.node).toBe(second)
+  })
+
+  test('each entry has the type of its record', () => {
+    const { nodes } = rows()
+    expect(sitesIn(frameDocument(nodes, null)).map((entry) => entry.type)).toEqual([CardRoot, Row, CardRoot, Row])
+  })
+})
+
+describe('picksByLoc', () => {
+  test('gives each copy of each place as findAgain gives it', () => {
+    for (const { nodes } of [screen(), rows()]) {
+      const document = frameDocument(nodes, null)
+      for (const [place, picks] of picksByLoc(document)) {
+        expect(picks).toEqual(nodesAt(document, place).map((_, index) => findAgain(document, place, index)))
+      }
+    }
+    expect([...picksByLoc(frameDocument(screen().nodes, null)).keys()]).toEqual([stackLoc, chipLoc])
+  })
 })
 
 describe('pickElement', () => {
@@ -190,6 +261,191 @@ describe('a node that the preview hides', () => {
   })
 })
 
+describe('clickSelection', () => {
+  const picked = { loc: chipLoc, index: 0 }
+
+  test('a plain click selects the element at the point', () => {
+    expect(clickSelection(false, picked)).toEqual({ action: 'select', picked })
+  })
+
+  test('a plain click on no element clears the selection', () => {
+    expect(clickSelection(false, null)).toEqual({ action: 'clear' })
+  })
+
+  test('a click with a modifier adds the element or takes it out', () => {
+    expect(clickSelection(true, picked)).toEqual({ action: 'toggle', picked })
+  })
+
+  test('a click with a modifier on no element does nothing', () => {
+    expect(clickSelection(true, null)).toBeNull()
+  })
+})
+
+// The components of a frame document: each frame loads its own copy of each
+// module, thus a second call gives new functions with the same text.
+function components() {
+  return {
+    // The own component `Button` of the project.
+    Own: function Button() {
+      return 'own'
+    },
+    // A different component with the same name, from a different file.
+    Other: function Button() {
+      return 'other'
+    },
+    // The `Button` of the library.
+    Library: function Button() {
+      return 'library'
+    },
+  }
+}
+
+// A section with five elements, each a `button` node: a library `Button`, two
+// own `Button`s from one line (a `map`), a `Button` of a different file, and
+// a `Card.Header` of the library.
+function buttons(file = 'screens/a.tsx') {
+  const types = components()
+  const root = record(null, null, null)
+  const section = host('section', root, null)
+  const element = (type: unknown, place: string, tag: string, origin: 'library' | 'local') => {
+    const fiber = record(type, loc(place, tag, origin), section.fiber)
+    return { fiber, node: host('button', fiber, section.node).node }
+  }
+  const library = element(types.Library, `${file}:5:7`, 'Button', 'library')
+  const own = [0, 1].map(() => element(types.Own, `${file}:7:9`, 'Button', 'local'))
+  const other = element(types.Other, `${file}:9:7`, 'Button', 'local')
+  const header = element(function CardHeader() {}, `${file}:11:7`, 'Card.Header', 'library')
+  const nodes = [section.node, library.node, ...own.map((item) => item.node), other.node, header.node]
+  return { document: frameDocument(nodes, null), library, own, other, header, file }
+}
+
+describe('sameComponent', () => {
+  test('the same type, and two functions with the same text of two frame documents', () => {
+    const first = components()
+    const second = components()
+    expect(sameComponent(first.Own, first.Own)).toBe(true)
+    expect(sameComponent(first.Own, second.Own)).toBe(true)
+    expect(sameComponent('div', 'div')).toBe(true)
+  })
+
+  test('two components with one name and different texts are two', () => {
+    const { Own, Other } = components()
+    expect(Own.name).toBe(Other.name)
+    expect(sameComponent(Own, Other)).toBe(false)
+  })
+
+  // A known limit: the value of a location prop does not carry the import of
+  // its tag, thus two thin wrappers with one name and one text, from two
+  // files, cannot be told apart, and "Select all the same" takes the two.
+  test('two components with one name and the same text from two files count as one', () => {
+    const one = function Button(props: object) {
+      return props
+    }
+    const two = function Button(props: object) {
+      return props
+    }
+    expect(one).not.toBe(two)
+    expect(sameComponent(one, two)).toBe(true)
+  })
+
+  test('a type of `memo` or `forwardRef` is compared by its function', () => {
+    const first = components()
+    const second = components()
+    expect(sameComponent({ type: { render: first.Own } }, { type: { render: second.Own } })).toBe(true)
+    expect(sameComponent({ render: first.Own }, { render: first.Other })).toBe(false)
+  })
+
+  test('a type with no function is the same only as itself', () => {
+    expect(sameComponent('div', 'span')).toBe(false)
+    expect(sameComponent({}, {})).toBe(false)
+    expect(sameComponent(null, components().Own)).toBe(false)
+  })
+})
+
+describe('samePicks', () => {
+  test('the copies of a `map` come with their index, in document order', () => {
+    const { nodes, chips } = screen()
+    const like = likeOf(screenElement(fiberOf(chips[1].div)))!
+    expect(like).toMatchObject({ tag: 'Chip', origin: 'library' })
+    expect(samePicks(frameDocument(nodes, null), like, nothing)).toEqual(
+      chips.map((chip, index) => ({ node: chip.div, loc: chipLoc, name: 'Chip', index })),
+    )
+  })
+
+  test('an element that shares its node with an inner element has its own location and index', () => {
+    const { nodes, items } = rows()
+    expect(samePicks(frameDocument(nodes, null), likeOf(items[0].row)!, nothing)).toEqual(
+      items.map((item, index) => ({ node: item.div, loc: rowLoc, name: 'Row', index })),
+    )
+    const card = screenElement(fiberOf(items[1].div))
+    expect(samePicks(frameDocument(nodes, null), likeOf(card)!, nothing).map((picked) => [picked.loc, picked.index])).toEqual([
+      [cardLoc, 0],
+      [cardLoc, 1],
+    ])
+  })
+
+  test('a tag with a dot is one name', () => {
+    const { document, header, file } = buttons()
+    expect(samePicks(document, likeOf(header.fiber)!, nothing)).toEqual([
+      { node: header.node, loc: `${file}:11:7`, name: 'Card.Header', index: 0 },
+    ])
+    expect(samePicks(document, { tag: 'Card', origin: 'library', type: null }, nothing)).toEqual([])
+  })
+
+  test('an element that the preview hides is left out, and counts for the index of the next copy', () => {
+    const { nodes, chips } = screen()
+    const like = likeOf(screenElement(fiberOf(chips[0].div)))!
+    const hidden = (node: Element) => node === chips[1].div
+    expect(samePicks(frameDocument(nodes, null), like, hidden).map((picked) => picked.index)).toEqual([0, 2])
+  })
+
+  test('an own component and a library component with one name are two', () => {
+    const { document, library, own } = buttons()
+    expect(samePicks(document, likeOf(library.fiber)!, nothing).map((picked) => picked.node)).toEqual([library.node])
+    expect(samePicks(document, likeOf(own[0].fiber)!, nothing).map((picked) => [picked.node, picked.index])).toEqual([
+      [own[0].node, 0],
+      [own[1].node, 1],
+    ])
+  })
+
+  test('two `local` components with one name from different files are two', () => {
+    const { document, other, file } = buttons()
+    expect(samePicks(document, likeOf(other.fiber)!, nothing)).toEqual([
+      { node: other.node, loc: `${file}:9:7`, name: 'Button', index: 0 },
+    ])
+  })
+
+  test('an element of a different frame document finds the same component there', () => {
+    const first = buttons('screens/a.tsx')
+    const second = buttons('screens/a-mobile.tsx')
+    expect(first.own[0].fiber.type).not.toBe(second.own[0].fiber.type)
+    expect(samePicks(second.document, likeOf(first.own[0].fiber)!, nothing).map((picked) => picked.node)).toEqual(
+      second.own.map((item) => item.node),
+    )
+    expect(samePicks(second.document, likeOf(first.library.fiber)!, nothing).map((picked) => picked.node)).toEqual([
+      second.library.node,
+    ])
+  })
+
+  test('with no other element of its kind, it gives the element itself', () => {
+    const { nodes, stackDiv } = screen()
+    const like = likeOf(screenElement(fiberOf(stackDiv)))!
+    expect(samePicks(frameDocument(nodes, null), like, nothing)).toEqual([{ node: stackDiv, loc: stackLoc, name: 'Stack', index: 0 }])
+  })
+
+  test('a document with no element of the kind, or with no body, gives nothing', () => {
+    const { nodes } = screen()
+    const like = { tag: 'Button', origin: 'library' as const, type: null }
+    expect(samePicks(frameDocument(nodes, null), like, nothing)).toEqual([])
+    expect(samePicks({ ...frameDocument([], null), body: null }, like, nothing)).toEqual([])
+  })
+
+  test('likeOf: an element with no place in the code gives null', () => {
+    expect(likeOf(record('div', null, null))).toBeNull()
+    expect(likeOf(null)).toBeNull()
+  })
+})
+
 describe('findAgain', () => {
   test('finds the element with the same location and index in a new document', () => {
     const before = screen()
@@ -262,38 +518,48 @@ describe('nodesByLoc', () => {
   })
 })
 
+// `refind` with the place of the element as it is, and a walk of the document
+// for the element at a place.
+function refindIn(
+  selected: Parameters<typeof refind>[0],
+  document: Parameters<typeof refind>[1],
+  placeOf: (loc: string) => string | null = (loc) => loc,
+) {
+  return refind(selected, document, placeOf, (loc, index) => findAgain(document, loc, index))
+}
+
 describe('refind', () => {
   const ownNode = (ownerDocument: unknown, isConnected: boolean) => ({ ownerDocument, isConnected })
 
   test('keeps a node that is still in the current document', () => {
     const { nodes } = screen()
     const document = frameDocument(nodes, null)
-    expect(refind({ node: ownNode(document, true), loc: chipLoc, index: 0 }, document)).toEqual({ action: 'keep' })
+    expect(refindIn({ node: ownNode(document, true), loc: chipLoc, index: 0 }, document)).toEqual({ action: 'keep' })
   })
 
   test('waits while the new document has no screen yet', () => {
     const document = frameDocument([], null, false)
-    expect(refind({ node: ownNode({}, true), loc: chipLoc, index: 0 }, document)).toEqual({ action: 'wait' })
+    expect(refindIn({ node: ownNode({}, true), loc: chipLoc, index: 0 }, document)).toEqual({ action: 'wait' })
   })
 
   test('selects the element again in a new document, or in the same document when the node is out', () => {
     const { nodes, chips } = screen()
     const document = frameDocument(nodes, null)
     const expected = { action: 'select', picked: { node: chips[1].div, loc: chipLoc, index: 1, name: 'Chip' } }
-    expect(refind({ node: ownNode({}, true), loc: chipLoc, index: 1 }, document)).toEqual(expected)
-    expect(refind({ node: ownNode(document, false), loc: chipLoc, index: 1 }, document)).toEqual(expected)
+    expect(refindIn({ node: ownNode({}, true), loc: chipLoc, index: 1 }, document)).toEqual(expected)
+    expect(refindIn({ node: ownNode(document, false), loc: chipLoc, index: 1 }, document)).toEqual(expected)
   })
 
   test('clears when the element is gone', () => {
     const { nodes } = screen()
-    expect(refind({ node: ownNode({}, true), loc: chipLoc, index: 3 }, frameDocument(nodes, null))).toEqual({ action: 'clear' })
+    expect(refindIn({ node: ownNode({}, true), loc: chipLoc, index: 3 }, frameDocument(nodes, null))).toEqual({ action: 'clear' })
   })
 
   test('selects the element at the place that placeOf gives after a change of the screen file', () => {
     const { nodes, chips } = screen()
     const old = 'screens/a.tsx:9:9'
     const placeOf = (loc: string) => (loc === old ? chipLoc : null)
-    expect(refind({ node: ownNode({}, true), loc: old, index: 2 }, frameDocument(nodes, null), placeOf)).toEqual({
+    expect(refindIn({ node: ownNode({}, true), loc: old, index: 2 }, frameDocument(nodes, null), placeOf)).toEqual({
       action: 'select',
       picked: { node: chips[2].div, loc: chipLoc, index: 2, name: 'Chip' },
     })
@@ -303,8 +569,8 @@ describe('refind', () => {
     const { nodes } = screen()
     const document = frameDocument(nodes, null)
     const old = 'screens/a.tsx:9:9'
-    expect(refind({ node: ownNode({}, true), loc: old, index: 0 }, document, () => null)).toEqual({ action: 'clear' })
-    expect(refind({ node: ownNode({}, true), loc: old, index: 3 }, document, () => chipLoc)).toEqual({ action: 'clear' })
+    expect(refindIn({ node: ownNode({}, true), loc: old, index: 0 }, document, () => null)).toEqual({ action: 'clear' })
+    expect(refindIn({ node: ownNode({}, true), loc: old, index: 3 }, document, () => chipLoc)).toEqual({ action: 'clear' })
   })
 
   test('never takes the element at the old place when placeOf gives no place: a sibling can be there now', () => {
@@ -316,7 +582,7 @@ describe('refind', () => {
       asked.push(loc)
       return null
     }
-    expect(refind({ node: ownNode({}, true), loc: chipLoc, index: 1 }, frameDocument(nodes, null), placeOf)).toEqual({
+    expect(refindIn({ node: ownNode({}, true), loc: chipLoc, index: 1 }, frameDocument(nodes, null), placeOf)).toEqual({
       action: 'clear',
     })
     expect(asked).toEqual([chipLoc])
@@ -325,9 +591,70 @@ describe('refind', () => {
   test('takes the new place over the old one when the two have an element', () => {
     const { nodes, stackDiv } = screen()
     const placeOf = (loc: string) => (loc === chipLoc ? stackLoc : null)
-    const result = refind({ node: ownNode({}, true), loc: chipLoc, index: 0 }, frameDocument(nodes, null), placeOf)
+    const result = refindIn({ node: ownNode({}, true), loc: chipLoc, index: 0 }, frameDocument(nodes, null), placeOf)
     expect(result).toMatchObject({ action: 'select', picked: { loc: stackLoc, index: 0 } })
     expect(result.action === 'select' && result.picked.node).toBe(stackDiv)
+  })
+})
+
+describe('refindAll', () => {
+  const ownNode = (ownerDocument: unknown, isConnected: boolean) => ({ ownerDocument, isConnected })
+
+  test('gives the result of refind for each element, in their sequence', () => {
+    const { nodes, chips, stackDiv } = screen()
+    const document = frameDocument(nodes, null)
+    const selected = [
+      { node: ownNode({}, true), loc: chipLoc, index: 2 },
+      { node: ownNode(document, true), loc: chipLoc, index: 0 },
+      { node: ownNode({}, true), loc: stackLoc, index: 0 },
+      { node: ownNode({}, true), loc: chipLoc, index: 3 },
+    ]
+    expect(refindAll(selected, document)).toEqual(selected.map((entry) => refindIn(entry, document)))
+    expect(refindAll(selected, document).map((result) => (result.action === 'select' ? result.picked.node : result.action))).toEqual([
+      chips[2].div,
+      'keep',
+      stackDiv,
+      'clear',
+    ])
+  })
+
+  test('takes the place of each element from placeOf, and clears one with no certain place', () => {
+    const { nodes, chips } = screen()
+    const old = 'screens/a.tsx:9:9'
+    const selected = [
+      { node: ownNode({}, true), loc: old, index: 1 },
+      { node: ownNode({}, true), loc: chipLoc, index: 1 },
+    ]
+    const results = refindAll(selected, frameDocument(nodes, null), (entry) => (entry.loc === old ? chipLoc : null))
+    expect(results).toEqual([
+      { action: 'select', picked: { node: chips[1].div, loc: chipLoc, index: 1, name: 'Chip' } },
+      { action: 'clear' },
+    ])
+  })
+
+  test('walks the document one time for all elements, and not at all while each node is kept', () => {
+    const { nodes } = screen()
+    let walks = 0
+    const counted = (document: FrameDocument): FrameDocument => ({
+      ...document,
+      body: {
+        getElementsByTagName: () => {
+          walks++
+          return nodes
+        },
+      },
+    })
+    const document = counted(frameDocument(nodes, null))
+    refindAll([{ node: ownNode(document, true), loc: chipLoc, index: 0 }], document)
+    expect(walks).toBe(0)
+    const gone = [0, 1, 2].map((index) => ({ node: ownNode({}, true), loc: chipLoc, index }))
+    expect(refindAll(gone, document).every((result) => result.action === 'select')).toBe(true)
+    expect(walks).toBe(1)
+  })
+
+  test('waits while the new document has no screen yet', () => {
+    const document = frameDocument([], null, false)
+    expect(refindAll([{ node: ownNode({}, true), loc: chipLoc, index: 0 }], document)).toEqual([{ action: 'wait' }])
   })
 })
 

@@ -16,6 +16,7 @@ export type TextInputControlInput = {
   disabled?: boolean;
   name: string;
   onValueChange?: ControlValueChangeHandler<string>;
+  placeholder?: string;
   showLabel?: boolean;
   value: string;
 };
@@ -52,6 +53,7 @@ function TextInputControlField({
   disabled = false,
   name,
   onValueChange,
+  placeholder,
   showLabel = true,
   value,
 }: TextInputControlInput): React.JSX.Element {
@@ -116,6 +118,7 @@ function TextInputControlField({
         disabled={disabled}
         aria-label={showLabel ? undefined : name}
         className="font-mono"
+        placeholder={placeholder}
         onBlur={
           commitOnBlur
             ? () => {

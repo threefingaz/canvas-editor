@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { canvasCropOf, canvasRectOf, toEditorRect, toFramePoint } from './geometry.ts'
+import { canvasCropOf, canvasRectOf, shownUnion, toEditorRect, toFramePoint, unionOf } from './geometry.ts'
 
 // The frame shows at (100, 40) in the editor.
 const frameRect = { x: 100, y: 40 }
@@ -84,5 +84,67 @@ describe('canvasCropOf', () => {
     const box = { x: -376, y: 1084, crop: { x: 376, y: 276, width: 648, height: 248 } }
     // The crop starts at the world point (0, 1360).
     expect(canvasCropOf(view, box)).toEqual({ x: 30, y: 40 + 680, width: 324, height: 124 })
+  })
+})
+
+describe('unionOf', () => {
+  const first = { x: 10, y: 20, width: 100, height: 40 }
+  const second = { x: 200, y: 5, width: 50, height: 300 }
+
+  test('one rectangle is itself', () => {
+    expect(unionOf([first])).toEqual(first)
+  })
+
+  test('the rectangle around two', () => {
+    expect(unionOf([first, second])).toEqual({ x: 10, y: 5, width: 240, height: 300 })
+  })
+
+  test('some rectangles null: the rectangle around the known ones', () => {
+    expect(unionOf([null, first, null, second])).toEqual({ x: 10, y: 5, width: 240, height: 300 })
+    expect(unionOf([null, second])).toEqual(second)
+  })
+
+  test('all null, and no rectangle, give null', () => {
+    expect(unionOf([null, null])).toBeNull()
+    expect(unionOf([])).toBeNull()
+  })
+})
+
+describe('shownUnion', () => {
+  const canvas = { width: 1000, height: 800 }
+  const strips = { top: 48, bottom: 64 }
+  const inside = { x: 100, y: 100, width: 100, height: 40 }
+  const alsoInside = { x: 600, y: 500, width: 100, height: 40 }
+  const right = { x: 1500, y: 100, width: 100, height: 40 }
+  const above = { x: 100, y: -300, width: 100, height: 40 }
+
+  test('each rectangle in the view: the rectangle around all', () => {
+    expect(shownUnion([inside, alsoInside], canvas, strips)).toEqual({ x: 100, y: 100, width: 600, height: 440 })
+  })
+
+  test('a rectangle out of the view is left out', () => {
+    expect(shownUnion([right, inside, above], canvas, strips)).toEqual(inside)
+  })
+
+  test('a rectangle that is partly in the view counts whole', () => {
+    const partly = { x: 950, y: 700, width: 200, height: 100 }
+    expect(shownUnion([inside, partly], canvas, strips)).toEqual({ x: 100, y: 100, width: 1050, height: 700 })
+  })
+
+  test('a rectangle below a strip only, and one that only touches an edge, are out of the view', () => {
+    const underNotice = { x: 100, y: 10, width: 100, height: 38 }
+    const underToolbar = { x: 100, y: 736, width: 100, height: 40 }
+    const touches = { x: 1000, y: 100, width: 100, height: 40 }
+    expect(shownUnion([underNotice, underToolbar, touches, inside], canvas, strips)).toEqual(inside)
+  })
+
+  test('no rectangle in the view: the rectangle around all that are known', () => {
+    expect(shownUnion([right, null, above], canvas, strips)).toEqual({ x: 100, y: -300, width: 1500, height: 440 })
+  })
+
+  test('some rectangles null, and all null', () => {
+    expect(shownUnion([null, inside, null], canvas, strips)).toEqual(inside)
+    expect(shownUnion([null, null], canvas, strips)).toBeNull()
+    expect(shownUnion([], canvas, strips)).toBeNull()
   })
 })

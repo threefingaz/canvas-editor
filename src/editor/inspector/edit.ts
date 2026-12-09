@@ -79,6 +79,13 @@ export function hasNone(row: InspectorRow): boolean {
   return isNoneGroup(row.group) && zeroToken(row.group, row.tokens) === null
 }
 
+// The token in the place of "None" in the select of a row: the token of the
+// value zero of a spacing, a radius or a shadow (`zeroToken`). Null for a row
+// with the item "None" (`hasNone`), and for a row of a different group.
+export function zeroItem(row: InspectorRow): Token | null {
+  return isNoneGroup(row.group) ? zeroToken(row.group, row.tokens) : null
+}
+
 // The items of the select of a row, in their sequence: "None" first (`hasNone`,
 // `token: null`), then the tokens of the row.
 export function selectItems(row: InspectorRow): { value: string; token: Token | null }[] {
@@ -104,9 +111,11 @@ export type TokenPick = Token | 'none'
 
 // What a pick of the item `value` in the select of a row gives: each item of
 // the row but the current one (`currentItem`). Null for the current item and
-// for a value that is not an item of the row.
-export function pickedToken(row: InspectorRow, value: string | null): TokenPick | null {
-  if (value === null || value === currentItem(row)) return null
+// for a value that is not an item of the row. `mixed`: the row stands for
+// more than one element with different values (`sharedSections`), thus it
+// has no current item and each item is a change.
+export function pickedToken(row: InspectorRow, value: string | null, mixed = false): TokenPick | null {
+  if (value === null || (!mixed && value === currentItem(row))) return null
   if (value === noneItem) return hasNone(row) ? 'none' : null
   return row.tokens.find((token) => token.id === value) ?? null
 }

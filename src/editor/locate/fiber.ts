@@ -138,6 +138,29 @@ function typeName(type: unknown, depth = 0): string | null {
   return typeName(named.render, depth + 1) ?? typeName(named.type, depth + 1)
 }
 
+// The function of a component type; `forwardRef` keeps it in `render`, `memo`
+// keeps the inner type in `type`. Null for a host tag and for a type with no
+// function.
+function typeFunction(type: unknown, depth = 0): ((...args: never[]) => unknown) | null {
+  if (typeof type === 'function') return type as (...args: never[]) => unknown
+  if (typeof type !== 'object' || type === null || depth > 3) return null
+  const named = type as NamedType
+  return typeFunction(named.render, depth + 1) ?? typeFunction(named.type, depth + 1)
+}
+
+// True when two records are of the same component: the same type, or, for
+// two components, functions with the same text. Each frame loads its own copy
+// of each module, thus the component of one file is a different function in
+// each frame document, with the same text; two components with one name from
+// two files have different texts. The value of a location prop does not carry
+// the import of its tag, thus this is how the editor tells them apart.
+export function sameComponent(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  const first = typeFunction(a)
+  const second = typeFunction(b)
+  return first !== null && second !== null && Function.prototype.toString.call(first) === Function.prototype.toString.call(second)
+}
+
 // The tag of a host element (`div`), else the name of the component.
 export function fiberName(fiber: Fiber): string {
   return typeName(fiber.type) ?? 'Anonymous'

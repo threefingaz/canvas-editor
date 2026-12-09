@@ -202,22 +202,29 @@ describe('viewAfter', () => {
   ]
 
   test('the listed screen follows its new id, or clears when it was deleted', () => {
-    expect(viewAfter(changes, { listed: 'a/one', selected: null, bubble: null }).listed).toBe('a/two')
-    expect(viewAfter(changes, { listed: 'a/gone', selected: null, bubble: null }).listed).toBeNull()
-    expect(viewAfter(changes, { listed: 'a/other', selected: null, bubble: null }).listed).toBe('a/other')
-    expect(viewAfter(changes, { listed: null, selected: null, bubble: null }).listed).toBeNull()
+    expect(viewAfter(changes, { listed: 'a/one', selected: [], bubble: null }).listed).toBe('a/two')
+    expect(viewAfter(changes, { listed: 'a/gone', selected: [], bubble: null }).listed).toBeNull()
+    expect(viewAfter(changes, { listed: 'a/other', selected: [], bubble: null }).listed).toBe('a/other')
+    expect(viewAfter(changes, { listed: null, selected: [], bubble: null }).listed).toBeNull()
   })
 
   test('the selection and the bubble of a moved or deleted screen clear', () => {
-    expect(viewAfter(changes, { listed: null, selected: 'a/one', bubble: 'a/gone' })).toEqual({
+    expect(viewAfter(changes, { listed: null, selected: ['a/one'], bubble: 'a/gone' })).toEqual({
       listed: null,
-      clearSelection: true,
+      dropSelection: ['a/one'],
       closeBubble: true,
     })
-    expect(viewAfter(changes, { listed: null, selected: 'a/other', bubble: 'a/other' })).toEqual({
+    expect(viewAfter(changes, { listed: null, selected: ['a/other'], bubble: 'a/other' })).toEqual({
       listed: null,
-      clearSelection: false,
+      dropSelection: [],
       closeBubble: false,
     })
+  })
+
+  test('of a group of more than one screen, only the elements of the moved screens go', () => {
+    const selected = ['a/one', 'a/other', 'a/one', 'a/gone', 'a/back']
+    expect(viewAfter(changes, { listed: null, selected, bubble: null }).dropSelection).toEqual(['a/one', 'a/gone'])
+    expect(viewAfter(changes, { listed: null, selected: ['a/other', 'a/back'], bubble: null }).dropSelection).toEqual([])
+    expect(viewAfter(changes, { listed: null, selected: [], bubble: null }).dropSelection).toEqual([])
   })
 })

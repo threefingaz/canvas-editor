@@ -1,46 +1,55 @@
-import { useEffect, useReducer, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useReducer, useSyncExternalStore } from 'react'
 import type { FrameBox } from '../canvas/layout.ts'
 import { inCrop } from '../canvas/part.ts'
 import type { Rect, View } from '../canvas/viewport.ts'
-import { bubble } from '../comments/bubble-store.ts'
+import { bubble, moveGroupDrafts } from '../comments/bubble-store.ts'
 import { followPlace } from '../edits/anchor.ts'
 import { edits } from '../edits/store.ts'
 import { frameWindowOf, inLiveFrame } from '../frame-window.ts'
+import { groupBy } from '../lists.ts'
 import { hiddenIn } from '../preview/css.ts'
 import { onPreviewApplied, screenElementsOf, usePreviewRemeasure } from '../preview/use-preview.ts'
 import { moveDrag } from './drag-store.ts'
+import { applyFollow, followChange, goneChange, type FollowChange } from './follow.ts'
 import { canvasCropOf, canvasRectOf } from './geometry.ts'
-import { refind, type Hovered } from './pick.ts'
-import { SelectionBar } from './SelectionBar.tsx'
-import { selection, selectionKey, useSelection } from './store.ts'
+import { uncutNode } from './marquee.ts'
+import { marquee } from './marquee-store.ts'
+import { refindAll, type Hovered } from './pick.ts'
+import { GroupBar, SelectionBar } from './SelectionBar.tsx'
+import { isGroup, selection, selectionKey, useSelectionList, type Selected } from './store.ts'
 
 // The layer above the frames that draws the outline of the element below the
 // pointer, the frame of the selected element, and the bar of the selection
-// (`SelectionBar.tsx`) with the name of the element and its actions. The
-// layer does not get the pointer, only the bar does: the overlay of each frame
-// gets it and the editor calls `hitAt` and `pickAt` (see `Frame.tsx` and
-// `App.tsx`).
+// (`SelectionBar.tsx`) with the name of the element and its actions. More
+// than one selected element, also of more than one screen, each have a frame,
+// and one bar of the group (`GroupBar`). One child for each screen with a
+// selected element (`Follow`) keeps its elements with its frame. The layer
+// does not get the pointer, only the bar does: the overlay of each frame gets
+// it and the editor calls `hitAt` and `pickAt` (see `Frame.tsx` and
+// `App.tsx`). It also draws the rectangle of a selection while the user drags
+// one (`marquee-store.ts`; the canvas sends its events).
 //
 // The rectangles are in canvas coordinates and are measured at each render,
 // thus they follow pan and zoom (a new view), a new frame height (a new
 // layout), a new size of the selected node (an observer here), and each
 // application of the preview, which can move a node and not change its size.
 //
-// A screen edit reloads its frame. The selection then finds the element at the
-// place that the anchor pass gives it (`followPlace`: the same place when the
-// change moved nothing, a new place when the agent changed lines above it), or
-// clears when it is gone or its place is not certain (see `refind`). A comment
-// bubble or options panel of the element follows it to its new place with its
-// draft and its focus; when the element is gone or its new place is not
-// certain, it stays open with the draft and a warning, detached from the old
-// place (the event `gone`): it never takes the element that is there now. An
-// open bubble of a different place (the comments on the screen) stays open
-// too: the change comes from the file, not from the user (`keepOpen` of the
-// bubble store). The selection clears when its screen is removed or its file
-// cannot be read, and when the preview hides the selected node (a remove
-// edit, also after a redo). Escape clears the selection (the one Escape
-// listener of `App.tsx`). With the Preview switch on (`shown` false) the
-// layer draws nothing.
+// A screen edit reloads its frame. The selection then finds each element at
+// the place that the anchor pass gives it (`followPlace`: the same place when
+// the change moved nothing, a new place when the agent changed lines above
+// it), and an element that is gone or whose place is not certain leaves it
+// (see `refind`). A comment bubble or options panel of the one selected
+// element follows it to its new place with its draft and its focus; when the
+// element is gone or its new place is not certain, it stays open with the
+// draft and a warning, detached from the old place (the event `gone`): it
+// never takes the element that is there now. An open bubble of a different
+// place (the comments on the screen) stays open too: the change comes from
+// the file, not from the user (`keepOpen` of the bubble store). An element
+// leaves the selection when its screen is removed or its file cannot be
+// read, and when the preview hides its node (a remove edit, also after a
+// redo); the other elements of a group stay. Escape clears the selection
+// (the one Escape listener of `App.tsx`). With the Preview switch on
+// (`shown` false) the layer draws nothing.
 
 type SelectionOverlayProps = {
   view: View
@@ -52,85 +61,21 @@ type SelectionOverlayProps = {
 }
 
 export function SelectionOverlay({ view, frames, documents, hover, shown }: SelectionOverlayProps) {
-  const selected = useSelection()
+  // Each selected element: one, or more than one, of each screen. The bar of
+  // one element (`SelectionBar`) is there for one element only; more than one
+  // have the bar of the group (`GroupBar`).
+  const list = useSelectionList()
+  const selected = list.length === 1 ? list[0] : null
+  const groups = useMemo(() => [...groupBy(list, (entry) => entry.screenId)], [list])
   // No outline of the element below the pointer while the selected element
   // drags (`MoveDrag`): the line of the drop shows the place.
   const dragging = useSyncExternalStore(moveDrag.subscribe, moveDrag.dragging)
+  // The rectangle of a selection, in canvas coordinates, while one runs: it
+  // has no hover outline either.
+  const drawn = useSyncExternalStore(marquee.subscribe, () => marquee.get().rect)
   const [, remeasure] = useReducer((count: number) => count + 1, 0)
 
-  // The screen of the selection is removed, or its file cannot be read: its
-  // frame has no document, thus the selection clears. A panel of the element
-  // stays open, detached from it, as for an element that is gone; a panel of
-  // a removed screen closes with its frame (`CommentBubble`).
   const boxes = new Map(frames.map((box) => [box.screen.id, box]))
-  const selectedScreen = selected ? boxes.get(selected.screenId)?.screen : undefined
-  const screenGone = selected !== null && (selectedScreen === undefined || selectedScreen.error !== undefined)
-  useEffect(() => {
-    if (!screenGone) return
-    const current = selection.get()
-    if (current) bubble.send({ type: 'gone', screenId: current.screenId, loc: current.loc })
-    bubble.keepOpen(() => selection.clear())
-  }, [screenGone])
-
-  // After a reload of the frame, find the element again in the new document.
-  // The observer also catches a new render inside the same document (a hot
-  // update of the library) that takes the selected node out.
-  const frameDocument = selected ? documents.get(selected.screenId) : undefined
-  useEffect(() => {
-    // A document of a frame that loads again (no window): the new document
-    // comes with the load.
-    if (!selected || !frameDocument || !frameWindowOf(frameDocument)) return
-    const { screenId, loc } = selected
-    // The place of the element in the frame document: the same place in the
-    // same document (a new render), else its place after a change of the
-    // screen file, from the elements of the document before to those of the
-    // new one.
-    const placeOf = (place: string) => {
-      const before = selected.node.ownerDocument
-      if (before === frameDocument) return place
-      return followPlace(place, selected.index, screenElementsOf(before), screenElementsOf(frameDocument))
-    }
-    const apply = () => {
-      const result = refind(selected, frameDocument, placeOf)
-      if (result.action === 'select') {
-        const to = result.picked.loc
-        if (to !== loc) bubble.send({ type: 'moved', screenId, from: loc, to })
-        bubble.keepOpen(() => selection.select({ ...result.picked, screenId }))
-      } else if (result.action === 'clear') {
-        // A panel of the place stays open, but detached from it: a sibling can
-        // be at the old place now.
-        bubble.send({ type: 'gone', screenId, loc })
-        bubble.keepOpen(() => selection.clear())
-      }
-    }
-    apply()
-    const frameWindow = frameWindowOf(frameDocument)
-    if (!frameWindow) return
-    const observer = new frameWindow.MutationObserver(apply)
-    observer.observe(frameDocument, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [selected, frameDocument])
-
-  // The preview hides the selected node or one of its parents: a remove edit
-  // of the screen. Checked at each new selection (a frame that loads again
-  // finds the element again) and after each application of the preview.
-  useEffect(() => {
-    if (!selected) return
-    const check = () => {
-      if (hiddenIn(edits.get(selected.screenId))(selected.node)) selection.clear()
-    }
-    check()
-    return onPreviewApplied(check)
-  }, [selected])
-
-  // A new size of the selected node, with no new frame height.
-  useEffect(() => {
-    const frameWindow = frameWindowOf(selected?.node.ownerDocument)
-    if (!selected || !frameWindow) return
-    const observer = new frameWindow.ResizeObserver(() => remeasure())
-    observer.observe(selected.node)
-    return () => observer.disconnect()
-  }, [selected])
 
   // A preview can move a node: measure again, while the layer shows.
   usePreviewRemeasure(remeasure, shown)
@@ -146,13 +91,38 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
     return inCrop(canvasRectOf(view, box, node.getBoundingClientRect()), canvasCropOf(view, box))
   }
 
-  if (!shown) return null
+  // True for a node that its frame shows whole (`uncutNode`), as a candidate
+  // of the rectangle of a selection: a frame with no crop is not read.
+  const shownWhole = (screenId: string, node: Element): boolean => {
+    const box = boxes.get(screenId)
+    return !box?.crop || uncutNode(view, box, node) !== null
+  }
 
-  const selectedRect = selected && rectOf(selected.screenId, selected.node)
-  const hoverRect = hover && !dragging && hover.node !== selected?.node ? rectOf(hover.screenId, hover.node) : null
+  // The effects of the selected elements of each screen run also with the
+  // layer hidden.
+  const follows = groups.map(([screenId, entries]) => {
+    const screen = boxes.get(screenId)?.screen
+    return (
+      <Follow
+        key={screenId}
+        screenId={screenId}
+        selected={entries}
+        screenGone={screen === undefined || screen.error !== undefined}
+        frameDocument={documents.get(screenId)}
+        onResize={remeasure}
+      />
+    )
+  })
+  if (!shown) return <>{follows}</>
+
+  const rects = list.map((entry) => rectOf(entry.screenId, entry.node))
+  const selectedRect = selected && rects[0]
+  const hoverRect =
+    hover && !dragging && !drawn && !list.some((entry) => entry.node === hover.node) ? rectOf(hover.screenId, hover.node) : null
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-clip" data-selection-layer="">
+      {follows}
       {hoverRect && (
         <div
           className="absolute border border-[color:var(--link)]"
@@ -160,8 +130,16 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
           style={placement(hoverRect)}
         />
       )}
-      {selected && selectedRect && (
-        <div className="absolute border-2 border-[color:var(--link)]" data-selection-frame="" style={placement(selectedRect)} />
+      {list.map(
+        (entry, index) =>
+          rects[index] && (
+            <div
+              key={selectionKey(entry)}
+              className="absolute border-2 border-[color:var(--link)]"
+              data-selection-frame=""
+              style={placement(rects[index])}
+            />
+          ),
       )}
       {selected && (
         <SelectionBar
@@ -170,10 +148,113 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
           rect={selectedRect}
           view={view}
           box={boxes.get(selected.screenId) ?? null}
+          documents={documents}
+          whole={shownWhole}
+        />
+      )}
+      {isGroup(list.length) && <GroupBar selected={list} rects={rects} />}
+      {/* The border is 1 px on the screen at each zoom: the layer does not scale. */}
+      {drawn && (
+        <div
+          className="absolute border border-[color:var(--link)] bg-[color:color-mix(in_srgb,var(--link)_10%,transparent)]"
+          data-marquee=""
+          style={placement(drawn)}
         />
       )}
     </div>
   )
+}
+
+type FollowProps = {
+  // The screen of the elements.
+  screenId: string
+  // The selected elements of the screen, one at least: the same list while
+  // the selection is the same.
+  selected: readonly Selected[]
+  // The screen of the elements is not in the layout, or its file cannot be
+  // read.
+  screenGone: boolean
+  // The current document of the frame of the elements.
+  frameDocument: Document | undefined
+  // A node has a new size.
+  onResize: () => void
+}
+
+const follow = (change: FollowChange) => applyFollow(change, bubble, selection, moveGroupDrafts)
+
+// Keeps the selected elements of one screen with its frame; it renders
+// nothing. The elements that are found again take the place of the old ones
+// in the selection, and the ones that are gone leave it, in one change for
+// all of them (`replaceAll`): two elements whose places changed are not
+// taken for each other, and the elements of the other screens stay. The
+// elements are looked for in one walk of the document (`refindAll`). The
+// events of the bubble are for the one selected element only
+// (`followChange`): each effect reads "the one element" (`selection.get()`)
+// before it changes the store.
+function Follow({ screenId, selected, screenGone, frameDocument, onResize }: FollowProps) {
+  // The screen of the elements is removed, or its file cannot be read: its
+  // frame has no document, thus the elements leave the selection. A panel of
+  // the one selected element stays open, detached from it, as for an element
+  // that is gone; a panel of a removed screen closes with its frame
+  // (`CommentBubble`).
+  useEffect(() => {
+    if (screenGone) follow(goneChange(selected, selection.get() !== null))
+  }, [screenGone, selected])
+
+  // After a reload of the frame, find the elements again in the new document.
+  // The observer also catches a new render inside the same document (a hot
+  // update of the library) that takes a selected node out.
+  useEffect(() => {
+    // A document of a frame that loads again (no window): the new document
+    // comes with the load.
+    if (!frameDocument || !frameWindowOf(frameDocument)) return
+    // The place of an element in the frame document: the same place in the
+    // same document (a new render), else its place after a change of the
+    // screen file, from the elements of the document before to those of the
+    // new one.
+    const placeOf = (entry: Selected) => {
+      const before = entry.node.ownerDocument
+      if (before === frameDocument) return entry.loc
+      return followPlace(entry.loc, entry.index, screenElementsOf(before), screenElementsOf(frameDocument))
+    }
+    const apply = () => follow(followChange(selected, refindAll(selected, frameDocument, placeOf), selection.get() !== null))
+    apply()
+    const frameWindow = frameWindowOf(frameDocument)
+    if (!frameWindow) return
+    const observer = new frameWindow.MutationObserver(apply)
+    observer.observe(frameDocument, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [selected, frameDocument])
+
+  // The preview hides a selected node or one of its parents: a remove edit
+  // of the screen. Checked at each new selection (a frame that loads again
+  // finds the elements again) and after each application of the preview. The
+  // hidden elements leave the selection in one change.
+  useEffect(() => {
+    const check = () => {
+      const hidden = hiddenIn(edits.get(screenId))
+      const gone = selected.filter((entry) => hidden(entry.node))
+      if (gone.length > 0) selection.replaceAll(gone.map((entry) => [entry, null]))
+    }
+    check()
+    return onPreviewApplied(check)
+  }, [screenId, selected])
+
+  // A new size of a selected node, with no new frame height.
+  useEffect(() => {
+    // The document of the first element: a node of an older document of the
+    // frame has no size to watch.
+    const watched = selected[0]?.node.ownerDocument
+    const frameWindow = frameWindowOf(watched)
+    if (!frameWindow) return
+    const observer = new frameWindow.ResizeObserver(() => onResize())
+    for (const entry of selected) {
+      if (entry.node.ownerDocument === watched) observer.observe(entry.node)
+    }
+    return () => observer.disconnect()
+  }, [selected, onResize])
+
+  return null
 }
 
 function placement(rect: Rect) {

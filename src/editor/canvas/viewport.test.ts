@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
+  inside,
+  meets,
   backgroundClick,
+  marqueedPress,
   pressOf,
   releaseOf,
   sameRect,
@@ -421,17 +424,30 @@ describe('titleRowRect', () => {
 })
 
 describe('pressOf', () => {
-  const plain = { button: 0, spaceDown: false, panning: false, onBackground: true }
+  const plain = {
+    button: 0,
+    spaceDown: false,
+    panning: false,
+    onBackground: true,
+    onFrame: false,
+    operating: false,
+    moveTook: false,
+  }
 
   test('a press with the main button starts no pan and keeps where it was', () => {
-    expect(pressOf(plain)).toEqual({ startsPan: false, press: { background: true, panned: false, released: false } })
+    expect(pressOf(plain)).toEqual({
+      startsPan: false,
+      startsMarquee: true,
+      press: { background: true, panned: false, marqueed: false, released: false },
+    })
     expect(pressOf({ ...plain, onBackground: false }).press.background).toBe(false)
   })
 
   test('the middle button, and the main button with Space held, start a pan', () => {
     expect(pressOf({ ...plain, button: 1 })).toEqual({
       startsPan: true,
-      press: { background: true, panned: true, released: false },
+      startsMarquee: false,
+      press: { background: true, panned: true, marqueed: false, released: false },
     })
     expect(pressOf({ ...plain, spaceDown: true })).toMatchObject({ startsPan: true, press: { panned: true } })
   })
@@ -444,13 +460,44 @@ describe('pressOf', () => {
     expect(pressOf({ ...plain, panning: true })).toMatchObject({ startsPan: false, press: { panned: true } })
     expect(pressOf({ ...plain, button: 1, panning: true })).toMatchObject({ startsPan: false, press: { panned: true } })
   })
+
+  test('the main button on the background or on a frame can start a rectangle', () => {
+    expect(pressOf(plain).startsMarquee).toBe(true)
+    expect(pressOf({ ...plain, onBackground: false, onFrame: true }).startsMarquee).toBe(true)
+  })
+
+  test('a press on a different part of the canvas (the bar, a pin, the toolbar) starts no rectangle', () => {
+    expect(pressOf({ ...plain, onBackground: false }).startsMarquee).toBe(false)
+  })
+
+  test('no rectangle with a different button, with Space, during a pan, with Preview on, or when the move took the press', () => {
+    expect(pressOf({ ...plain, button: 1 }).startsMarquee).toBe(false)
+    expect(pressOf({ ...plain, button: 2 }).startsMarquee).toBe(false)
+    expect(pressOf({ ...plain, spaceDown: true }).startsMarquee).toBe(false)
+    expect(pressOf({ ...plain, panning: true }).startsMarquee).toBe(false)
+    expect(pressOf({ ...plain, operating: true }).startsMarquee).toBe(false)
+    expect(pressOf({ ...plain, onBackground: false, onFrame: true, moveTook: true }).startsMarquee).toBe(false)
+  })
+})
+
+describe('marqueedPress', () => {
+  test('marks the press, and keeps its other fields', () => {
+    const press = { background: true, panned: false, marqueed: false, released: false }
+    expect(marqueedPress(press)).toEqual({ ...press, marqueed: true })
+    expect(marqueedPress(null)).toBeNull()
+  })
 })
 
 describe('releaseOf', () => {
   test('keeps whether the release was on the background', () => {
-    const press = { background: true, panned: false, released: false }
+    const press = { background: true, panned: false, marqueed: false, released: false }
     expect(releaseOf(press, true)).toEqual({ ...press, released: true })
     expect(releaseOf(press, false)).toEqual(press)
+  })
+
+  test('keeps the mark of a rectangle', () => {
+    const press = { background: true, panned: false, marqueed: true, released: false }
+    expect(releaseOf(press, true)).toEqual({ ...press, released: true })
   })
 
   test('a release with no press gives no press', () => {
@@ -459,8 +506,17 @@ describe('releaseOf', () => {
 })
 
 describe('backgroundClick', () => {
-  const press = { background: true, panned: false, released: true }
+  const press = { background: true, panned: false, marqueed: false, released: true }
   const click = { button: 0, onBackground: true, press, defaultPrevented: false }
+  const onBackground = {
+    button: 0,
+    spaceDown: false,
+    panning: false,
+    onBackground: true,
+    onFrame: false,
+    operating: false,
+    moveTook: false,
+  }
 
   test('is true only for the main button, on the background, with no pan', () => {
     const rows = [false, true].flatMap((main) =>
@@ -485,12 +541,12 @@ describe('backgroundClick', () => {
   })
 
   test('is false for the click of a second pointer during a pan', () => {
-    const second = releaseOf(pressOf({ button: 0, spaceDown: false, panning: true, onBackground: true }).press, true)
+    const second = releaseOf(pressOf({ ...onBackground, panning: true }).press, true)
     expect(backgroundClick({ ...click, press: second })).toBe(false)
   })
 
   test('is false for the click at the end of a pan with Space held', () => {
-    const pan = releaseOf(pressOf({ button: 0, spaceDown: true, panning: false, onBackground: true }).press, true)
+    const pan = releaseOf(pressOf({ ...onBackground, spaceDown: true }).press, true)
     expect(backgroundClick({ ...click, press: pan })).toBe(false)
   })
 
@@ -503,7 +559,58 @@ describe('backgroundClick', () => {
   })
 
   test('is true for a plain press and release on the background', () => {
-    const plain = releaseOf(pressOf({ button: 0, spaceDown: false, panning: false, onBackground: true }).press, true)
+    const plain = releaseOf(pressOf(onBackground).press, true)
     expect(backgroundClick({ ...click, press: plain })).toBe(true)
+  })
+
+  test('is false for a rectangle from the background that ends on the background', () => {
+    const marqueed = releaseOf(marqueedPress(pressOf(onBackground).press), true)
+    expect(marqueed).toEqual({ background: true, panned: false, marqueed: true, released: true })
+    expect(backgroundClick({ ...click, press: marqueed })).toBe(false)
+  })
+
+  test('a press that could start a rectangle and did not pass the threshold is a click as before', () => {
+    const pressed = pressOf(onBackground)
+    expect(pressed.startsMarquee).toBe(true)
+    expect(backgroundClick({ ...click, press: releaseOf(pressed.press, true) })).toBe(true)
+  })
+})
+
+describe('inside', () => {
+  const outer = { x: 100, y: 100, width: 150, height: 150 }
+
+  test('a rectangle whole inside, its edges too', () => {
+    expect(inside(outer, outer)).toBe(true)
+    expect(inside({ x: 120, y: 130, width: 20, height: 20 }, outer)).toBe(true)
+  })
+
+  test('a rectangle that goes over one edge, and one that is out', () => {
+    expect(inside({ x: 99, y: 100, width: 20, height: 20 }, outer)).toBe(false)
+    expect(inside({ x: 100, y: 99, width: 20, height: 20 }, outer)).toBe(false)
+    expect(inside({ x: 240, y: 100, width: 20, height: 20 }, outer)).toBe(false)
+    expect(inside({ x: 100, y: 240, width: 20, height: 20 }, outer)).toBe(false)
+    expect(inside({ x: 400, y: 400, width: 20, height: 20 }, outer)).toBe(false)
+  })
+
+  test('an edge that is out by the slack or less is inside', () => {
+    expect(inside({ x: 99.5, y: 100, width: 151, height: 150 }, outer, 0.5)).toBe(true)
+    expect(inside({ x: 99, y: 100, width: 150, height: 150 }, outer, 0.5)).toBe(false)
+  })
+})
+
+describe('meets', () => {
+  const rect = { x: 0, y: 0, width: 100, height: 100 }
+
+  test('two rectangles that share an area, in each sequence', () => {
+    const other = { x: 90, y: 90, width: 100, height: 100 }
+    expect(meets(rect, other)).toBe(true)
+    expect(meets(other, rect)).toBe(true)
+    expect(meets(rect, { x: 20, y: 20, width: 10, height: 10 })).toBe(true)
+  })
+
+  test('a touch of an edge only is no meeting, and two rectangles apart do not meet', () => {
+    expect(meets(rect, { x: 100, y: 0, width: 50, height: 50 })).toBe(false)
+    expect(meets(rect, { x: 0, y: 100, width: 50, height: 50 })).toBe(false)
+    expect(meets(rect, { x: 300, y: 300, width: 50, height: 50 })).toBe(false)
   })
 })

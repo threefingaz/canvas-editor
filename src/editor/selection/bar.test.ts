@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { barActions, barPlace, inOwnComponent, moveSides, noSite } from './bar.ts'
+import { barActions, barPlace, groupBar, groupOff, inOwnComponent, moveSides, noGroupOptions, noSite } from './bar.ts'
 
 const bar = { width: 120, height: 30 }
 const canvas = { width: 1000, height: 800 }
@@ -95,6 +95,45 @@ describe('barActions', () => {
 
   test('no site wins over a block, and an option with no site still has no options', () => {
     expect(barActions({ option: true, block: 'blocked', site: false, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: noSite })
+  })
+})
+
+describe('groupOff', () => {
+  test('the bar of a group has the three actions', () => {
+    expect(groupBar).toEqual(['comment', 'options', 'remove'])
+  })
+
+  test('a group that takes each edit has each action on', () => {
+    expect(groupOff({ block: null, option: false, inComponent: false })).toEqual({ comment: null, options: null, remove: null })
+  })
+
+  test('a blocked group has each action off with the reason of the block', () => {
+    const block = 'Welcome: The screen has an open request to keep an option.'
+    expect(groupOff({ block, option: false, inComponent: false })).toEqual({ comment: block, options: block, remove: block })
+  })
+
+  test('an element of an option screen turns only the options off', () => {
+    expect(groupOff({ block: null, option: true, inComponent: false })).toEqual({
+      comment: null,
+      options: noGroupOptions.option,
+      remove: null,
+    })
+  })
+
+  test('an element inside an own component turns only the options off', () => {
+    expect(groupOff({ block: null, option: false, inComponent: true })).toEqual({
+      comment: null,
+      options: noGroupOptions.inComponent,
+      remove: null,
+    })
+  })
+
+  test('an option screen is named before an own component', () => {
+    expect(groupOff({ block: null, option: true, inComponent: true }).options).toBe(noGroupOptions.option)
+  })
+
+  test('the block is the reason of the options too, before the reason of their own', () => {
+    expect(groupOff({ block: 'blocked', option: true, inComponent: true }).options).toBe('blocked')
   })
 })
 

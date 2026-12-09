@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { arrowsFree, barKey, escapeAction, focusOnCanvas, historyKey, submitKey, typingIn, viewKey } from './focus.ts'
+import { addsToSelection, arrowsFree, barKey, escapeAction, focusOnCanvas, historyKey, submitKey, typingIn, viewKey } from './focus.ts'
 
 describe('typingIn', () => {
   test('true for an input, a text area, a select, and an element that can be edited', () => {
@@ -111,25 +111,32 @@ describe('viewKey', () => {
 })
 
 describe('escapeAction', () => {
-  const none = { dragging: false, floating: false, operating: false, selected: false }
+  const none = { marquee: false, dragging: false, floating: false, operating: false, selected: false }
 
   test('nothing to do gives null', () => {
     expect(escapeAction(none)).toBeNull()
   })
 
   test('each state alone gives its action', () => {
+    expect(escapeAction({ ...none, marquee: true })).toBe('cancel-marquee')
     expect(escapeAction({ ...none, dragging: true })).toBe('cancel-drag')
     expect(escapeAction({ ...none, floating: true })).toBe('close-floating')
     expect(escapeAction({ ...none, operating: true })).toBe('operate-off')
     expect(escapeAction({ ...none, selected: true })).toBe('clear-selection')
   })
 
-  test('a drag first, then the floating panel, then Preview, then the selection', () => {
-    const all = { dragging: true, floating: true, operating: true, selected: true }
-    expect(escapeAction(all)).toBe('cancel-drag')
-    expect(escapeAction({ ...all, dragging: false })).toBe('close-floating')
-    expect(escapeAction({ ...all, dragging: false, floating: false })).toBe('operate-off')
-    expect(escapeAction({ ...all, dragging: false, floating: false, operating: false })).toBe('clear-selection')
+  test('a rectangle first, then a drag, then the floating panel, then Preview, then the selection', () => {
+    const all = { marquee: true, dragging: true, floating: true, operating: true, selected: true }
+    expect(escapeAction(all)).toBe('cancel-marquee')
+    const drag = { ...all, marquee: false }
+    expect(escapeAction(drag)).toBe('cancel-drag')
+    expect(escapeAction({ ...drag, dragging: false })).toBe('close-floating')
+    expect(escapeAction({ ...drag, dragging: false, floating: false })).toBe('operate-off')
+    expect(escapeAction({ ...drag, dragging: false, floating: false, operating: false })).toBe('clear-selection')
+  })
+
+  test('a rectangle with a selection and an open panel only cancels the rectangle', () => {
+    expect(escapeAction({ ...none, marquee: true, floating: true, selected: true })).toBe('cancel-marquee')
   })
 })
 
@@ -238,5 +245,19 @@ describe('focusOnCanvas', () => {
 
   test('false for a control of the toolbar, which is inside the canvas', () => {
     expect(focusOnCanvas(element('BUTTON', ['[data-canvas]', '[data-toolbar]']))).toBe(false)
+  })
+})
+
+describe('addsToSelection', () => {
+  const none = { shiftKey: false, ctrlKey: false, metaKey: false }
+
+  test('true with Shift, Ctrl or Cmd down', () => {
+    expect(addsToSelection({ ...none, shiftKey: true })).toBe(true)
+    expect(addsToSelection({ ...none, ctrlKey: true })).toBe(true)
+    expect(addsToSelection({ ...none, metaKey: true })).toBe(true)
+  })
+
+  test('false with none of them', () => {
+    expect(addsToSelection(none)).toBe(false)
   })
 })

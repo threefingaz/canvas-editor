@@ -5,27 +5,34 @@ import {
   ArrowUpIcon,
   ChatCircleTextIcon,
   EyeSlashIcon,
+  SelectionAllIcon,
   SquaresFourIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
 import { useMemo, type ReactNode } from 'react'
 import { screens } from 'virtual:canvas-screens'
+import { counted } from '../../words.ts'
 import { overlayStrips, type Point, type Rect, type View } from '../canvas/viewport.ts'
 import { bubble } from '../comments/bubble-store.ts'
 import { useFloatingPlace } from '../comments/floating.ts'
 import { editBlock } from '../edits/keep.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { arrowsFree, barKey, focusOnCanvas, typingInActive } from '../focus.ts'
+import { frameWindowOf } from '../frame-window.ts'
 import { useWindowKeys } from '../hooks.ts'
 import { removeEdit } from '../inspector/edit.ts'
 import { elementOf, siteOf } from '../locate/fiber.ts'
-import { Button, PanelSurface } from '../ui'
-import { barActions, barPlace, inOwnComponent, moveSides, type BarAction, type MoveSide } from './bar.ts'
+import { hiddenIn } from '../preview/css.ts'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, PanelSurface } from '../ui'
+import { barActions, barPlace, groupBar, inOwnComponent, moveSides, type BarAction, type MoveSide } from './bar.ts'
 import { moveDrag } from './drag-store.ts'
+import { shownUnion } from './geometry.ts'
 import { arrowNext, type Arrow, type Flow } from './move.ts'
 import { MoveDrag } from './MoveDrag.tsx'
+import { likeOf, samePicks } from './pick.ts'
 import { selection, type Selected } from './store.ts'
 import { selectionTarget } from './target.ts'
+import { useGroup } from './use-group.ts'
 import { useMove } from './use-move.ts'
 
 // The bar of the selected element, in the selection layer above the frames:
@@ -51,6 +58,14 @@ import { useMove } from './use-move.ts'
 // Comment opens the comment bubble for a new comment on the element
 // (`CommentBubble.tsx`), and Ask for options the options panel of the element
 // (`OptionsPanel.tsx`).
+//
+// "Select all the same" is a button with a small menu, "On this screen" and
+// "On each screen": it selects each element with the same tag name in the
+// code as the element of the bar (`samePicks`), in the frame of the element
+// or in each frame with a document, with the element of the bar first. It is
+// no edit, thus it works also while the actions are off. The menu renders in
+// a portal, as the menu of the screen actions, and the keys of the bar do
+// nothing while the focus is in it (`inFloatingPart`).
 
 // The distance of the bar from the element and from the left and the right
 // edge of the canvas, in px on the screen.
@@ -67,6 +82,12 @@ type SelectionBarProps = {
   // (`MoveDrag`); null while the frame is not in the layout.
   view: View
   box: (Point & { crop?: Rect }) | null
+  // The current document of each frame, by screen id, for "Select all the
+  // same".
+  documents: ReadonlyMap<string, Document>
+  // True for a node that its frame shows whole: false for one that the crop
+  // of its frame (an option with a part) cuts or does not show.
+  whole: (screenId: string, node: Element) => boolean
 }
 
 const labels: Record<BarAction, string> = {
@@ -81,7 +102,9 @@ const icons: Record<BarAction, ReactNode> = {
   remove: <TrashIcon />,
 }
 
-export function SelectionBar({ selected, rect, view, box }: SelectionBarProps) {
+const sameLabel = 'Select all the same'
+
+export function SelectionBar({ selected, rect, view, box, documents, whole }: SelectionBarProps) {
   const element = useMemo(() => elementOf(selected.node, selected.loc), [selected.node, selected.loc])
   const site = element && siteOf(element)
   const items = useScreenEdits(selected.screenId)
@@ -123,6 +146,27 @@ export function SelectionBar({ selected, rect, view, box }: SelectionBarProps) {
   }
   useBarKeys(runIfOn, moveIfOn)
 
+  // Selects each element that is the same as the element of the bar, on its
+  // screen or (`each`) on each screen, in the sequence of the screens; the
+  // element of the bar stays the first. A frame with no document yet, or one
+  // that loads again (no window), is left out, and so is an element that the
+  // crop of its frame cuts or does not show (`whole`), as for the rectangle
+  // of a selection: a change would else go to an element that shows no frame
+  // of the selection.
+  const selectSame = (each: boolean) => {
+    const like = likeOf(element)
+    if (!like) return
+    const ids = each ? screens.map((entry) => entry.id) : [selected.screenId]
+    const same = ids.flatMap((screenId) => {
+      const frameDocument = documents.get(screenId)
+      if (!frameDocument || !frameWindowOf(frameDocument)) return []
+      return samePicks(frameDocument, like, hiddenIn(edits.get(screenId)))
+        .filter((picked) => whole(screenId, picked.node))
+        .map((picked) => ({ ...picked, screenId }))
+    })
+    selection.set([selected, ...same], false)
+  }
+
   // The bar is placed before the first paint and again when it or the layer
   // (the canvas) gets a new size: a button that turns off, a new size of the
   // canvas. The node is there only while the rectangle is known.
@@ -137,12 +181,8 @@ export function SelectionBar({ selected, rect, view, box }: SelectionBarProps) {
     <>
       {drag}
       {rect && (
-        <PanelSurface
-          ref={bar}
-          className="pointer-events-auto invisible absolute top-0 left-0 flex items-center gap-0.5 rounded-lg p-0.5 pl-2 shadow-md"
-          data-selection-bar=""
-        >
-          <span className="max-w-48 min-w-0 truncate pr-1 text-xs font-medium" title={selected.name} data-selection-label="">
+        <PanelSurface ref={bar} className={barSurface} data-selection-bar="">
+          <span className={barLabel} title={selected.name} data-selection-label="">
             {selected.name}
           </span>
           {move?.place && (
@@ -154,6 +194,26 @@ export function SelectionBar({ selected, rect, view, box }: SelectionBarProps) {
               off={off}
               onMove={moveIfOn}
             />
+          )}
+          {site && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button size="icon" variant="ghost" />}
+                title={sameLabel}
+                aria-label={sameLabel}
+                data-bar-same=""
+              >
+                <SelectionAllIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-auto" data-same-menu="">
+                <DropdownMenuItem onClick={() => selectSame(false)} data-same-item="screen">
+                  On this screen
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => selectSame(true)} data-same-item="each">
+                  On each screen
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {actions.map((action) => (
             <span key={action} title={off ?? labels[action]} data-bar-action={action} data-bar-off={off === null ? undefined : ''}>
@@ -167,6 +227,90 @@ export function SelectionBar({ selected, rect, view, box }: SelectionBarProps) {
     </>
   )
 }
+
+type GroupBarProps = {
+  // The selected elements, more than one, of one screen or of more.
+  selected: readonly Selected[]
+  // The rectangle of each element in canvas coordinates, in the sequence of
+  // `selected`; null for one that is not known (its node is not in the
+  // current document of its frame, or its crop does not show it).
+  rects: readonly (Rect | null)[]
+}
+
+// The bar of more than one selected element, of each screen: their count and
+// the actions of the group (`groupBar`, `groupOff`), Comment (C), Ask for
+// options and Remove (Delete or Backspace). A move is about one element, thus
+// the bar has no arrows. Comment and Ask for options open the panel of the
+// group (`GroupPanel.tsx`). Remove makes one remove edit for each place in
+// the code (`groupChanges`) in one step of the history: one undo brings each
+// element back. An action is off with its reason in its title: the group
+// takes no edit (`groupBlock`: a screen with an open `keep`, an element with
+// no place in the code), and Ask for options also when one element is on an
+// option screen or inside an own component. The bar is at the rectangle
+// around the elements that the view shows (`shownUnion`), at the nearest edge
+// of the canvas when none is in the view, and it shows nothing while no
+// rectangle is known; its keys work then too.
+export function GroupBar({ selected, rects }: GroupBarProps) {
+  const { off, apply } = useGroup(selected, screens)
+
+  // Remove takes no edit from a group that is not whole (`groupMembers`), and
+  // the selection is cleared only when a remove edit went to the store: the
+  // preview then hides the elements.
+  const run: Record<BarAction, () => boolean> = {
+    comment: () => {
+      bubble.send({ type: 'open-group', panel: 'comment' })
+      return true
+    },
+    options: () => {
+      bubble.send({ type: 'open-group', panel: 'options' })
+      return true
+    },
+    remove: () => {
+      const applied = apply((_, target, width) => removeEdit(target, width))
+      if (applied) selection.clear()
+      return applied !== null
+    },
+  }
+  // Runs an action of the bar that is on; false when it is off or did nothing.
+  const runIfOn = (action: BarAction): boolean => off[action] === null && run[action]()
+  useBarKeys(runIfOn, () => false)
+
+  const bar = useFloatingPlace((self, canvas) => {
+    const rect = shownUnion(rects, canvas, overlayStrips)
+    return rect ? barPlace(rect, self, canvas, barGap, overlayStrips) : null
+  })
+  if (rects.every((rect) => rect === null)) return null
+  return (
+    <PanelSurface ref={bar} className={barSurface} data-selection-bar="" data-selection-count={selected.length}>
+      <span className={barLabel} title={selected.map((entry) => entry.name).join(', ')} data-selection-label="">
+        {counted(selected.length, 'element')}
+      </span>
+      {groupBar.map((action) => (
+        <span
+          key={action}
+          title={off[action] ?? labels[action]}
+          data-bar-action={action}
+          data-bar-off={off[action] === null ? undefined : ''}
+        >
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={labels[action]}
+            disabled={off[action] !== null}
+            onClick={() => runIfOn(action)}
+          >
+            {icons[action]}
+          </Button>
+        </span>
+      ))}
+    </PanelSurface>
+  )
+}
+
+// The surface and the label of the bar of one element and of a group.
+const barSurface =
+  'pointer-events-auto invisible absolute top-0 left-0 flex items-center gap-0.5 rounded-lg p-0.5 pl-2 shadow-md'
+const barLabel = 'max-w-48 min-w-0 truncate pr-1 text-xs font-medium'
 
 const arrowIcons: Record<Arrow, ReactNode> = {
   left: <ArrowLeftIcon />,
@@ -231,14 +375,15 @@ function MoveArrows({ flow, position, count, previewed, off, onMove }: MoveArrow
 
 // True when the focus is in a floating part of the canvas: the comment
 // bubble, the options panel (also the list of its counts) or a pin, in the
-// menu or a dialog of the screen actions, or in an open list of a select or a
-// menu (the token selects of the panel render theirs in a portal). A key
-// there is about the panel, the pin or the list (Delete on a discard button,
-// after a click on a pin that selected its element; a letter that finds an
-// item of a list), not about the element. An open dialog of the screen
-// actions counts also with the focus on the body (its button turned off
-// while the action runs), and so does an open bubble or options panel (a
-// closed box of a comment, or a discarded comment, leaves the focus there).
+// menu of "Select all the same", in the menu or a dialog of the screen
+// actions, or in an open list of a select or a menu (the token selects of
+// the panel render theirs in a portal). A key there is about the panel, the
+// pin or the list (Delete on a discard button, after a click on a pin that
+// selected its element; a letter that finds an item of a list), not about
+// the element. An open dialog of the screen actions counts also with the
+// focus on the body (its button turned off while the action runs), and so
+// does an open bubble or options panel (a closed box of a comment, or a
+// discarded comment, leaves the focus there).
 function inFloatingPart(): boolean {
   if (document.querySelector('[data-screen-dialog]') !== null) return true
   const active = document.activeElement
@@ -247,23 +392,24 @@ function inFloatingPart(): boolean {
   }
   return (
     document.activeElement?.closest(
-      '[data-comment-bubble], [data-options-panel], [data-options-menu], [data-pin], [data-screen-menu], [data-screen-dialog], [role="listbox"], [role="menu"]',
+      '[data-comment-bubble], [data-options-panel], [data-options-menu], [data-same-menu], [data-pin], [data-screen-menu], [data-screen-dialog], [role="listbox"], [role="menu"]',
     ) != null
   )
 }
 
-// The keys of the bar (`barKey`): Delete and Backspace remove the element,
-// C opens its comment, and an arrow key moves it one place along the flow of
-// its siblings. They do nothing when a field that takes text has the focus,
-// when the focus is in a floating part, when a modifier is down, when the key
-// is held (a repeat: the box of the comment has the focus by then and would
-// get the letters; a held arrow moves one place only), or when a different
-// listener prevented the default; they prevent the default only when their
-// action ran, thus an arrow of the other axis or at the end of the sequence
-// is left alone. They do nothing while a drag of the element runs
-// (`moveDrag`). An arrow works only with the focus on the canvas or on the
-// body (`arrowsFree`): a control of the panel uses the arrows for its own
-// work. `run` and `move` are the latest callbacks of the bar.
+// The keys of the bar of one element and of a group (`barKey`): Delete and
+// Backspace remove the element, C opens its comment, and an arrow key moves
+// it one place along the flow of its siblings. They do nothing when a field
+// that takes text has the focus, when the focus is in a floating part, when
+// a modifier is down, when the key is held (a repeat: the box of the comment
+// has the focus by then and would get the letters; a held arrow moves one
+// place only), or when a different listener prevented the default; they
+// prevent the default only when their action ran, thus an arrow of the other
+// axis or at the end of the sequence is left alone. They do nothing while a
+// drag of the element runs (`moveDrag`). An arrow works only with the focus
+// on the canvas or on the body (`arrowsFree`): a control of the panel uses
+// the arrows for its own work. `run` and `move` are the latest callbacks of
+// the bar.
 function useBarKeys(run: (action: BarAction) => boolean, move: (arrow: Arrow) => boolean) {
   useWindowKeys((event) => {
     if (event.defaultPrevented || event.repeat || moveDrag.dragging()) return

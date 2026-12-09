@@ -22,15 +22,23 @@ describe('clearsSelection', () => {
 
   test('the title and the count of issues clear each selection, also one in the same screen', () => {
     for (const event of ['title', 'issues'] as const) {
-      expect(clearsSelection(event, id, id)).toBe(true)
-      expect(clearsSelection(event, 'onboarding/workspace', id)).toBe(true)
-      expect(clearsSelection(event, null, id)).toBe(true)
+      expect(clearsSelection(event, [id], id)).toBe(true)
+      expect(clearsSelection(event, ['onboarding/workspace'], id)).toBe(true)
+      expect(clearsSelection(event, [id, 'onboarding/workspace'], id)).toBe(true)
+      expect(clearsSelection(event, [], id)).toBe(true)
     }
   })
 
   test('a pin of the title row keeps a selection in its screen and clears one in a different screen', () => {
-    expect(clearsSelection('pin-of-screen', id, id)).toBe(false)
-    expect(clearsSelection('pin-of-screen', 'onboarding/workspace', id)).toBe(true)
+    expect(clearsSelection('pin-of-screen', [id], id)).toBe(false)
+    expect(clearsSelection('pin-of-screen', ['onboarding/workspace'], id)).toBe(true)
+    expect(clearsSelection('pin-of-screen', [], id)).toBe(true)
+  })
+
+  test('a pin of the title row keeps a group of two screens that has an element in its screen', () => {
+    expect(clearsSelection('pin-of-screen', ['onboarding/workspace', id], id)).toBe(false)
+    expect(clearsSelection('pin-of-screen', [id, id, 'onboarding/workspace'], id)).toBe(false)
+    expect(clearsSelection('pin-of-screen', ['onboarding/workspace', 'onboarding/welcome-mobile'], id)).toBe(true)
   })
 })
 

@@ -9,7 +9,7 @@ import { staleKeep } from '../edits/keep.ts'
 import { isLive, isPlaced, locOf, type Item } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { replyText, summaryOf } from '../edits/summary.ts'
-import { useSelection } from '../selection/store.ts'
+import { useSelectionList } from '../selection/store.ts'
 import { PanelIconButton } from '../ui'
 import { cn } from '../ui/lib/utils.ts'
 import { ListHeader } from './ListHeader.tsx'
@@ -17,19 +17,19 @@ import { selectPlace } from './select-place.ts'
 
 // The list of the edits of a screen, in the sequence the user made them. Each
 // item has the tag name of its element, a summary of the change, the reply of
-// the agent when it has one, and a button that discards it. A click on an item
-// selects its element when the element is visible in the frame: an element that
-// a remove edit hides cannot be selected; its discard button brings it back.
-// The items of the selected element are marked. A stale item (the element is no
-// longer at its place in the code, and no other element matches it, see
-// `anchor`) has a warning and no preview; it cannot be selected, only
-// discarded. A request for options shows its note. A comment shows its text; a
-// click on it selects its element when the frame shows it and opens the
-// bubble of its pin on the canvas (`CommentBubble.tsx`), where its text
-// changes. A click that selects an element moves the canvas to it when it is
-// not in the view (`onReveal`); a comment on the screen and a lost comment
-// move the canvas to the title row of the frame (`onShowTitle`), where their
-// bubble opens.
+// the agent when it has one, and a button that discards it. A click on an
+// item selects its element when the element is visible in the frame: an
+// element that a remove edit hides cannot be selected; its discard button
+// brings it back. The items of each selected element of the screen are
+// marked. A stale item (the element is no longer at its place in the code,
+// and no other element matches it, see `anchor`) has a warning and no
+// preview; it cannot be selected, only discarded. A request for options shows
+// its note. A comment shows its text; a click on it selects its element when
+// the frame shows it and opens the bubble of its pin on the canvas
+// (`CommentBubble.tsx`), where its text changes. A click that selects an
+// element moves the canvas to it when it is not in the view (`onReveal`); a
+// comment on the screen and a lost comment move the canvas to the title row
+// of the frame (`onShowTitle`), where their bubble opens.
 // A comment on the screen has no element: its item has the name "Screen". A
 // click on a `keep` item moves the canvas to the frame of its option; a `keep`
 // whose option is not an option of the screen in the list (the file is gone)
@@ -184,12 +184,14 @@ function KeepItem({ screenId, item, onShowScreen }: KeepItemProps) {
 
 export function Changes({ screenId, document, empty, onShowScreen, onShowTitle, onReveal }: ChangesProps) {
   const items = useScreenEdits(screenId)
-  const selected = useSelection()
+  const selected = useSelectionList()
   // The pins of the screen, as the canvas has them: a click on a comment opens
   // the bubble of its pin. Only null or not null counts for the rectangle.
   const screen = screens.find((entry) => entry.id === screenId)
   const pins = useFramePins(screenId, screen ? pinsSourceOf(screen, document) : document, true)
-  const selectedLoc = selected?.screenId === screenId ? selected.loc : null
+  // The places of the selected elements of this screen: one, or those of a
+  // group, which can have elements of other screens too.
+  const selectedLocs = new Set(selected.filter((entry) => entry.screenId === screenId).map((entry) => entry.loc))
 
   // A comment on an element that the frame shows selects the element first
   // (a new element closes an open bubble), then the bubble opens. The pins of
@@ -210,7 +212,7 @@ export function Changes({ screenId, document, empty, onShowScreen, onShowTitle, 
         <ul className="m-0 list-none p-0 pb-2">
           {items.map((item) => {
             const { edit } = item
-            const mine = selectedLoc !== null && isPlaced(edit) && locOf(edit.target) === selectedLoc
+            const mine = isPlaced(edit) && selectedLocs.has(locOf(edit.target))
             return (
               <li
                 key={edit.id}
