@@ -40,7 +40,7 @@ import { Pins } from './comments/Pins.tsx'
 import { edits } from './edits/store.ts'
 import { escapeAction, historyKey, typingInActive, viewKey } from './focus.ts'
 import { inLiveFrame } from './frame-window.ts'
-import { minEditorWidth, narrowQuery, useWindowKeys } from './hooks.ts'
+import { minEditorWidth, narrowQuery, useStableCallback, useWindowKeys } from './hooks.ts'
 import { Inspector } from './inspector/Inspector.tsx'
 import { clearsSelection, tabAfter, type Tab, type TabEvent } from './inspector/tabs.ts'
 import { useMediaQuery } from './media-query.ts'
@@ -52,7 +52,8 @@ import { moveDrag } from './selection/drag-store.ts'
 import { canvasCropOf, canvasRectOf } from './selection/geometry.ts'
 import { candidatesOf, crossed, insideOf, marqueePicks, uncutNode } from './selection/marquee.ts'
 import { marquee } from './selection/marquee-store.ts'
-import { clickSelection, hitAt, pickAt, sitesIn, type Hovered } from './selection/pick.ts'
+import { hover } from './selection/hover-store.ts'
+import { clickSelection, hitAt, pickAt, sitesIn } from './selection/pick.ts'
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx'
 import { selection, type Selected } from './selection/store.ts'
 import { useEditorTheme } from './theme.ts'
@@ -176,7 +177,6 @@ export default function App() {
   // The current document of each frame, for the selection. A reload of a
   // frame gives a new document.
   const [documents, setDocuments] = useState<ReadonlyMap<string, Document>>(() => new Map())
-  const [hover, setHover] = useState<Hovered | null>(null)
   // The screen of the last click on a frame, on its title or on a pin: the
   // Changes tab of the inspector shows it. The open tab of the inspector
   // follows the clicks on the canvas (`tabAfter`).
@@ -268,10 +268,13 @@ export default function App() {
     }
     const document = frameDocuments.get(id)
     const hit = point && document ? hitAt(document, point, hiddenOf(id)) : null
-    setHover((current) => {
-      if (hit === null) return current?.screenId === id ? null : current
-      return current?.screenId === id && current.node === hit.node && current.name === hit.name ? current : { ...hit, screenId: id }
-    })
+    // The element below the pointer is a store of its own (`hover`): a new
+    // element renders only its outline, not the editor.
+    if (hit === null) {
+      if (hover.get()?.screenId === id) hover.set(null)
+    } else {
+      hover.set({ ...hit, screenId: id })
+    }
   }
 
   // With the Preview switch on: a link to a screen moves the view to its frame
@@ -365,13 +368,6 @@ export default function App() {
   const zoomOut = () => zoomBy((current, anchor) => zoomStep(current, -1, anchor))
   const zoomReset = () => zoomBy((current, anchor) => zoomAt(current, 1 / current.scale, anchor))
 
-  // The base of an option, for the button "Keep this option" of its frame;
-  // null for a screen that is not an option. The frame reads the edits of
-  // the base itself.
-  const keepBaseOf = (screen: (typeof screens)[number]): KeepBase | null => {
-    const base = screen.optionOf === undefined ? undefined : byId.get(screen.optionOf)
-    return base ? { id: base.id, width: base.width } : null
-  }
 
   // A click on the empty canvas only clears the selection; the listed screen
   // and the tab stay. A panel closes only as at each change of the selection
@@ -496,7 +492,7 @@ export default function App() {
     operate.toggle()
     selection.clear()
     bubble.send({ type: 'close' })
-    setHover(null)
+    hover.set(null)
     setLinkFrame(null)
   }
 
@@ -544,6 +540,46 @@ export default function App() {
     event.preventDefault()
   })
 
+  // The handlers and the values that the memoized parts get (`Frame`,
+  // `Toolbar`, `Inspector`) keep their identity across renders: a new view
+  // (a pan, a zoom) renders the layers that place marks in it, not each frame
+  // and the panel. A zoom still renders the frames: their title rows keep
+  // their size on the screen (`scale`).
+  const frameHeight = useStableCallback(onHeight)
+  const frameLoad = useStableCallback(onFrameLoad)
+  const frameHover = useStableCallback(onHover)
+  const framePick = useStableCallback(onPick)
+  const frameTitle = useStableCallback(onTitle)
+  const frameFit = useStableCallback(fitFrame)
+  // The base of each option, for the button "Keep this option" of its frame;
+  // null for a screen that is not an option. The frame reads the edits of
+  // the base itself.
+  const keepBases = useMemo(
+    () =>
+      new Map(
+        screens.map((screen): [string, KeepBase | null] => {
+          const base = screen.optionOf === undefined ? undefined : byId.get(screen.optionOf)
+          return [screen.id, base ? { id: base.id, width: base.width } : null]
+        }),
+      ),
+    [byId],
+  )
+  const toolbar = {
+    onToggleOperate: useStableCallback(toggleOperate),
+    onZoomOut: useStableCallback(zoomOut),
+    onZoomIn: useStableCallback(zoomIn),
+    onZoomReset: useStableCallback(zoomReset),
+    onFitAll: useStableCallback(fitAll),
+    onToggleMarkers: useStableCallback(toggleMarkers),
+    onToggleLinks: useStableCallback(toggleLinks),
+  }
+  const panel = {
+    onShowScreen: useStableCallback(showScreen),
+    onOpenScreen: useStableCallback(openScreen),
+    onShowTitle: useStableCallback(showTitle),
+    onReveal: useStableCallback(reveal),
+  }
+
   return (
     <main className="relative flex h-full">
       <div className="relative h-full min-w-0 flex-1">
@@ -576,7 +612,6 @@ export default function App() {
                 view={view}
                 frames={layout.frames}
                 documents={frameDocuments}
-                hover={hover}
                 shown={!operating}
               />
               <CommentBubble view={view} frames={layout.frames} documents={frameDocuments} shown={!operating} />
@@ -592,16 +627,16 @@ export default function App() {
               </div>
               <Toolbar
                 operate={operating}
-                onToggleOperate={toggleOperate}
+                onToggleOperate={toolbar.onToggleOperate}
                 scale={view.scale}
-                onZoomOut={zoomOut}
-                onZoomIn={zoomIn}
-                onZoomReset={zoomReset}
-                onFitAll={fitAll}
+                onZoomOut={toolbar.onZoomOut}
+                onZoomIn={toolbar.onZoomIn}
+                onZoomReset={toolbar.onZoomReset}
+                onFitAll={toolbar.onFitAll}
                 markers={markers}
-                onToggleMarkers={toggleMarkers}
+                onToggleMarkers={toolbar.onToggleMarkers}
                 links={links}
-                onToggleLinks={toggleLinks}
+                onToggleLinks={toolbar.onToggleLinks}
                 theme={theme}
                 onToggleTheme={toggle}
               />
@@ -614,18 +649,19 @@ export default function App() {
               box={box}
               screenIds={screenIds}
               scale={view.scale}
-              onHeight={onHeight}
-              onLoad={onFrameLoad}
-              onHover={onHover}
-              onPick={onPick}
-              onTitle={onTitle}
-              onTitleFit={fitFrame}
+              onHeight={frameHeight}
+              onLoad={frameLoad}
+              onHover={frameHover}
+              onPick={framePick}
+              onTitle={frameTitle}
+              onTitleFit={frameFit}
               overLink={operating && linkFrame === box.screen.id}
               marked={marked === box.screen.id}
               listed={!operating && listedId === box.screen.id}
               optionCount={totals.get(box.screen.id) ?? 0}
-              keepBase={keepBaseOf(box.screen)}
+              keepBase={keepBases.get(box.screen.id) ?? null}
               operating={operating}
+              markers={markers && !operating}
             />
           ))}
         </Canvas>
@@ -636,10 +672,10 @@ export default function App() {
           documents={frameDocuments}
           tab={tab}
           onTab={setTab}
-          onShowScreen={showScreen}
-          onOpenScreen={openScreen}
-          onShowTitle={showTitle}
-          onReveal={reveal}
+          onShowScreen={panel.onShowScreen}
+          onOpenScreen={panel.onOpenScreen}
+          onShowTitle={panel.onShowTitle}
+          onReveal={panel.onReveal}
         />
       )}
       <ScreenDialogs onApplied={onScreenAction} />

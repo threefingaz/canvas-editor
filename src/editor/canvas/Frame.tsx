@@ -9,7 +9,7 @@ import {
   SquaresFourIcon,
   WarningCircleIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import type { ScreenEntry } from 'virtual:canvas-screens'
 import { frameAddress, frameBase } from '../../frame/screen-id.ts'
 import { screenHash } from '../../frame/screen-link.ts'
@@ -151,9 +151,16 @@ type FrameProps = {
   keepBase: KeepBase | null
   // The Preview switch is on: no button "Keep this option".
   operating: boolean
+  // The markers of the canvas show: the measure of the frame reads them.
+  markers: boolean
 }
 
-export function Frame({
+// Memoized: the props of a frame keep their identity across the renders of
+// the editor (`useStableCallback` in `App.tsx`), thus a pan renders no frame,
+// and a zoom renders them for the new `scale` of their title rows.
+export const Frame = memo(FrameView)
+
+function FrameView({
   box,
   screenIds,
   scale,
@@ -169,6 +176,7 @@ export function Frame({
   optionCount,
   keepBase,
   operating,
+  markers,
 }: FrameProps) {
   const { screen } = box
   // The edits of the base of an option; a screen that is not an option reads
@@ -190,7 +198,6 @@ export function Frame({
   // window, and each reader of a frame checks the window.
   const failed = Boolean(screen.error)
   const liveDocument = failed ? null : frameDocument
-  usePreview(screen.id, liveDocument)
   useIssues(screen, liveDocument, screenIds)
 
   // The watch of the frame lives longer than one render; it calls the latest
@@ -309,6 +316,7 @@ export function Frame({
       onTitle={(event) => onTitle(screen.id, event)}
       onTitleFit={() => onTitleFit(screen.id)}
     >
+      <FramePreview screenId={screen.id} document={liveDocument} />
       {screen.error ? (
         <div
           role="alert"
@@ -329,6 +337,7 @@ export function Frame({
             enabled={!operating}
             links={screen.links}
             part={partLoc(screen)}
+            markers={markers}
           />
           <iframe
             ref={iframeRef}
@@ -667,16 +676,27 @@ function IssueCount({ screenId, onClick }: { screenId: string; onClick: () => vo
   )
 }
 
-// The measure of the targets of the edits of the screen, of its links and of
-// the block of its part (`useMeasureRects`), in a child that renders nothing, thus the frame does
-// not read the edits. `links` are the ids that the screen file links to: the
-// arrows of the canvas start at their link elements.
+// The preview of the edits of the screen (`usePreview`), in a child that
+// renders nothing, thus an edit does not render the frame again. It stays
+// mounted while the screen file has an error: the reading of the last file
+// stays for the check of the edits after the fix.
+function FramePreview({ screenId, document }: { screenId: string; document: Document | null }) {
+  usePreview(screenId, document)
+  return null
+}
+
+// The measure of the targets of the edits of the screen, of its links, of
+// the block of its part and of its markers (`useMeasureRects`), in a child
+// that renders nothing, thus the frame does not read the edits or the
+// issues. `links` are the ids that the screen file links to: the arrows of
+// the canvas start at their link elements.
 function MeasureRects({
   screenId,
   document,
   enabled,
   links,
   part,
+  markers,
 }: {
   screenId: string
   document: Document | null
@@ -684,8 +704,11 @@ function MeasureRects({
   links: readonly string[]
   // The location of the block of an option with a part, or null.
   part: string | null
+  // The markers show (the switch of the toolbar, and the Preview switch off).
+  markers: boolean
 }) {
-  useMeasureRects(screenId, document, enabled, links, part)
+  const issues = useScreenIssues(screenId)
+  useMeasureRects(screenId, document, enabled, links, part, markers ? (issues ?? null) : null)
   return null
 }
 

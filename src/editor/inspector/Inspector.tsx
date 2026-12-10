@@ -6,7 +6,7 @@ import {
   ListChecksIcon,
   SquaresFourIcon,
 } from '@phosphor-icons/react'
-import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, memo, useMemo, useState, type ReactNode } from 'react'
 import { library, screens, type ScreenEntry } from 'virtual:canvas-screens'
 import type { Edit, Target } from '../../requests/format.ts'
 import { bubble } from '../comments/bubble-store.ts'
@@ -144,7 +144,10 @@ type InspectorProps = {
   onReveal: () => void
 }
 
-export function Inspector({
+// Memoized: a pan or a zoom of the canvas does not render the panel.
+export const Inspector = memo(InspectorView)
+
+function InspectorView({
   screenId,
   documents,
   tab,
@@ -334,12 +337,18 @@ function ElementView({ selected }: { selected: Selected }) {
   const tag = selected.node.tagName.toLowerCase()
   const role = site?.origin === 'host' ? 'HTML element' : `component${component ? ` ${component}` : ''}, renders <${tag}>`
   // The count of copies that the place in the code draws: an edit changes
-  // each of them. It is read at each render: a change of the styles renders
-  // the view again.
-  const nodes = nodesAt(selected.node.ownerDocument, selected.loc)
+  // each of them. It is read again at each change of the styles or of a text
+  // (the preview), not at each render: a pan or a hover of the canvas renders
+  // the panel too, and the read walks the whole document.
+  const textChanges = useTextChanges(nodeList)
+  const nodes = useMemo(() => {
+    // The triggers of a new read.
+    void changes
+    void textChanges
+    return nodesAt(selected.node.ownerDocument, selected.loc)
+  }, [selected.node, selected.loc, changes, textChanges])
   const copies = nodes.length
   // The text of the place: one text node in each copy, the same in all.
-  useTextChanges(nodeList)
   const texts = nodes.map((node) => ownTextNode(node)?.nodeValue ?? null)
   const text = textEditable(texts) ? texts[0] : null
   // The rows of four sides that the user split; they stay split while the

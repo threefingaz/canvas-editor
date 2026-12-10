@@ -9,6 +9,7 @@ import {
   measured,
   rectsOf,
   rectsResult,
+  sameScreenRects,
   targetNodes,
   type MeasureDocument,
 } from './screen-rects.ts'
@@ -254,5 +255,42 @@ describe('createScreenRectsStore', () => {
     expect(calls).toBe(2)
     store.delete('a')
     expect(calls).toBe(2)
+  })
+
+  test('an equal measure keeps the entry and does not notify', () => {
+    const store = createScreenRectsStore()
+    let calls = 0
+    store.subscribe(() => calls++)
+    const document = {} as Document
+    const items: Item[] = []
+    const first = { document, items, rects: new Map([['a:1:1', { x: 1, y: 2, width: 3, height: 4 }]]) }
+    store.set('a', first)
+    store.set('a', { document, items, rects: new Map([['a:1:1', { x: 1, y: 2, width: 3, height: 4 }]]) })
+    expect(store.get('a')).toBe(first)
+    expect(calls).toBe(1)
+    store.set('a', { document, items, rects: new Map([['a:1:1', { x: 1, y: 5, width: 3, height: 4 }]]) })
+    expect(calls).toBe(2)
+  })
+})
+
+describe('sameScreenRects', () => {
+  const document = {} as Document
+  const items: Item[] = []
+  const rect = { x: 0, y: 0, width: 10, height: 10 }
+  const entry = (rects: Map<string, Rect> | null, list = items, doc = document) => ({ document: doc, items: list, rects })
+
+  test('the same document, list and rectangles are the same', () => {
+    expect(sameScreenRects(entry(new Map([['a', rect]])), entry(new Map([['a', { ...rect }]])))).toBe(true)
+    expect(sameScreenRects(entry(null), entry(null))).toBe(true)
+  })
+
+  test('no entry, a new document, a new list, a new place or a moved rectangle differ', () => {
+    expect(sameScreenRects(undefined, entry(null))).toBe(false)
+    expect(sameScreenRects(entry(null), entry(null, items, {} as Document))).toBe(false)
+    expect(sameScreenRects(entry(null), entry(null, []))).toBe(false)
+    expect(sameScreenRects(entry(null), entry(new Map()))).toBe(false)
+    expect(sameScreenRects(entry(new Map([['a', rect]])), entry(new Map([['b', rect]])))).toBe(false)
+    expect(sameScreenRects(entry(new Map([['a', rect]])), entry(new Map([['a', { ...rect, width: 11 }]])))).toBe(false)
+    expect(sameScreenRects(entry(new Map([['a', rect]])), entry(new Map([['a', rect], ['b', rect]])))).toBe(false)
   })
 })

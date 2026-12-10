@@ -68,6 +68,9 @@ export type Site = CodeLocation & { tag: string; origin: Origin; set?: true; val
 // that they are equal.
 export const setMark = 'set'
 
+// The mark at the end of a location value: ` set` or ` set=<values>`.
+const setMarkPattern = new RegExp(` ${setMark}(=\\S+)?$`)
+
 // A DOM node, as far as this module reads it.
 type NodeLike = object & { parentNode?: unknown }
 
@@ -83,13 +86,27 @@ function currentCopy(fiber: Fiber, props: unknown): Fiber {
 // node that a library adds) gives the record of the nearest parent node.
 export function fiberOf(node: NodeLike | null | undefined): Fiber | null {
   for (let current = node; current; current = current.parentNode as NodeLike | null | undefined) {
-    const key = Object.keys(current).find((name) => name.startsWith(fiberKeyPrefix))
+    const key = fiberKeyOf(current)
     if (!key) continue
     const values = current as Record<string, unknown>
     const fiber = values[key] as Fiber | undefined
     return fiber ? currentCopy(fiber, values[propsKeyPrefix + key.slice(fiberKeyPrefix.length)]) : null
   }
   return null
+}
+
+// The key of the React record on a node made by React, `__reactFiber$` and a
+// suffix that each copy of React picks one time: each node of a frame has the
+// same key. The last key found is tried first, thus a walk of a document
+// lists the keys of a node only at a new copy of React and at a node that
+// React did not make.
+let lastFiberKey: string | null = null
+
+function fiberKeyOf(node: object): string | null {
+  if (lastFiberKey !== null && Object.hasOwn(node, lastFiberKey)) return lastFiberKey
+  const key = Object.keys(node).find((name) => name.startsWith(fiberKeyPrefix)) ?? null
+  if (key !== null) lastFiberKey = key
+  return key
 }
 
 // The location part, `file:line:column`; the file can have a colon (a Windows
@@ -107,7 +124,7 @@ export function parseLocation(loc: string): CodeLocation | null {
 export function parseLoc(value: string): Site | null {
   // The last word of a value with no mark is an origin, never `set` or
   // `set=…`.
-  const mark = new RegExp(` ${setMark}(=\\S+)?$`).exec(value)
+  const mark = setMarkPattern.exec(value)
   const match = /^(.+) (\S+) (\S+)$/.exec(mark ? value.slice(0, mark.index) : value)
   if (!match || !(origins as readonly string[]).includes(match[3])) return null
   const location = parseLocation(match[1])

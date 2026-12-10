@@ -14,7 +14,8 @@ import { applyFollow, followChange, goneChange, type FollowChange } from './foll
 import { canvasCropOf, canvasRectOf } from './geometry.ts'
 import { uncutNode } from './marquee.ts'
 import { marquee } from './marquee-store.ts'
-import { refindAll, type Hovered } from './pick.ts'
+import { hover } from './hover-store.ts'
+import { refindAll } from './pick.ts'
 import { GroupBar, SelectionBar } from './SelectionBar.tsx'
 import { isGroup, selection, selectionKey, useSelectionList, type Selected } from './store.ts'
 
@@ -56,11 +57,10 @@ type SelectionOverlayProps = {
   frames: readonly FrameBox[]
   // The current document of each frame, by screen id.
   documents: ReadonlyMap<string, Document>
-  hover: Hovered | null
   shown: boolean
 }
 
-export function SelectionOverlay({ view, frames, documents, hover, shown }: SelectionOverlayProps) {
+export function SelectionOverlay({ view, frames, documents, shown }: SelectionOverlayProps) {
   // Each selected element: one, or more than one, of each screen. The bar of
   // one element (`SelectionBar`) is there for one element only; more than one
   // have the bar of the group (`GroupBar`).
@@ -70,9 +70,10 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
   // No outline of the element below the pointer while the selected element
   // drags (`MoveDrag`): the line of the drop shows the place.
   const dragging = useSyncExternalStore(moveDrag.subscribe, moveDrag.dragging)
-  // The rectangle of a selection, in canvas coordinates, while one runs: it
-  // has no hover outline either.
-  const drawn = useSyncExternalStore(marquee.subscribe, () => marquee.get().rect)
+  // A rectangle of a selection shows: no hover outline either. The rectangle
+  // itself is a child of its own (`MarqueeRect`), thus a move of the pointer
+  // during it does not render the frames of the selection again.
+  const drawing = useSyncExternalStore(marquee.subscribe, () => marquee.get().rect !== null)
   const [, remeasure] = useReducer((count: number) => count + 1, 0)
 
   const boxes = new Map(frames.map((box) => [box.screen.id, box]))
@@ -117,19 +118,11 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
 
   const rects = list.map((entry) => rectOf(entry.screenId, entry.node))
   const selectedRect = selected && rects[0]
-  const hoverRect =
-    hover && !dragging && !drawn && !list.some((entry) => entry.node === hover.node) ? rectOf(hover.screenId, hover.node) : null
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-clip" data-selection-layer="">
       {follows}
-      {hoverRect && (
-        <div
-          className="absolute border border-[color:var(--link)]"
-          data-hover-outline=""
-          style={placement(hoverRect)}
-        />
-      )}
+      {!dragging && !drawing && <HoverOutline selected={list} rectOf={rectOf} />}
       {list.map(
         (entry, index) =>
           rects[index] && (
@@ -153,15 +146,38 @@ export function SelectionOverlay({ view, frames, documents, hover, shown }: Sele
         />
       )}
       {isGroup(list.length) && <GroupBar selected={list} rects={rects} />}
-      {/* The border is 1 px on the screen at each zoom: the layer does not scale. */}
-      {drawn && (
-        <div
-          className="absolute border border-[color:var(--link)] bg-[color:color-mix(in_srgb,var(--link)_10%,transparent)]"
-          data-marquee=""
-          style={placement(drawn)}
-        />
-      )}
+      <MarqueeRect />
     </div>
+  )
+}
+
+// The outline of the element below the pointer (`hover`), not of a selected
+// one. A child of its own reads the store, thus a new element below the
+// pointer renders only the outline again.
+function HoverOutline({
+  selected,
+  rectOf,
+}: {
+  selected: readonly Selected[]
+  rectOf: (screenId: string, node: Element) => Rect | null
+}) {
+  const hovered = useSyncExternalStore(hover.subscribe, hover.get)
+  const rect = hovered && !selected.some((entry) => entry.node === hovered.node) ? rectOf(hovered.screenId, hovered.node) : null
+  if (!rect) return null
+  return <div className="absolute border border-[color:var(--link)]" data-hover-outline="" style={placement(rect)} />
+}
+
+// The rectangle of a selection while one runs, in canvas coordinates. The
+// border is 1 px on the screen at each zoom: the layer does not scale.
+function MarqueeRect() {
+  const drawn = useSyncExternalStore(marquee.subscribe, () => marquee.get().rect)
+  if (!drawn) return null
+  return (
+    <div
+      className="absolute border border-[color:var(--link)] bg-[color:color-mix(in_srgb,var(--link)_10%,transparent)]"
+      data-marquee=""
+      style={placement(drawn)}
+    />
   )
 }
 

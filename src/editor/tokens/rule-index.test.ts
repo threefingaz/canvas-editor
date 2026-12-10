@@ -279,9 +279,30 @@ describe('sheetIndex', () => {
     const stylesheet = sheet(rules)
     const index = sheetIndex(stylesheet)
     rules[1] = styleRule('.d')
+    rules[2] = mediaRule('print', [styleRule('.e')])
     inner.push(styleRule('.y'))
     // The index stays old until the sheet object changes (an open issue).
     expect(sheetIndex(stylesheet)).toBe(index)
+  })
+
+  test('the check of a kept index reads the ends and the group rules, not each rule', () => {
+    const plain = Array.from({ length: 1000 }, (_, position) => styleRule(`.r${position}`))
+    const inMedia = [styleRule('.m')]
+    const list = [...plain.slice(0, 500), mediaRule('print', inMedia), ...plain.slice(500)]
+    const reads = new Set<number>()
+    const counted = new Proxy(list, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads.add(Number(key))
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const stylesheet = sheet(counted)
+    const index = sheetIndex(stylesheet)
+    reads.clear()
+    expect(sheetIndex(stylesheet)).toBe(index)
+    expect([...reads].sort((a, b) => a - b)).toEqual([0, 500, 1000])
+    inMedia.push(styleRule('.n'))
+    expect(sheetIndex(stylesheet)).not.toBe(index)
   })
 
   test('an import sheet that loads later gives a new index', () => {

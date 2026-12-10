@@ -37,9 +37,11 @@ export function targetNodes(
   document: MeasureDocument,
   items: readonly Item[],
   watches: (item: Item) => boolean,
+  // The nodes of each place, when the caller walked the document already.
+  places?: ReadonlyMap<string, Element[]>,
 ): Map<string, Element> | null {
   if (!frameWindowOf(document as Pick<Document, 'defaultView'>) || !screenRendered(document)) return null
-  const all = nodesByLoc(document)
+  const all = places ?? nodesByLoc(document)
   const result = new Map<string, Element>()
   for (const item of items) {
     const { target } = item.edit
@@ -107,6 +109,20 @@ export type ScreenRects = {
   rects: ReadonlyMap<string, Rect> | null
 }
 
+// Two measures of a screen that give each mark the same result: the same
+// document, the same list, and the same rectangle at each place (or no
+// rectangles in both).
+export function sameScreenRects(a: ScreenRects | undefined, b: ScreenRects): boolean {
+  if (!a || a.document !== b.document || a.items !== b.items) return false
+  if (a.rects === null || b.rects === null) return a.rects === b.rects
+  if (a.rects.size !== b.rects.size) return false
+  for (const [loc, rect] of b.rects) {
+    const old = a.rects.get(loc)
+    if (!old || old.x !== rect.x || old.y !== rect.y || old.width !== rect.width || old.height !== rect.height) return false
+  }
+  return true
+}
+
 export type ScreenRectsStore = {
   get: (screenId: string) => ScreenRects | undefined
   set: (screenId: string, entry: ScreenRects) => void
@@ -122,7 +138,10 @@ export function createScreenRectsStore(): ScreenRectsStore {
   }
   return {
     get: (screenId) => entries.get(screenId),
+    // A measure that is equal to the kept one changes nothing: a change of a
+    // color, for example, moves no element, and the marks do not render again.
     set: (screenId, entry) => {
+      if (sameScreenRects(entries.get(screenId), entry)) return
       entries.set(screenId, entry)
       notify()
     },

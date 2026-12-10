@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
 // Small hooks that more than one part of the editor shares.
 
@@ -7,6 +7,23 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 // it.
 export const minEditorWidth = 1024
 export const narrowQuery = `(max-width: ${minEditorWidth - 1}px)`
+
+// A function with the same identity at each render that calls the latest
+// `fn`: a handler that a memoized child gets (`memo`), thus a render of the
+// parent for a new view does not render the child again. The latest `fn` is
+// kept in an insertion effect, not in a layout effect: a child calls some
+// handlers in its own effects (the load of a frame at its mount), and the
+// layout effects of a child run before those of its parent, while each
+// insertion effect of a commit runs before each layout effect. Only for a
+// handler that the child calls in an event or an effect, never during its
+// render.
+export function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn)
+  useInsertionEffect(() => {
+    latest.current = fn
+  })
+  return useCallback((...args: A) => latest.current(...args), [])
+}
 
 // A listener of the keys of the window that calls the latest `handler`, thus
 // it is added once and reads the current state of its caller. In a window

@@ -1,12 +1,15 @@
-import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
+import type { Issue } from '../../requests/format.ts'
 import type { Item, PlacedEdit } from '../edits/model.ts'
 import { useScreenEdits } from '../edits/store.ts'
-import { frameWindowOf } from '../frame-window.ts'
+import { frameWindowOf, inLiveFrame } from '../frame-window.ts'
 import { screenLinkSelector } from '../issues/collect.ts'
 import { hiddenIn } from '../preview/css.ts'
 import { onPreviewApplied } from '../preview/use-preview.ts'
 import { nodesByLoc, screenRendered } from '../selection/pick.ts'
 import { linkRects, linkRectsOf } from './link-rects.ts'
+import { screenMarkers } from './marker-rects.ts'
+import { markerLabels, markerRects } from './markers.ts'
 import { requestMeasure } from './measure-queue.ts'
 import { partRectOf, partRects, wholeShown } from './part.ts'
 import { currentRects, measured, rectsOf, rectsResult, screenRects, targetNodes } from './screen-rects.ts'
@@ -54,40 +57,81 @@ import type { Rect } from './viewport.ts'
 // stays then. Before the first render of the screen, and when the block is
 // not found in a rendered screen, the store has no entry, and the frame shows
 // whole.
+//
+// The same measure reads the markers of the screen (`markers.ts`): each copy
+// of each place of `issues` that has a marker, with the Issues list of the
+// screen while the markers show, else null (`marker-rects.ts`). One walk of
+// the document gives the nodes of the targets, of the part and of the
+// markers.
 export function useMeasureRects(
   screenId: string,
   document: Document | null,
   enabled: boolean,
   links: readonly string[],
   part: string | null,
+  issues: readonly Issue[] | null,
 ) {
   const items = useScreenEdits(screenId)
   const targets = enabled && items.some(measured)
   const linked = links.length > 0
   const parted = part !== null
-  const watched = document !== null && (targets || linked || parted)
+  const labels = useMemo(() => (issues ? markerLabels(issues) : null), [issues])
+  const marking = issues !== null && labels !== null && labels.size > 0
+  const watched = document !== null && (targets || linked || parted || marking)
 
   useLayoutEffect(() => {
     const frameWindow = frameWindowOf(document)
     if (!watched || !document || !frameWindow) {
       screenRects.delete(screenId)
       linkRects.delete(screenId)
+      screenMarkers.delete(screenId)
       if (!parted) partRects.delete(screenId)
       return
     }
     if (!targets) screenRects.delete(screenId)
     if (!linked) linkRects.delete(screenId)
     if (!parted) partRects.delete(screenId)
+    if (!marking) screenMarkers.delete(screenId)
     const hidden = hiddenIn(items)
     const linkNodes = () => (linked ? Array.from(document.querySelectorAll(screenLinkSelector)) : [])
-    // The nodes of the part: each copy of its place; none while the screen is
-    // not rendered.
-    const partNodes = () => (parted && screenRendered(document) ? (nodesByLoc(document).get(part) ?? []) : [])
-    let nodes = targets ? targetNodes(document, items, measured) : null
-    let anchors = linkNodes()
-    let block = partNodes()
+    // The nodes of each place, in one walk of the document for the targets,
+    // the part and the markers; none while the screen is not rendered.
+    const placesOf = () => (screenRendered(document) ? nodesByLoc(document) : null)
+    // The nodes of the part: each copy of its place.
+    const partNodes = (places: ReadonlyMap<string, Element[]> | null) => (parted ? (places?.get(part) ?? []) : [])
+    // The nodes of the markers: each copy of each place with a marker.
+    const markerNodes = (places: ReadonlyMap<string, Element[]> | null) => {
+      const result = new Map<string, Element[]>()
+      if (!marking || !places) return result
+      for (const loc of labels.keys()) {
+        const found = places.get(loc)
+        if (found) result.set(loc, found)
+      }
+      return result
+    }
+    let nodes: ReturnType<typeof targetNodes> = null
+    let anchors: Element[] = []
+    let block: Element[] = []
+    let marked = new Map<string, Element[]>()
+    const walk = () => {
+      const places = targets || parted || marking ? placesOf() : null
+      nodes = targets ? targetNodes(document, items, measured, places ?? undefined) : null
+      anchors = linkNodes()
+      block = partNodes(places)
+      marked = markerNodes(places)
+    }
+    walk()
     const measure = () => {
       if (targets) screenRects.set(screenId, { document, items, rects: nodes && rectsOf(nodes, hidden) })
+      if (marking) {
+        const markers = markerRects(
+          issues,
+          (loc) => marked.get(loc) ?? [],
+          (node) => (inLiveFrame(node) ? node.getBoundingClientRect() : null),
+          hidden,
+        )
+        screenMarkers.set(screenId, { document, issues, markers })
+      }
       if (linked) linkRects.set(screenId, linkRectsOf(anchors, links, hidden))
       if (parted) {
         // A frame that loads again keeps the rectangle of its last measure
@@ -108,23 +152,22 @@ export function useMeasureRects(
       for (const node of nodes?.values() ?? []) resize.observe(node)
       for (const node of anchors) resize.observe(node)
       for (const node of block) resize.observe(node)
+      for (const copies of marked.values()) for (const node of copies) resize.observe(node)
     }
 
     let cancel: (() => void) | null = null
-    let walk = false
+    let walkAgain = false
     const schedule = (again: boolean) => {
-      walk ||= again
+      walkAgain ||= again
       if (cancel !== null) return
       cancel = requestMeasure(() => {
         cancel = null
         // A frame that started to load again has a document with no window:
         // its nodes have no size until the new document comes (`onLoad`).
         if (!frameWindowOf(document)) return
-        if (walk) {
-          walk = false
-          nodes = targets ? targetNodes(document, items, measured) : null
-          anchors = linkNodes()
-          block = partNodes()
+        if (walkAgain) {
+          walkAgain = false
+          walk()
           observe()
         }
         measure()
@@ -151,7 +194,7 @@ export function useMeasureRects(
       document.fonts?.removeEventListener('loadingdone', loaded)
       cancel?.()
     }
-  }, [screenId, watched, targets, linked, parted, document, items, links, part])
+  }, [screenId, watched, targets, linked, parted, marking, document, items, links, part, issues, labels])
 
   // A frame that goes out of the canvas takes its entries with it, and the
   // choice of its whole screen: a later screen with the same id (a new option
@@ -160,6 +203,7 @@ export function useMeasureRects(
     () => () => {
       screenRects.delete(screenId)
       linkRects.delete(screenId)
+      screenMarkers.delete(screenId)
       partRects.delete(screenId)
       wholeShown.delete(screenId)
     },

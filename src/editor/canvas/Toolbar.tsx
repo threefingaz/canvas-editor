@@ -11,6 +11,7 @@ import {
   SunIcon,
   WarningCircleIcon,
 } from '@phosphor-icons/react'
+import { memo } from 'react'
 import { edits, useCanRedo, useCanUndo } from '../edits/store.ts'
 import { useFileErrors } from '../requests/file-errors.ts'
 import { RequestsButton } from '../requests/RequestsButton.tsx'
@@ -46,7 +47,11 @@ type ToolbarProps = {
   onToggleTheme: () => void
 }
 
-export function Toolbar({
+// Memoized: a pan of the canvas does not render the toolbar; a zoom does
+// (`scale`).
+export const Toolbar = memo(ToolbarView)
+
+function ToolbarView({
   operate,
   onToggleOperate,
   scale,

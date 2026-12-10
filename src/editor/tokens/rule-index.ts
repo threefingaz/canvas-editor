@@ -211,67 +211,89 @@ function readRules(read: () => ArrayLike<RuleLike> | null | undefined): ArrayLik
   }
 }
 
-// The count of the rules of a list, and its first and its last rule.
-function listSignature(rules: ArrayLike<RuleLike>, into: unknown[]) {
-  const count = rules.length
-  into.push(count, count > 0 ? rules[0] : null, count > 0 ? rules[count - 1] : null)
-}
-
 // The parts of a list of rules that change when a rule is added or removed:
 // the count of its rules, the first and the last rule; the same for each
 // group rule of the list (a `@media`, `@supports` or `@layer` rule that a
 // library writes into with `insertRule`); and the same, with the import rule,
 // for the sheet of each `@import` rule (a sheet that loads later has no rules
 // at first). Not seen: a rule that replaces a rule in the middle of a list at
-// the same count, and a change in a group rule inside a group rule; the
-// index then stays old until the sheet object changes (an open issue in
-// `docs/canvas-tool-plan.md`).
-function rulesSignature(rules: ArrayLike<RuleLike> | null, into: unknown[]) {
-  if (!rules) {
-    into.push(null)
-    return
-  }
-  listSignature(rules, into)
-  for (let position = 0; position < rules.length; position += 1) {
-    const rule = rules[position]
+// the same count (also a group rule that replaces a style rule), and a change
+// in a group rule inside a group rule; the index then stays old until the
+// sheet object changes (an open issue in `docs/canvas-tool-plan.md`).
+//
+// The shape keeps the place of each group rule and import rule, thus a check
+// of a kept index reads those rules only, not each rule of the sheet: a
+// library sheet can have thousands of rules, and each slice of a reading
+// checks its sheets (`passHolds`).
+type Ends = { count: number; first: RuleLike | null; last: RuleLike | null }
+
+type GroupShape =
+  | { index: number; rule: RuleLike; kind: 'import'; inner: ListShape | null }
+  | { index: number; rule: RuleLike; kind: 'group'; inner: Ends }
+
+type ListShape = Ends & { groups: GroupShape[] }
+
+function endsOf(rules: ArrayLike<RuleLike>): Ends {
+  const count = rules.length
+  return { count, first: count > 0 ? rules[0] : null, last: count > 0 ? rules[count - 1] : null }
+}
+
+function sameEnds(ends: Ends, rules: ArrayLike<RuleLike>): boolean {
+  const count = rules.length
+  return (
+    ends.count === count &&
+    ends.first === (count > 0 ? rules[0] : null) &&
+    ends.last === (count > 0 ? rules[count - 1] : null)
+  )
+}
+
+function importedRules(rule: RuleLike): ArrayLike<RuleLike> | null {
+  return readRules(() => rule.styleSheet?.cssRules)
+}
+
+// The shape of a list of rules, in one walk of the list (and of each import
+// sheet); null for a list that cannot be read.
+function shapeOf(rules: ArrayLike<RuleLike> | null): ListShape | null {
+  if (!rules) return null
+  const groups: GroupShape[] = []
+  for (let index = 0; index < rules.length; index += 1) {
+    const rule = rules[index]
     const kind = ruleKind(rule)
     if (kind === 'import') {
-      into.push(rule)
-      rulesSignature(readRules(() => rule.styleSheet?.cssRules), into)
+      groups.push({ index, rule, kind: 'import', inner: shapeOf(importedRules(rule)) })
     } else if ((kind === 'media' || kind === 'supports' || kind === 'group') && rule.cssRules) {
-      into.push(rule)
-      listSignature(rule.cssRules, into)
+      groups.push({ index, rule, kind: 'group', inner: endsOf(rule.cssRules) })
     }
   }
+  return { ...endsOf(rules), groups }
 }
 
-// The signature of a stylesheet: its media, and the parts of its rules (see
-// `rulesSignature`). The text of a style element is not read: a new text
-// gives a new stylesheet object.
-function sheetSignature(mediaText: string, rules: ArrayLike<RuleLike>): unknown[] {
-  const signature: unknown[] = [mediaText]
-  rulesSignature(rules, signature)
-  return signature
+// The list has the kept shape: the same ends, the same rule at the place of
+// each kept group rule and import rule, and the same ends of its rules.
+function sameShape(shape: ListShape | null, rules: ArrayLike<RuleLike> | null): boolean {
+  if (!shape || !rules) return shape === rules
+  if (!sameEnds(shape, rules)) return false
+  return shape.groups.every((group) => {
+    if (rules[group.index] !== group.rule) return false
+    if (group.kind === 'import') return sameShape(group.inner, importedRules(group.rule))
+    return group.rule.cssRules !== undefined && sameEnds(group.inner, group.rule.cssRules)
+  })
 }
 
-function sameSignature(first: readonly unknown[], second: readonly unknown[]) {
-  return first.length === second.length && first.every((part, position) => part === second[position])
-}
-
-const keptIndexes = new WeakMap<object, { signature: unknown[]; index: RuleIndex }>()
+const keptIndexes = new WeakMap<object, { mediaText: string; shape: ListShape; index: RuleIndex }>()
 
 // The index of one stylesheet, kept for the stylesheet object and made again
-// when its signature changed; null for a sheet whose rules cannot be read.
-// An index that a reading took is still the index of its sheet while
+// when its media or its shape changed; null for a sheet whose rules cannot be
+// read. An index that a reading took is still the index of its sheet while
 // `sheetIndex` gives the same object.
 export function sheetIndex(sheet: SheetLike): RuleIndex | null {
   const rules = readRules(() => sheet.cssRules)
   if (!rules) return null
   const mediaText = sheet.media?.mediaText ?? ''
-  const signature = sheetSignature(mediaText, rules)
   const kept = keptIndexes.get(sheet)
-  if (kept && sameSignature(kept.signature, signature)) return kept.index
+  if (kept && kept.mediaText === mediaText && sameShape(kept.shape, rules)) return kept.index
+  const shape = shapeOf(rules) as ListShape
   const index = indexRules(rules, sheetConditions(mediaText))
-  keptIndexes.set(sheet, { signature, index })
+  keptIndexes.set(sheet, { mediaText, shape, index })
   return index
 }

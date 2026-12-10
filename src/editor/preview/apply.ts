@@ -1,7 +1,7 @@
 import type { OrderChange, Target } from '../../requests/format.ts'
 import type { Token } from '../../tokens/format.ts'
 import { liveItems, locOf, type Item } from '../edits/model.ts'
-import { nodesAt } from '../selection/pick.ts'
+import { nodesByLoc } from '../selection/pick.ts'
 import { editAttribute, previewRules } from './css.ts'
 
 // The preview of the edits of one screen in its frame document. The editor
@@ -229,16 +229,14 @@ function setText(element: Element, text: string): boolean {
 // Writes the preview of the items of a screen into its frame document, and
 // takes out what is no longer in the list. It writes nothing when nothing
 // changed, thus a watch of the document that applies it again ends.
+// The nodes of all places come from one walk of the document, made at the
+// first target (`nodesByLoc`): a walk for each target cost about 40 ms for 50
+// elements of a large screen. A list with no target walks nothing.
 export function applyPreview(document: Document, items: readonly Item[], tokens: readonly Token[]): PreviewResult {
-  const cache = new Map<string, Element[]>()
+  let places: Map<string, Element[]> | null = null
   const nodesOf: NodesOf<Element> = (target) => {
-    const loc = locOf(target)
-    let nodes = cache.get(loc)
-    if (!nodes) {
-      nodes = nodesAt(document, loc)
-      cache.set(loc, nodes)
-    }
-    return nodes
+    places ??= nodesByLoc(document)
+    return places.get(locOf(target)) ?? []
   }
   return writePreview(document, items, tokens, nodesOf)
 }
