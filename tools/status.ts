@@ -1,30 +1,61 @@
 // `canvas status`: the state of a project as a list that a person and an
 // agent read. It is the proof of the setup that needs no page: the library and
 // its level, the provider, the tokens by group, the library skill, the
-// `AGENTS.md` of the pack, the screens, the findings of the check, the command of the agent, and the
-// version of the tool that wrote the copy of the guide.
+// `AGENTS.md` of the pack, the input material, the context, the screens, the
+// stories, OpenSpec, the handoff, the findings of the check, the command of
+// the agent, and the version of the tool that wrote the copy of the guide.
 //
 // `readStatus` reads the project from the disk; `statusText` (pure) gives the
 // text.
 
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
 import { config } from '../canvas.config.ts'
 import { counted } from '../src/words.ts'
 import { connectSentence, librarySetupSkill, tokensSentence } from '../src/frame/library-setup.ts'
-import { messageOf, parseTokens, tokenGroups, type TokenGroup } from '../src/tokens/format.ts'
+import { isRecord, messageOf, parseTokens, tokenGroups, type TokenGroup } from '../src/tokens/format.ts'
 import { agentOf, settingText, wayText, type AgentChoice, type AgentWay } from './agent.ts'
 import { checkProject, readProjectScreens, type FindingKind } from './check.ts'
 import { devRecordName, readDevServer } from './dev-record.ts'
-import { diskOf, guideVersion, syncPlan, toolVersionOf } from './init.ts'
+import { contentOf, contextPresence, diskOf, filesBelow, handoffDocuments, type Disk } from './disk.ts'
+import { guideVersion, inputOf, openspecStubs, syncPlan, toolVersionOf } from './init.ts'
+import { installStep, setupOf } from './openspec.ts'
 import { levelOf, librarySources, packErrorText, providerPath, readPackState, type Level } from './pack.ts'
 import { projectDefaults, readProjectSettings, type ProjectSettings } from './project-config.ts'
-import { guideName, hostRoot, projectConfigName, samePath } from './project.ts'
+import { contextFile, guideName, handoffDocument, handoffFolder, hostRoot, isInside, openspecFolder, projectConfigName, samePath, sourcesFolder, storiesFolder } from './project.ts'
 
 export type TokenState =
   | { kind: 'missing' }
   | { kind: 'error'; message: string }
   | { kind: 'ok'; groups: Partial<Record<TokenGroup, number>>; count: number }
+
+// The flows by their story files, by the names of these files (`_root` for the
+// screens with no flow): with screens (`drawn`), with no screens (`undrawn`),
+// and the flows with screens and no story file (`missing`).
+export type StoriesState =
+  | { kind: 'ok'; drawn: string[]; undrawn: string[]; missing: string[] }
+  | { kind: 'error'; message: string }
+
+// The input material in the host root: the count of its files.
+export type SourcesState = { kind: 'ok'; files: number } | { kind: 'error'; message: string }
+
+// The context of the project in the host root: there or not.
+export type ContextState = { kind: 'ok'; exists: boolean } | { kind: 'error'; message: string }
+
+// The handoff documents in the host root: the name of the newest one, or null
+// with none.
+export type HandoffState = { kind: 'ok'; newest: string | null } | { kind: 'error'; message: string }
+
+// OpenSpec: no package (with what installs it), installed and not set up in
+// the host, the same with an `openspec/` that the tool did not make (`own`:
+// `canvas init` does not set it up), or set up, with the count of the open
+// changes.
+export type OpenspecState =
+  | { kind: 'missing'; install: string }
+  | { kind: 'installed'; version: string | null }
+  | { kind: 'own'; version: string | null }
+  | { kind: 'ready'; version: string | null; changes: number }
+  | { kind: 'error'; message: string }
 
 export type Status = {
   project: string
@@ -42,7 +73,12 @@ export type Status = {
   // The `AGENTS.md` of the pack, relative to the project, and whether it
   // exists. Null with no pack.
   packGuide: { path: string; exists: boolean } | null
+  sources: SourcesState
+  context: ContextState
   screens: { count: number; flows: number }
+  stories: StoriesState
+  openspec: OpenspecState
+  handoff: HandoffState
   check: { findings: number; kinds: Partial<Record<FindingKind, number>> }
   // The setting `agent` and its way in the environment of this command.
   agent: { setting: AgentChoice; way: AgentWay }
@@ -82,6 +118,114 @@ function skillPath(pack: { name: string; folder: string }): string {
   return posix.join(pack.folder, 'skills', `canvas-library-${pack.name}`, 'SKILL.md')
 }
 
+// The disk with the errors of a folder: a folder that is there and cannot be
+// read is an error, not an empty one.
+function strictDisk(): Disk {
+  return {
+    ...diskOf(),
+    entries(path) {
+      const stats = statSync(path, { throwIfNoEntry: false })
+      return stats?.isDirectory() ? readdirSync(path) : null
+    },
+  }
+}
+
+// A file in place of a folder is an error, not an empty folder.
+function refuseFile(disk: Disk, folder: string): void {
+  if (disk.entries(folder) === null && disk.read(folder) !== null) throw new Error(`${folder} is not a folder`)
+}
+
+// The name of the story file of the screens with no flow (`guide/stories.md`).
+const rootStories = '_root'
+
+// The stories of a project, by the names of their files. `flows` are the flows
+// of its screens.
+export function storiesState(disk: Disk, project: string, flows: readonly string[]): StoriesState {
+  try {
+    const folder = posix.join(project, storiesFolder)
+    refuseFile(disk, folder)
+    const told = filesBelow(disk, folder)
+      .filter((file) => file.endsWith('.md') && !posix.basename(file).startsWith('.'))
+      .map((file) => file.slice(0, -'.md'.length))
+      .sort()
+    const drawn = new Set(flows.map((flow) => (flow === '' ? rootStories : flow)))
+    return {
+      kind: 'ok',
+      drawn: told.filter((flow) => drawn.has(flow)),
+      undrawn: told.filter((flow) => !drawn.has(flow)),
+      missing: [...drawn].filter((flow) => !told.includes(flow)).sort(),
+    }
+  } catch (error) {
+    return { kind: 'error', message: messageOf(error) }
+  }
+}
+
+// The input material of a host (or of the project, standalone). A folder of
+// that name with the project in it (`project`) is of the application
+// (`sources/app/canvas/`), not the input material.
+export function sourcesState(disk: Disk, host: string, project?: string): SourcesState {
+  try {
+    const folder = posix.join(host, sourcesFolder)
+    if (project !== undefined && isInside(project, folder)) return { kind: 'ok', files: 0 }
+    refuseFile(disk, folder)
+    return { kind: 'ok', files: contentOf(disk, folder).length }
+  } catch (error) {
+    return { kind: 'error', message: messageOf(error) }
+  }
+}
+
+// The context of a host (`contextPresence`).
+export function contextState(disk: Disk, host: string): ContextState {
+  try {
+    const file = posix.join(host, contextFile)
+    const presence = contextPresence(disk, host)
+    if (presence === 'folder') return { kind: 'error', message: `${file} is a folder` }
+    if (presence === 'unreadable') return { kind: 'error', message: `${file} cannot be read` }
+    return { kind: 'ok', exists: presence === 'present' }
+  } catch (error) {
+    return { kind: 'error', message: messageOf(error) }
+  }
+}
+
+// The newest handoff document of a host (`handoffDocuments`), by its day and
+// its number. A folder of that name with the project in it is of the
+// application, as for `sourcesState`.
+export function handoffState(disk: Disk, host: string, project?: string): HandoffState {
+  try {
+    const folder = posix.join(host, handoffFolder)
+    if (project !== undefined && isInside(project, folder)) return { kind: 'ok', newest: null }
+    refuseFile(disk, folder)
+    // Each name is a handoff document: `handoffDocument` gives no null here.
+    const later = (a: string, b: string) => {
+      const [x, y] = [handoffDocument(a)!, handoffDocument(b)!]
+      return x.day !== y.day ? x.day > y.day : x.number > y.number
+    }
+    const newest = handoffDocuments(disk, folder).reduce<string | null>((best, name) => (best === null || later(name, best) ? name : best), null)
+    return { kind: 'ok', newest }
+  } catch (error) {
+    return { kind: 'error', message: messageOf(error) }
+  }
+}
+
+// OpenSpec in a host: an open change is a folder of `openspec/changes/`, as
+// OpenSpec counts it.
+export function openspecState(disk: Disk, tool: string, host: string): OpenspecState {
+  try {
+    const setup = setupOf(disk, tool, host)
+    if (setup.kind === 'missing') return { kind: 'missing', install: installStep(tool) }
+    const { packageJson } = setup.installed
+    const version = isRecord(packageJson) && typeof packageJson.version === 'string' ? packageJson.version : null
+    if (setup.kind !== 'ready') return { kind: setup.kind === 'own' ? 'own' : 'installed', version }
+    const folder = posix.join(host, openspecFolder, 'changes')
+    const changes = (disk.entries(folder) ?? []).filter(
+      (name) => name !== 'archive' && !name.startsWith('.') && disk.entries(posix.join(folder, name)) !== null,
+    )
+    return { kind: 'ready', version, changes: changes.length }
+  } catch (error) {
+    return { kind: 'error', message: messageOf(error) }
+  }
+}
+
 // The state of the project. `tool` is the folder of the tool; the project is
 // standalone when it is that folder.
 export async function readStatus(project: string, tool: string): Promise<Status> {
@@ -110,12 +254,16 @@ export async function readStatus(project: string, tool: string): Promise<Status>
   const skill = pack === null ? null : skillPath(pack)
   const packGuide = pack === null ? null : posix.join(pack.folder, guideName)
   const dev = readDevServer(project)
+  const flows = entries.map((entry) => entry.flow)
+  const strict = strictDisk()
   let guide: Status['guide'] = null
   if (host !== null) {
     const version = guideVersion(disk.read(posix.join(project, guideName)))
     try {
-      const plan = syncPlan({ disk, tool, host, project, library: null })
-      guide = { version, changes: plan.refusals.length > 0 ? null : plan.writes.length + plan.removes.length, error: null }
+      const input = inputOf(tool, project, null, project)
+      const plan = syncPlan(input)
+      const parts = plan.refusals.length > 0 ? null : [plan, openspecStubs(input)]
+      guide = { version, changes: parts?.reduce((sum, { writes, removes }) => sum + writes.length + removes.length, 0) ?? null, error: null }
     } catch (error) {
       guide = { version, changes: null, error: messageOf(error) }
     }
@@ -130,7 +278,12 @@ export async function readStatus(project: string, tool: string): Promise<Status>
     tokens,
     skill: skill !== null && existsSync(posix.join(project, skill)) ? skill : null,
     packGuide: packGuide === null ? null : { path: packGuide, exists: existsSync(posix.join(project, packGuide)) },
-    screens: { count: entries.length, flows: new Set(entries.map((entry) => entry.flow)).size },
+    sources: sourcesState(strict, host ?? project, project),
+    context: contextState(strict, host ?? project),
+    screens: { count: entries.length, flows: new Set(flows).size },
+    stories: storiesState(strict, project, flows),
+    openspec: openspecState(strict, tool, host ?? project),
+    handoff: handoffState(strict, host ?? project, project),
     check: { findings: result.findings.length, kinds: count(result.findings.map((finding) => finding.kind)) },
     agent: { setting: settings.agent, way: agentOf(settings.agent, process.env) },
     dev: dev === null ? null : { url: dev.url },
@@ -159,6 +312,41 @@ export function nextStep(status: Status): string | null {
   return null
 }
 
+function sourcesText(sources: SourcesState): string {
+  if (sources.kind === 'error') return `cannot be read: ${sources.message}`
+  return sources.files === 0 ? `no file in ${sourcesFolder}/ (the input material is optional)` : `${counted(sources.files, 'file')} in ${sourcesFolder}/`
+}
+
+function contextText(context: ContextState): string {
+  if (context.kind === 'error') return `cannot be read: ${context.message}`
+  return context.exists ? contextFile : `no ${contextFile} (the context is optional)`
+}
+
+function handoffText(handoff: HandoffState): string {
+  if (handoff.kind === 'error') return `cannot be read: ${handoff.message}`
+  return handoff.newest === null ? `no document in ${handoffFolder}/ (the handoff is optional)` : `${handoffFolder}/${handoff.newest}`
+}
+
+function storiesText(stories: StoriesState): string {
+  if (stories.kind === 'error') return `cannot be read: ${stories.message}`
+  const { drawn, undrawn, missing } = stories
+  if (drawn.length + undrawn.length === 0) return 'no story file (the stories are optional)'
+  const parts: string[] = []
+  if (drawn.length > 0) parts.push(drawn.join(', '))
+  if (undrawn.length > 0) parts.push(`with a story file and no screens: ${undrawn.join(', ')} (not drawn yet, or the flow has a new name)`)
+  if (missing.length > 0) parts.push(`with screens and no story file: ${missing.join(', ')}`)
+  return parts.join('; ')
+}
+
+function openspecText(openspec: OpenspecState): string {
+  if (openspec.kind === 'error') return `cannot be read: ${openspec.message}`
+  if (openspec.kind === 'missing') return `not installed (optional); to add it: ${openspec.install}, then canvas init`
+  const version = openspec.version ?? 'unknown version'
+  if (openspec.kind === 'installed') return `${version} is installed and not set up: canvas init`
+  if (openspec.kind === 'own') return `${version} is installed; openspec/ is there already, and canvas init does not set it up: canvas openspec init in a terminal`
+  return `${version}, ${counted(openspec.changes, 'open change')}`
+}
+
 // Pure: the text of a status.
 export function statusText(status: Status): string {
   const lines: string[] = []
@@ -178,7 +366,12 @@ export function statusText(status: Status): string {
   }
   if (status.library !== null) lines.push(`Library skill: ${status.skill ?? 'none yet'}`)
   if (status.packGuide !== null) lines.push(`Pack guide: ${status.packGuide.exists ? status.packGuide.path : `none yet (${status.packGuide.path})`}`)
+  lines.push(`Input material: ${sourcesText(status.sources)}`)
+  lines.push(`Context: ${contextText(status.context)}`)
   lines.push(`Screens: ${counted(status.screens.count, 'screen')} in ${counted(status.screens.flows, 'flow')}`)
+  lines.push(`Stories: ${storiesText(status.stories)}`)
+  lines.push(`OpenSpec: ${openspecText(status.openspec)}`)
+  lines.push(`Handoff: ${handoffText(status.handoff)}`)
   const kinds = Object.entries(status.check.kinds)
     .map(([kind, n]) => `${kind} ${n}`)
     .join(', ')

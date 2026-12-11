@@ -8,18 +8,66 @@ The canvas shows the whole project: one row for each flow with its name, a scree
 
 Screens can link to other screens. `canvas build` writes the screens as a prototype site: plain static files that stakeholders open and click through.
 
-The tool runs on the local machine only. It needs no remote server and no cloud service. It is installed into an ongoing project, or used as a project of its own, and it works with each coding agent that reads `AGENTS.md`.
+The tool runs on the local machine only. It needs no remote server and no cloud service. It is installed into an ongoing project, or used as a project of its own, and it works with each coding agent that reads files and runs commands (see "Your agent").
 
 All that is specific to the component library is in one folder, its pack: `packs/<name>/`. The tool finds the pack by itself. With no pack, the tool still builds and starts, and the editor says that no library is connected; `canvas init` writes the pack. A second pack next to the first stops the tool with a message.
 
+Two optional layers stand next to the screens: the stories (what the people do in their work, and why) and the specifications (what the system does, and why it was decided). See "The three layers" below.
+
 ## The tool and the project
 
-The tool and the project are two folders. The tool is the code: `src/`, `tools/`, `bin/`, the guide in `guide/`, and the HTML entries. The project is your content: `canvas.config.ts`, `screens/`, `components/` (own components), the pack in `packs/<name>/`, `tokens.json`, the work folder `.canvas/`, the built site `dist/`, and `AGENTS.md` with `guide/` for the agent. The command of the tool, `canvas <command>`, finds the project by itself (the nearest folder upward with `canvas.config.ts` or `canvas/canvas.config.ts`), or takes `--project <folder>`. `canvas help` (`node bin/canvas.js help` in the tool repository) lists the commands.
+The tool and the project are two folders. The tool is the code: `src/`, `tools/`, `bin/`, the guide in `guide/`, and the HTML entries. The project is your content: `canvas.config.ts`, `screens/`, `components/` (own components), `stories/` (optional), the pack in `packs/<name>/`, `tokens.json`, `agents.json` (the coding agents, when one is named), the work folder `.canvas/`, the built site `dist/`, and `AGENTS.md` with `guide/` for the agent. The command of the tool, `canvas <command>`, finds the project by itself (the nearest folder upward with `canvas.config.ts` or `canvas/canvas.config.ts`), or takes `--project <folder>`. `canvas help` (`node bin/canvas.js help` in the tool repository) lists the commands.
 
-There are two starts. Each needs Node 22.12 or later.
+Your agent can do the install: see "Install with an agent". There are two starts. Each needs Node 22.20 or later.
 
 - **In an ongoing project** (the host): the tool is a development dependency of the host, and the project is the folder `canvas/` of the host. The library is the one that the host has installed already.
 - **As a project of its own** (standalone): a clone of the tool is the tool and the project at once, as in earlier versions. The pack installs the library.
+
+## Install with an agent
+
+Your coding agent can install the tool. Open it in your project and give it this sentence, with the address of the tool:
+
+```text
+Install the canvas tool from <address of the tool repository> into this project, as "Install with an agent" in its README says.
+```
+
+The rest of this section is for the agent.
+
+**Do this, in the root of the user's project.** In a repository with workspaces, run steps 2 and 3 in the package that lists the component library.
+
+1. **Check the project.** `node -v` must be 22.20 or later. The project must have React and its component library installed (`node_modules` is there). The lock file says which package manager it uses: with `package-lock.json`, or with no lock file, go on. A different one needs the clone of step 2.
+2. **Install the tool.** Take the tag that the user named, else the newest one:
+
+   ```sh
+   git ls-remote --tags --refs --sort=-version:refname <address>
+   npm install -D "git+<address>#<tag>"
+   ```
+
+   For an address such as `git@host:org/repo.git`, write `git+ssh://git@host/org/repo.git#<tag>`. When the user gave a file (`canvas-editor-<version>.tgz`), run `npm install -D <file>`.
+
+   With a package manager other than npm, do not run that install. Ask the user whether you can clone the tool into a folder next to the project, then run this in the root of the project:
+
+   ```sh
+   git clone --branch <tag> <address> ../canvas-editor
+   npm install --prefix ../canvas-editor
+   ```
+
+   In each later step, write `node <path of that clone>/bin/canvas.js` for `npx canvas`: without the tool in the project, `npx canvas` fetches a different package.
+3. **Set up the project for you.** `<agent>` is you:
+
+   ```sh
+   npx canvas init --agent <agent>
+   ```
+
+   - You know your name: `claude`, `cursor`, `codex`, `gemini`, `github-copilot` and others. A wrong name prints the list and writes nothing.
+   - Your name is not on the list: give the folder that you scan for skills (`--agent .myagent`) and, when you do not read `AGENTS.md` by yourself, your instruction file (`--agent MYAGENT.md`).
+   - You know neither: leave `--agent` out. `AGENTS.md` and `.agents/skills/` are written each time.
+   - The answer is "Unknown option": this version is older than `--agent`. Leave it out.
+   - The command lists more than one library: ask the user which one, and run `npx canvas init --agent <agent> --library <package>`. Do not guess. It finds none: ask where the library is; a folder of the project is `--library ./src/<folder>`.
+4. **Check the result.** `npx canvas status` must name the library, with the level `connected`. Then read `canvas/AGENTS.md`: it is your guide from now on. Skills load when you start, thus the new ones can need a new session; `canvas/AGENTS.md` names each one with its path.
+5. **Report to the user:** the version, the folders and files that are new or changed (`git status`), the known warning of `npm audit` (below), and these next steps: start the editor with `npx canvas dev` (it runs until it is stopped; start it yourself only when the user asks, in the background), then ask you for a first screen.
+
+**Stop and ask the user** when a step fails: name the command and its error. Do not change the project's own code or config, add a different package, use `--force` or `--legacy-peer-deps`, or change the registry to make it work. Leave the commit to the user. `npm install` warns of 4 vulnerabilities of high severity, which are known: one chain, `canvas-editor` → `@fission-ai/openspec` → `skills` → `tar`, with no fix yet. Do not run `npm audit fix`. The line of `init` that the library exports no stylesheet is normal for a library that writes its styles by itself.
 
 ## Start in an ongoing project
 
@@ -32,11 +80,11 @@ npx canvas dev
 ```
 
 - `<the tool>` is a Git address with a tag (`git+<address of the tool repository>#<tag>`), or a file that `npm pack` wrote in a clone of the tool (`../canvas-editor-<version>.tgz`). The tool has no install script; npm installs only the packages that the tool runs.
-- `npx canvas init` finds the library: the one dependency of the host with React as a peer dependency. With more than one, it lists them and stops; then name one with `--library <package>`. A design system that is a folder of the host is `--library ./src/<folder>`. It writes `canvas/`: `canvas.config.ts`, `tsconfig.json`, `.gitignore` (for `.canvas/` and `dist/`), the pack of the library at level 1, an empty `tokens.json`, and a copy of `AGENTS.md` and `guide/`. At the root of the host it writes the stubs of the skills (`.agents/skills/`, and `.github/skills/` and `.claude/skills/` when their parent folder exists) and a marked block (one line of text between two marker lines) in `AGENTS.md` (made when it is not there), `CLAUDE.md` and `.github/copilot-instructions.md` (when they exist). The block sends an agent to `canvas/AGENTS.md`. The command prints each file that it wrote. A second run changes nothing. It never runs `npm install`.
+- `npx canvas init` finds the library: the one dependency of the host with React as a peer dependency. With more than one, it lists them and stops; then name one with `--library <package>`. A design system that is a folder of the host is `--library ./src/<folder>`. It writes `canvas/`: `canvas.config.ts`, `tsconfig.json`, `.gitignore` (for `.canvas/` and `dist/`), the pack of the library at level 1, an empty `tokens.json`, and a copy of `AGENTS.md` and `guide/`. At the root of the host it writes the stubs of the skills (`.agents/skills/`, and the folder of each other agent, see "Your agent" below) and a marked block (one line of text between two marker lines) in `AGENTS.md` (made when it is not there), `CLAUDE.md` and `.github/copilot-instructions.md` (when they exist), and the instruction file of each agent that you name. The block sends an agent to `canvas/AGENTS.md`. It adds the line `/sources/` to the `.gitignore` of the host when no line names that folder, and leaves a `sources/` that has files already alone with a note (see "The full cycle"). At the root of the host it also sets up OpenSpec, the tool of the specifications: `openspec/`, and its skills in `.agents/skills/` (with a stub of each in the folder of each other agent); when that fails, the command says so and the rest of the project is set up all the same. The command prints each file that it wrote. A second run changes nothing. It never runs `npm install`.
 - In a repository with workspaces (a root with `.git` and `package.json`, and packages such as `apps/web`), run `npx canvas init` in the package that lists the library. The project goes into `canvas/` of the repository root, and the stubs and the block go to the root, where the agent works: each later `npx canvas <command>` finds the project from the root and from each package. The library must be installed where `canvas/` can import it, in `node_modules` of the root (npm puts the packages of workspaces there). When the library is installed only in `node_modules` of the package, name a project in the package: `npx canvas init --project canvas` in that package; then run the commands of the tool in `<package>/canvas`.
 - `npx canvas dev` starts the editor at http://localhost:5173/. Open it in Chrome or Edge, in a window that is 1024px wide or more.
 
-**The first ten minutes.** In the proof (a host with React 19 and MUI 9, a warm npm cache), the three commands took 12.5 s from the first command to an open editor: the install took 5 s, `init` less than 1 s. The editor then says "The tokens are not set up": the library is connected (level 1), and the screens render with it. You can now:
+**The first ten minutes.** In the proof (a host with React 19 and MUI 9, a warm npm cache), the three commands took 12.5 s from the first command to an open editor: the install took 5 s, `init` less than 1 s. (This was measured before OpenSpec became a part of the install.) The editor then says "The tokens are not set up": the library is connected (level 1), and the screens render with it. You can now:
 
 1. Ask the agent for a first screen, in plain words ("draw a sign-in screen"). The agent reads `canvas/AGENTS.md` through the block, and writes `canvas/screens/<flow>/<name>.tsx`. The screen comes into the canvas with no reload. In the proof a fresh agent wrote its first screen in about 1.5 min, with no finding of the check.
 2. Give the agent the sentence of level 2, while you work: `Set up the tokens of the library as the skill canvas-library-setup says.` The agent completes the provider from the entry of the host application, writes the token entry with a helper of the tool, and writes the library skill. In the proof it took 5 to 8 min, with no question to the user.
@@ -48,7 +96,17 @@ Notes for a host:
 - `canvas build` runs the type check with `canvas/tsconfig.json`. When the host has no types of React (`@types/react`), the type check fails; the build then writes no site.
 - The lint and the type check of the host can read `canvas/` too. Leave the folder out in their config when their rules do not fit.
 - The frames and the site run on the React of the host (also React 18), and the editor on the React of the tool: the dev server is two servers on one origin.
-- After an update of the tool, run `npx canvas sync`: it copies `AGENTS.md` and `guide/` into `canvas/` again, and writes the stubs and the block again. `npx canvas status` names the version of the tool that wrote the copy.
+- **Your agent.** `canvas init` always writes `.agents/skills/` and `AGENTS.md`, which many agents read. For an agent that reads a different place, name it, one or more times:
+
+  ```bash
+  npx canvas init --agent claude
+  ```
+
+  The value is the name of the agent (the list of OpenSpec; a wrong name prints it), the folder that the agent scans for skills (`--agent .myagent`, for `.myagent/skills/`), or its instruction file (`--agent MYAGENT.md`). The folder gets the skills of the canvas and of OpenSpec as short stubs, and the file gets the block; the names `claude` and `gemini` get their instruction file too. The choice is in `canvas/agents.json`, which you commit: `canvas sync` keeps it up to date, and you can run `init --agent` again for one more. An agent that reads only the shared places needs no file. The tool also finds by itself `.github/`, `.claude/`, each `.<folder>/skills/`, `CLAUDE.md` and `.github/copilot-instructions.md` at the root of the host. To remove an agent, take it out of `agents.json` and delete its folder of skills and its block; a place that the tool finds by itself gets them again.
+- After an update of the tool, run `npx canvas sync`: it copies `AGENTS.md` and `guide/` into `canvas/` again, and writes the stubs and the block again. `npx canvas status` names the version of the tool that wrote the copy. `sync` does not set up OpenSpec and does not add the line `/sources/` to the `.gitignore` of the host in a project of an older version: run `npx canvas init` again for that; it keeps each file of yours.
+- The install needs `@fission-ai/openspec` 2.3.0 and its packages from your npm registry, also when you want no specifications. When an internal registry does not have them, the install of the tool fails (also in a clone).
+- When the host has an `openspec/` of its own with no complete setup of OpenSpec 2.3.0, `canvas init` leaves it as it is and names the command to run: the setup of OpenSpec can remove files of its older versions, and asks first in a terminal. The skills of an OpenSpec that the host set up itself stay as they are, also with a complete setup. The tool decides this for each file: it puts its command only into a file that `npx canvas openspec` wrote, and keeps it right there later. `npx canvas openspec update` writes no skill that is up to date. To make each skill run the OpenSpec of the tool, remove the folders `openspec*` from `.agents/skills/` and from the folder of each other agent, run `npx canvas openspec init`, and then `npx canvas sync`. When OpenSpec asks where to keep the skills, answer "Keep in this project": the other answer takes them out of the project, where your agent finds them (`npx canvas openspec init` writes them again).
+- `npm audit` reports entries of high severity, one chain: `@fission-ai/openspec` 2.3.0 → `skills` → `tar` (3 in a clone; 4 in a host, where `canvas-editor` counts too). That version has no fix; the one that npm offers is a step back to OpenSpec 2.0.0, with which the tool was not tried.
 
 **The other way: a clone next to the host.** When an install from a Git address is not permitted, or the host uses a different package manager, clone the tool into a folder next to the host and run `npm install` there. The host then does not change, not one line. In the folder of the host, the commands are the same, with the path of the clone:
 
@@ -85,7 +143,40 @@ The running dev server restarts by itself and the editor reloads with the librar
 1. **Connected** (one command, seconds): `canvas init` writes the pack with a plain provider (with the stylesheet of the package when it has one) and an empty token entry. The screens render with the library, and each action of the canvas works: ask the agent for a screen at once. The editor says "The tokens are not set up": the panel has no token controls, and no value counts as a deviation; `canvas check` finds a plain element, a `style` and a raw value as before.
 2. **Ready** (the agent, while you work): give the agent the sentence that the editor shows, `Set up the tokens of the library as the skill canvas-library-setup says.` It completes the provider, writes the token entry with a helper of the tool (`tokensFromObject` for a theme object, `tokensFromCss` for a stylesheet with variables), fills `scaleKeys`, and writes the library skill. It asks no question when the answer is in the project. The banner goes away with no reload.
 
-`canvas status` says where the setup is: the library and its level, the tokens of each group, the library skill, the screens, the findings of the check, the way of "Send to the agent", and the next step.
+`canvas status` says where the setup is: the library and its level, the tokens of each group, the library skill, the screens, the stories, OpenSpec, the input material, the context, the newest handoff, the findings of the check, the way of "Send to the agent", and the next step.
+
+## The three layers
+
+| Layer | It says | Its place |
+|---|---|---|
+| Stories | Why, and what a person does in their work | `stories/<flow>.md` of the project (`canvas/stories/` in a host) |
+| Screens | How it looks | `screens/<flow>/` of the project |
+| Specifications | What the system does, and why it was decided | `openspec/`, in a host at its root |
+
+Only the screens are needed. When a layer is there, the agent uses it; when it is not, the agent does not ask for it. `canvas status` has a line for the stories and one for OpenSpec.
+
+- **Stories.** Give the agent notes, an interview or requirements and ask for the stories of a flow; or ask for a draft from the screens; or ask which stories are not drawn. Each part of a story is marked `confirmed`, `assumed` or `unknown`; a draft from screens is a guess for a talk with the people who do the work. The agent reads the stories of a flow before it draws a screen there, and changes a story only when you ask. After a rename of a flow, rename its story file too.
+- **Specifications.** Ask the agent for a change, and it uses the skills of OpenSpec. A specification holds the behavior (a rule, a condition); the canvas holds the form. The reason of a change comes from the goals of the stories. OpenSpec is installed with the tool and runs as `canvas openspec <command>`, for example `npx canvas openspec list`; there is no bare `openspec`. It runs with no telemetry and no check for an update, and its home folder is in `.canvas/openspec/`, thus it writes nothing into yours. `canvas openspec` refuses `install`, `completion install` and `completion uninstall`, because they change your machine, and names the command of OpenSpec to run instead. A program that OpenSpec starts, as the editor of `canvas openspec config edit`, does not find its settings.
+- **Start again.** `canvas restart` prints what it would move; `canvas restart --yes` moves the screens, the own components, the stories, the open changes, the issues, the deleted screens, the specifications, the input material (`sources/`), the context (`context.md`) and the handoff (`handoff/`) into `archive/<date>-<time>/` of the project. It moves **all** specifications of `openspec/`, also the ones that are not about the canvas. The library, its tokens and the config stay, and it deletes nothing. Stop the dev server first. To go back, move the folders and files from `archive/<date>-<time>/` to their places by hand (its `README.md` lists them): there is no command for it, and the Project tab does not list the deleted screens in it.
+
+## The full cycle
+
+The layers are the middle of the work. Three more places give its start, its end and the way back; each is optional, and none is a condition of a different one. In a host they are at its root, next to `openspec/`; in a project of its own, in its folder.
+
+| Place | What it is | Who writes it |
+|---|---|---|
+| `sources/` | The input material as it is: transcripts, notes, documents, the records of a discussion. The agent reads it and never changes a file there. `canvas init` adds `/sources/` to the `.gitignore` of the host, thus Git does not track it (`!/sources/` tracks it). | You |
+| `context.md` | The context of the project: the vocabulary, the product and its people, the roles, the limits, the open questions. Each statement names its source or is marked `[assumed]`. The agent reads it first. | The agent proposes, you decide |
+| `handoff/<yyyymmdd>.md` | One document for the developers, a record of its day. A new request writes a new file. | The agent, on request |
+
+Four jobs use them. Say what you want in your own words; for example:
+
+- **The context.** "Write the context of the project from the material in `sources/`." The agent writes a draft; after a new material it only proposes the changes, and writes the ones that you accept. Then ask for the stories of a flow: they take their sources from the same material.
+- **Feedback.** "Go through the feedback in `sources/2026-12-11-review.md`." The agent gives one table: each remark, who said it, its kind (the work of the people, a rule, the look of a screen, nothing yet), and what it proposes. It changes no file until you decide; then each accepted row goes to the job of its layer.
+- **A page.** "Build the page of the screen `cases/case` in the application." The agent writes one page of the application with behavior, from the screen and its states, as the pages near it are written, and names each rule that it assumed. From then on the page holds the form, and the screen is a draft. With no application around the project, it says so and names the built site of the canvas as the result to show.
+- **The handoff.** "Prepare the handoff to the developers." The agent collects the stories, the objects, the requirements with their reasons, the alternatives, the open questions, the pages and the deviations from the library into `handoff/<date>.md`, and keeps each `assumed` and `unknown` mark.
+
+A record of a discussion goes into `sources/` too: the feedback is input material again.
 
 ## Use
 
@@ -165,6 +256,8 @@ npm install
 ```
 
 - Your files stay as they are: the pack in `packs/`, the screens, the open request files in `.canvas/requests/`, and your value of `agent` in `canvas.config.ts` (a full path of `code`, for example). The line of `agent` in the repository does not change, thus the pull has no conflict there. The form `{ command, args }` stays valid.
+- The tool now needs Node 22.20 or later, and OpenSpec is one more dependency: the install fails when your npm registry does not have `@fission-ai/openspec` 2.3.0 and its packages.
+- The specifications are optional: to set up OpenSpec, run `npm run init`. A pack that is there stays as it is.
 - If Git refuses the pull because `npm install` changed `package-lock.json`, run `git checkout package-lock.json`, and pull again.
 - The pack stays valid: `"package"` in `pack.json` is a list of one source (the new form is `"sources": ["<npm package>"]`). An older token entry imports its types from `../../../src/tokens/format.ts`, which is still there; the new form is `canvas-editor/tokens`.
 - The skills are now in `guide/skills/`, and the prompt files in `.github/prompts/` are gone. An agent finds the skills through the short stubs in `.agents/skills/`, `.github/skills/` and `.claude/skills/`, and through the table of `AGENTS.md`. The fixed sentence is now `Apply the canvas requests as AGENTS.md says.`; the older sentence still works.
@@ -182,30 +275,32 @@ A project of its own (a clone of the tool with a pack and screens) moves into an
 
 ## Commands
 
-The commands of the tool are `canvas <command>`: `npx canvas <command>` in a host, `node <clone>/bin/canvas.js <command>` with a clone next to the host, and `npm run <command>` (with `--` before the options) in the tool repository. Each takes `--project <folder>`, except `export`.
+The commands of the tool are `canvas <command>`: `npx canvas <command>` in a host, `node <clone>/bin/canvas.js <command>` with a clone next to the host, and `npm run <command>` (with `--` before the options) in the tool repository. Each takes `--project <folder>`, except `export` (for `openspec`, directly after its name).
 
 - `canvas dev`: start the dev server with the editor (and the site at `/site.html`). Use this to work. `--port 5180` takes a different port, and fails when that port is in use.
 - `canvas tokens`: write `tokens.json` from the token entry of the library pack.
 - `canvas status`: the state of the project and the next step of the setup.
-- `canvas init`: connect a library (level 1). In a host it writes `canvas/` (see "Start in an ongoing project"). In the tool repository it needs `--library <package>[@<range>]` (with no range, `latest`) and writes the pack with its `package.json`; then run `npm install`.
-- `canvas sync`: in a host, copy the guide into `canvas/` again, and write the stubs and the block again, after an update of the tool.
+- `canvas init`: connect a library (level 1). In a host it writes `canvas/` (see "Start in an ongoing project"). In the tool repository it needs `--library <package>[@<range>]` (with no range, `latest`) and writes the pack with its `package.json`; then run `npm install`. It also sets up OpenSpec. `--agent <name, folder or file>` sets it up for one more coding agent (see "Your agent"); in the tool repository this writes the skills only, no instruction file.
+- `canvas sync`: in a host, copy the guide into `canvas/` again, and write the stubs and the block again, after an update of the tool. It also puts the command of the tool into the skills of OpenSpec again.
 - `canvas check`: check the screen files against the library, with no browser and no editor. It finds an element that is not from the library, an inline `style`, a `className`, a raw value (`'13px'`, `'#667085'`), a number that stands for pixels (`fontSize: 14`, where the pack of the library names the keys of its scales in `"scaleKeys"` of its `pack.json`), a handler or a hook, a placeholder text, a link to a screen that does not exist, a file that is not a valid screen and a broken relation, prints each with its file and line, and exits with 1 when it finds one. `canvas check onboarding/welcome` (`npm run check -- onboarding/welcome`) checks one screen. Run it before a review; the agent runs it after its work. An own component in `components/` is not a finding: a note names the own components of each screen, and one note for each component file counts what is in it.
 - `canvas build`: type check, and write the prototype site into `dist/` of the project. The build has no editor: the element-to-code step and the file API run on the dev server only.
 - `canvas preview`: serve the built site at http://localhost:4173/ (`--port <number>` for a different port).
-- `canvas agents`: write the stubs of the skills into `.agents/skills/`, `.github/skills/` and `.claude/skills/` (in a host, at the root of the host), after a change of the head of a skill in `guide/skills/`.
+- `canvas openspec <command>`: run OpenSpec in the root of the host, with each argument as it is (`npx canvas openspec validate --all`; `npm run openspec -- list` in the tool repository). See "The three layers".
+- `canvas restart`: show what a new start of the project moves into `archive/`; with `--yes` (`npm run restart -- --yes` in the tool repository), move it. See "The three layers".
+- `canvas agents`: write the stubs of the skills into each folder of an agent (`.agents/skills/` and the others of "Your agent"; in a host, at the root of the host), after a change of the head of a skill in `guide/skills/`.
 
 Only in the tool repository:
 
 - `npm test`: run the unit tests once.
 - `npm run test:watch`: run the unit tests on each change.
 - `npm run lint`: check the code.
-- `npm run export -- <folder>`: write the clean tool into a new or empty folder: the tracked files with no pack, no screens, no own components (`components/`), no plans (`docs/plans/`) and a new lock file. It prints the next steps.
+- `npm run export -- <folder>`: write the clean tool into a new or empty folder: the tracked files with no pack, no screens, no own components (`components/`), no stories, no specifications, no input material (`sources/`), no context (`context.md`), no handoff (`handoff/`), no archive, no plans (`docs/plans/`) and a new lock file. It prints the next steps.
 - `CANVAS_NO_PACK=1 npm run dev` (or `build`, `tokens`): run the tool as if `packs/` had no pack.
 
 ## Documents
 
 - `AGENTS.md`: the short entry for an AI agent that works on this project: the folders, and the file to read for each job. In a host, `canvas init` copies it with `guide/` into `canvas/`.
-- `guide/`: the guide for the agent: `screen-files.md` (the rules of a screen file), `requests.md` (the guide for the agent that applies the request files), and the skills in `guide/skills/`.
+- `guide/`: the guide for the agent: `screen-files.md` (the rules of a screen file), `requests.md` (the guide for the agent that applies the request files), `stories.md` (the form of the stories), `specs.md` (the specifications next to the screens), `sources.md` (the input material and what it proves), `context.md` (the form of the context), `pages.md` (a screen and its page), and the skills in `guide/skills/`.
 - `docs/development.md`: the stack, the layout, the conventions and the current state, for a developer of the tool.
 - `packs/<name>/AGENTS.md`: the instructions that are specific to the library of the pack, with the link to its library skill.
 - `docs/canvas-tool-plan.md`: the goal, the decisions, the design, the open issues and the next steps.

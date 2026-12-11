@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   cacheMatcher,
+  contextFile,
   diskCase,
   guidePathOf,
+  handoffFolder,
   hostProblem,
   hostRoot,
   isInnerPath,
@@ -19,6 +21,7 @@ import {
   relativePath,
   samePath,
   slashes,
+  sourcesFolder,
   toolRoot,
 } from './project.ts'
 
@@ -27,6 +30,11 @@ function files(...paths: string[]): (path: string) => boolean {
   const set = new Set(paths)
   return (path) => set.has(path)
 }
+
+test('the places of the input material, the context and the handoff are the ones of the guide', () => {
+  const agents = readFileSync(join(toolRoot, 'AGENTS.md'), 'utf8')
+  for (const place of [`\`${sourcesFolder}/`, `\`${contextFile}\``, `\`${handoffFolder}/`]) expect(agents).toContain(place)
+})
 
 describe('projectRoot', () => {
   const tool = '/tools/canvas-editor'

@@ -43,6 +43,46 @@ describe('exportedFiles', () => {
     ])
   })
 
+  test('leaves out the stories, the specifications, the archive and the skills of OpenSpec', () => {
+    const left = [
+      'stories/onboarding.md',
+      'archive/20261211-1405/README.md',
+      'openspec/config.yaml',
+      'openspec/specs/team/spec.md',
+      ...['.agents', '.github', '.claude'].flatMap((folder) => [
+        `${folder}/skills/openspec/SKILL.md`,
+        `${folder}/skills/openspec-propose/SKILL.md`,
+      ]),
+      // Git lists a link to a folder as one file.
+      '.claude/skills/openspec-explore',
+      '.kiro/skills/openspec/SKILL.md',
+      '.agents/skills/.openspec-target',
+    ]
+    const stay = [
+      '.agents/skills/canvas-stories/SKILL.md',
+      '.claude/skills/my-openspec/SKILL.md',
+      'guide/skills/openspec-notes/SKILL.md',
+      'guide/stories.md',
+      'src/archive/a.ts',
+      'tools/openspec.ts',
+      'tools/templates/openspec-config.yaml.template',
+    ]
+    expect(exportedFiles([...left, ...stay])).toEqual(stay)
+  })
+
+  test('leaves out the input material, the context and the handoff', () => {
+    const left = ['context.md', 'handoff/20261211.md', 'sources/2026-12-11-review.md', 'sources/interviews/anna.txt']
+    // Only the names at the root are content of the project: the guide has files with the same names.
+    const stay = [
+      'docs/handoff/a.md',
+      'guide/context.md',
+      'guide/skills/canvas-handoff/SKILL.md',
+      'guide/sources.md',
+      'src/sources/a.ts',
+    ]
+    expect(exportedFiles([...left, ...stay])).toEqual(stay)
+  })
+
   test('keeps the two tracked placeholder files of the left-out folders', () => {
     expect(placeholders).toEqual(['packs/.gitkeep', 'screens/.gitkeep'])
     expect(exportedFiles(['screens/.gitkeep', 'README.md', 'packs/.gitkeep'])).toEqual([

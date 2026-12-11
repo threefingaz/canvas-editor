@@ -3,6 +3,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 import { htmlPackImports, packImports } from './core-clean.ts'
+import { openspecName, openspecVersion } from './openspec.ts'
 
 // The tool as a package: a host installs it as a development dependency, from
 // a file of `npm pack` or from a Git address. npm then installs only the
@@ -17,7 +18,9 @@ const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as
   files: string[]
   exports: Record<string, string>
   bin: Record<string, string>
+  engines: { node: string }
   scripts: Record<string, string>
+  optionalDependencies?: Record<string, string>
   dependencies: Record<string, string>
   devDependencies: Record<string, string>
 }
@@ -32,12 +35,13 @@ function packed(path: string, files: readonly string[]): boolean {
   return files.some((entry) => !entry.startsWith('!') && (path === entry || path.startsWith(`${entry}/`)))
 }
 
-// The code files below a folder of the tool, with no test file.
+// The code files below a folder of the tool, with no test file and no
+// file that only the tests use (`*-fixtures.ts`).
 function codeFiles(folder: string): string[] {
   return readdirSync(join(root, folder)).flatMap((name) => {
     const path = `${folder}/${name}`
     if (statSync(join(root, path)).isDirectory()) return codeFiles(path)
-    return /\.(ts|tsx|js)$/.test(name) && !name.endsWith('.test.ts') ? [path] : []
+    return /\.(ts|tsx|js)$/.test(name) && !/(\.test|-fixtures)\.ts$/.test(name) ? [path] : []
   })
 }
 
@@ -54,10 +58,17 @@ function relativeImports(file: string): string[] {
   return texts.map((text) => relative(root, join(root, dirname(file), text)).replaceAll('\\', '/'))
 }
 
+// The least version of a range `>=<major>.<minor>`, also with a patch.
+function floorOf(range: string): [number, number] {
+  const match = /^>=(\d+)\.(\d+)(?:\.0)?$/.exec(range)
+  if (match === null) throw new Error(`The range ${range} is not a floor of a version.`)
+  return [Number(match[1]), Number(match[2])]
+}
+
 describe('the package of the tool', () => {
   test('each entry of files is a path of the tool or leaves out an end of a name', () => {
     for (const entry of manifest.files) {
-      if (entry.startsWith('!')) expect(entry).toMatch(/^!\*\*\/\*\.[\w.]+$/)
+      if (entry.startsWith('!')) expect(entry).toMatch(/^!\*\*\/\*[-.][\w.]+$/)
       else expect(existsSync(join(root, entry)), entry).toBe(true)
     }
   })
@@ -67,7 +78,7 @@ describe('the package of the tool', () => {
       expect(packed(path, manifest.files), path).toBe(true)
     }
     expect(packed('src/editor/ui/LICENSE.md', manifest.files)).toBe(true)
-    expect(packed('tools/package.test.ts', manifest.files)).toBe(false)
+    for (const path of ['tools/package.test.ts', 'tools/disk-fixtures.ts']) expect(packed(path, manifest.files), path).toBe(false)
     for (const path of ['screens/onboarding/welcome.tsx', 'packs/mui/pack.json', 'docs/development.md', 'vitest.config.ts']) {
       expect(packed(path, manifest.files), path).toBe(false)
     }
@@ -113,5 +124,29 @@ describe('the package of the tool', () => {
     for (const name of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack']) {
       expect(manifest.scripts[name], name).toBeUndefined()
     }
+  })
+
+  // The tool does not import the package: it starts its bin. It can move to
+  // `optionalDependencies` when an internal registry does not have it, because
+  // the tool works with no OpenSpec too.
+  test('OpenSpec is a dependency, at the version that the tool names', () => {
+    const declared = manifest.dependencies[openspecName] ?? manifest.optionalDependencies?.[openspecName]
+    expect(declared).toBe(openspecVersion)
+    expect(manifest.devDependencies[openspecName]).toBeUndefined()
+  })
+
+  test('the Node of the tool is not below the Node of OpenSpec', () => {
+    const path = join(root, 'node_modules', openspecName, 'package.json')
+    // An optional dependency can be missing.
+    if (!existsSync(path) && manifest.dependencies[openspecName] === undefined) return
+    const engines = (JSON.parse(readFileSync(path, 'utf8')) as { engines: { node: string } }).engines
+    const [major, minor] = floorOf(manifest.engines.node)
+    const [neededMajor, neededMinor] = floorOf(engines.node)
+    expect(major > neededMajor || (major === neededMajor && minor >= neededMinor)).toBe(true)
+  })
+
+  test('the README names the Node of the tool', () => {
+    const [major, minor] = floorOf(manifest.engines.node)
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toContain(`Node ${major}.${minor} or later`)
   })
 })

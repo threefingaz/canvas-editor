@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 import { adapterFiles, blockEnd, blockStart, hostBlock, isStub, rootedDescription, skillFolders, skillHead, stubOf, withBlock } from './adapters.ts'
-import { agentsPlan, diskOf } from './init.ts'
+import { diskOf } from './disk.ts'
+import { agentsPlan } from './init.ts'
 import { slashes } from './project.ts'
 
 const skill = (name: string, description = `Read ${name} when it fits.`) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nThe body.\n`
@@ -30,6 +31,13 @@ describe('stubOf', () => {
     expect(text).toMatch(/^---\nname: canvas-x\ndescription: D\.\n---\n/)
     expect(text).toContain('[guide/skills/canvas-x/SKILL.md](../../../guide/skills/canvas-x/SKILL.md)')
     expect(text).toContain('Read that file now, and follow it.')
+  })
+
+  test('keeps the permission of a skill, and is still a stub', () => {
+    const head = skillHead('---\nname: openspec-x\ndescription: D.\nallowed-tools: Bash(npx canvas openspec:*)\n---\n')
+    const text = stubOf(head, '.agents/skills/openspec-x/SKILL.md', '.bot/skills/openspec-x/SKILL.md')
+    expect(text).toContain('\nallowed-tools: Bash(npx canvas openspec:*)\n---\n')
+    expect(isStub(text)).toBe(true)
   })
 
   test('links a guide in a sub folder of the host', () => {
@@ -88,6 +96,10 @@ describe('rootedDescription', () => {
     const text = 'The guide `guide/requests.md`, the screens in `screens/`, and AGENTS.md.'
     expect(rootedDescription(text, 'canvas')).toBe('The guide `canvas/guide/requests.md`, the screens in `canvas/screens/`, and AGENTS.md.')
     expect(rootedDescription(text, '.')).toBe(text)
+  })
+
+  test('the path of the stories gets the folder of the project too', () => {
+    expect(rootedDescription('The stories in `stories/`.', 'canvas')).toBe('The stories in `canvas/stories/`.')
   })
 
   test('a stub in a host names the path from the host root', () => {

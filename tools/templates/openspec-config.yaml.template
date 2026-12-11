@@ -1,0 +1,51 @@
+schema: spec-driven
+
+# The skills of OpenSpec stay in this project.
+skillsScope: project
+
+context: |
+  This project has a canvas of screen prototypes. Four layers describe the
+  product, and each one can be missing:
+
+  - The context (the vocabulary, the roles, the limits): context.md, in the
+    root of the repository. Read it first, and take the words from it.
+  - Stories (why, and what a person does in their work):
+    {{stories}}/<flow>.md, one file for each flow.
+  - Screens (how it looks): {{screens}}/<flow>/<name>.tsx.
+  - Specifications (what the system does, and why it was decided): openspec/.
+
+  When a layer is there, use it. When context.md or a story file is not
+  there, do not ask for it and do not invent its content.
+
+  The canvas holds the form: the layout, the tokens, the texts, the options of
+  a screen. A change of OpenSpec holds the behavior: the rules, the
+  conditions, the states. A choice of a layout is no requirement.
+
+  The command line of OpenSpec runs as `{{openspec}} <command>`, from the
+  root of the repository. There is no bare `openspec` command: where its
+  output names one as the next step, run it in this form.
+
+rules:
+  proposal:
+    - >-
+      When the flows of the change have story files in {{stories}}/, build
+      "Why" from the goals of their stories, and name the ids of the stories
+      (S-<n>).
+    - >-
+      When the flows of the change have story files, add a section "Stories and screens":
+      each story of the change with the screens and the states that carry it
+      out today, and each story with no screen. The section is a record of
+      this moment, and nobody keeps it up to date. With no story file, leave
+      the section out.
+  specs:
+    - >-
+      A requirement that carries out a story names the id of the story (S-<n>)
+      in its text. A requirement with no story names none.
+    - >-
+      Write no requirement about the layout, the tokens or the wording of a
+      screen.
+  design:
+    - >-
+      When the flows of the change have story files, a decision about behavior
+      names the part of the story that it rests on, and says when the status of
+      that part is "assumed" or "unknown".

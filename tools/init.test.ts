@@ -1,21 +1,21 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { formatTokens } from '../src/tokens/format.ts'
 import { blockStart } from './adapters.ts'
+import { diskOf, filesBelow, findInstalled, type Disk } from './disk.ts'
+import { canLock, plainDisk } from './disk-fixtures.ts'
 import {
   applyInit,
   commandLinePrefix,
   developerLinePrefix,
-  diskOf,
-  filesBelow,
-  fill,
   guideVersion,
+  initCommand,
   initPlan,
   initProject,
   inputOf,
-  installedPackage,
+  layerLines,
   libraryCandidates,
   packNameOf,
   parseLibrary,
@@ -23,18 +23,23 @@ import {
   projectGuide,
   runOf,
   stylesheetOf,
+  syncCommand,
   syncPlan,
   agentsPlan,
   toolFolderRow,
   toolVersionOf,
+  withSourcesIgnored,
   workspaceOf,
   type InitInput,
 } from './init.ts'
-import { foldsCase, slashes, toolRoot } from './project.ts'
+import { missingText, openspecName, type OpenspecRunner } from './openspec.ts'
+import { foldsCase, slashes, sourcesIgnoreLine, sourcesRule, toolRoot } from './project.ts'
+import { fill } from './template.ts'
 
 const folders: string[] = []
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
@@ -122,7 +127,7 @@ describe('the pure parts', () => {
     )
   })
 
-  test('workspaceOf and installedPackage stop at the root of a drive of Windows', () => {
+  test('workspaceOf and findInstalled stop at the root of a drive of Windows', () => {
     expect(workspaceOf('C:/app/src', 'C:/', () => false)).toBe('C:/')
     expect(workspaceOf('C:/app/src', 'C:/', (path) => path === 'C:/app/package.json')).toBe('C:/app')
     const read: string[] = []
@@ -133,8 +138,8 @@ describe('the pure parts', () => {
       },
       entries: () => null,
     }
-    expect(installedPackage(disk, 'D:/work/canvas', 'kit')).toEqual({ name: 'kit' })
-    expect(installedPackage(disk, 'D:/work/canvas', 'other')).toBeNull()
+    expect(findInstalled(disk, 'D:/work/canvas', 'kit')?.packageJson).toEqual({ name: 'kit' })
+    expect(findInstalled(disk, 'D:/work/canvas', 'other')).toBeNull()
     expect(read.every((path) => path.startsWith('D:/'))).toBe(true)
   })
 
@@ -193,13 +198,22 @@ describe('the pure parts', () => {
   })
 
   test('runOf: npx below node_modules, else the script of the clone from the project', () => {
-    expect(runOf('/h/node_modules/canvas-editor', '/h/canvas', '/h')).toEqual({ command: 'npx canvas', where: '' })
-    expect(runOf('/w/canvas-editor', '/w/app/canvas', '/w/app')).toEqual({ command: 'node ../../canvas-editor/bin/canvas.js', where: ', in the folder of this file' })
+    const run = (tool: string, project: string, host: string, files: Record<string, string> = {}) => runOf({ disk: plainDisk(files), tool, project, host })
+    expect(run('/h/node_modules/canvas-editor', '/h/canvas', '/h')).toEqual({ command: 'npx canvas', where: '' })
+    expect(run('/w/canvas-editor', '/w/app/canvas', '/w/app')).toEqual({ command: 'node ../../canvas-editor/bin/canvas.js', where: ', in the folder of this file' })
     // A clone on a different drive of Windows: its full path.
-    expect(runOf('D:/canvas-editor', 'C:/app/canvas', 'C:/app').command).toBe('node D:/canvas-editor/bin/canvas.js')
+    expect(run('/w/my tools', '/w/app/canvas', '/w/app').command).toBe('node "../../my tools/bin/canvas.js"')
+    expect(run('D:/canvas-editor', 'C:/app/canvas', 'C:/app').command).toBe('node "D:/canvas-editor/bin/canvas.js"')
     // A project in a different folder than canvas/: the lookup finds it only
     // from its own folder.
-    expect(runOf('/h/node_modules/canvas-editor', '/h/canvas-proto', '/h')).toEqual({ command: 'npx canvas', where: ', in the folder of this file' })
+    expect(run('/h/node_modules/canvas-editor', '/h/canvas-proto', '/h')).toEqual({ command: 'npx canvas', where: ', in the folder of this file' })
+    // A tool that only a package of a repository with workspaces has: npx
+    // finds it from a project in that package, and not from the root.
+    const tool = '/r/packages/app/node_modules/canvas-editor'
+    const files = { [`${tool}/package.json`]: '{}' }
+    expect(run(tool, '/r/canvas', '/r', files)).toEqual({ command: 'node packages/app/node_modules/canvas-editor/bin/canvas.js', where: '' })
+    expect(run(tool, '/r/packages/app/canvas', '/r', files)).toEqual({ command: 'npx canvas', where: ', in the folder of this file' })
+    expect(run(tool, '/r/packages/web/canvas', '/r', files)).toEqual({ command: 'node ../../app/node_modules/canvas-editor/bin/canvas.js', where: ', in the folder of this file' })
   })
 
   test('fill: each part, and a part with no value throws', () => {
@@ -232,6 +246,23 @@ describe('the pure parts', () => {
     }
     expect(() => projectGuide('# Other\n', '1', { command: 'x', where: '' }, 'AGENTS.md')).toThrow('has no title')
   })
+
+  test('projectGuide: the rows of the layers in the root of the host and of their skills stay in the copy', () => {
+    const text = projectGuide(read(join(toolRoot, 'AGENTS.md')), '1.2.3', { command: 'npx canvas', where: '' }, 'canvas/AGENTS.md')
+    const rows = text.split('\n').filter((line) => line.startsWith('| '))
+    for (const path of ['`sources/`', '`context.md`', '`handoff/<yyyymmdd>.md`']) {
+      const row = rows.find((line) => line.startsWith(`| ${path} |`))
+      expect(row, path).toContain('In a project in a host, it is in the root of the host.')
+    }
+    for (const skill of ['canvas-context', 'canvas-feedback', 'canvas-page', 'canvas-handoff']) {
+      expect(rows.some((line) => line.includes(`(guide/skills/${skill}/SKILL.md)`)), skill).toBe(true)
+    }
+  })
+
+  test('layerLines: each layer with its place from the host root', () => {
+    const lines = layerLines({ disk: plainDisk({}), tool: '/t', host: '/h', project: '/h/canvas' }, false).join('\n')
+    for (const place of ['sources/', 'context.md', 'canvas/stories/', 'canvas/screens/', 'OpenSpec is not set up', 'handoff/']) expect(lines).toContain(place)
+  })
 })
 
 describe('initPlan in a host', () => {
@@ -256,6 +287,7 @@ describe('initPlan in a host', () => {
     // The copy of the guide.
     expect(guideVersion(read(join(project, 'AGENTS.md')))).toBe(JSON.parse(read(join(toolRoot, 'package.json'))).version)
     const guide = filesBelow(diskOf(), posix.join(toolRoot, 'guide'))
+    expect(guide).toEqual(expect.arrayContaining(['stories.md', 'specs.md']))
     expect(filesBelow(diskOf(), posix.join(project, 'guide'))).toEqual(guide)
     for (const file of guide) expect(read(join(project, 'guide', file))).toBe(read(join(toolRoot, 'guide', file)))
     // The stubs: only `.agents/skills/`, because the host has no `.github/` and no `.claude/`.
@@ -406,14 +438,154 @@ describe('syncPlan and agentsPlan', () => {
   })
 })
 
+describe('the .gitignore of the host', () => {
+  const added = '# The input material of the canvas\n/sources/'
+
+  test('withSourcesIgnored: the text stays, with its line ends and its last newline', () => {
+    expect(withSourcesIgnored(null)).toBe(`${added}\n`)
+    expect(withSourcesIgnored('')).toBe(`${added}\n`)
+    expect(withSourcesIgnored('dist\n')).toBe(`dist\n\n${added}\n`)
+    expect(withSourcesIgnored('dist')).toBe(`dist\n\n${added}`)
+    expect(withSourcesIgnored('dist\r\n')).toBe(`dist\r\n\r\n${added.replace('\n', '\r\n')}\r\n`)
+    expect(withSourcesIgnored('a\r\ndist')).toBe(`a\r\ndist\r\n\r\n${added.replace('\n', '\r\n')}`)
+  })
+
+  test('withSourcesIgnored: a text of white space only keeps it, and the comment starts its own line', () => {
+    expect(withSourcesIgnored('\n')).toBe(`\n${added}\n`)
+    expect(withSourcesIgnored('\r\n')).toBe(`\r\n${added.replace('\n', '\r\n')}\r\n`)
+    expect(withSourcesIgnored('  ')).toBe(`  \n${added}\n`)
+  })
+
+  test('sourcesRule: the last line about the folder decides', () => {
+    expect(sourcesRule(null)).toBeNull()
+    expect(sourcesRule('dist\n')).toBeNull()
+    expect(sourcesRule('/sources/\n')).toBe('ignored')
+    expect(sourcesRule('/sources/\r\n!/sources/\r\n')).toBe('tracked')
+    expect(sourcesRule('!sources\nsources/**\n')).toBe('ignored')
+  })
+
+  test('sourcesRule: nothing in an ignored folder is tracked, as in Git', () => {
+    expect(sourcesRule('/sources/\n!/sources/*\n')).toBe('ignored')
+    expect(sourcesRule('/sources/\n!/sources/**\n')).toBe('ignored')
+    expect(sourcesRule('/sources/*\n!/sources/\n')).toBe('ignored')
+    expect(sourcesRule('/sources/**\n!/sources/*\n')).toBe('ignored')
+    expect(sourcesRule('/sources/*\n!/sources/*\n')).toBe('tracked')
+    expect(sourcesRule('/sources/**\n!/sources/**\n')).toBe('tracked')
+    expect(sourcesRule('!/sources/\n')).toBe('tracked')
+  })
+
+  test('withSourcesIgnored: a line about the folder in a different spelling is enough', () => {
+    for (const line of ['sources', 'sources/', '/sources', '/sources/', '**/sources/', '/sources/*', 'sources/**', '/sources/  ', '!/sources/']) {
+      expect(withSourcesIgnored(`dist\n${line}\nlogs\n`), line).toBeNull()
+      expect(withSourcesIgnored(`dist\r\n${line}\r\n`), line).toBeNull()
+    }
+    expect(withSourcesIgnored('\uFEFF/sources/\n')).toBeNull()
+    for (const line of ['#/sources/', 'src/sources/', 'sources.txt', 'resources/', '/sources/*.pdf', '\\!/sources/']) {
+      expect(withSourcesIgnored(`${line}\n`), line).toContain(added)
+    }
+  })
+
+  test('init makes the file or adds the line, and says so; a second run, sync and agents leave it', () => {
+    for (const before of [null, 'dist\r\n']) {
+      const host = makeHost()
+      const path = join(host, '.gitignore')
+      if (before !== null) write(path, before)
+      const plan = initPlan(hostInput(host, '@acme/ui'))
+      expect(plan.notes.join('\n')).toContain('Added /sources/ to .gitignore')
+      expect(plan.notes.join('\n')).toContain('To track it, change the line to !/sources/')
+      applyInit(plan)
+      expect(read(path)).toBe(withSourcesIgnored(before))
+      const again = initPlan(hostInput(host))
+      expect(again).toMatchObject({ writes: [], removes: [] })
+      expect(again.notes.join('\n')).not.toContain('.gitignore')
+    }
+  })
+
+  test('sync and agents do not touch it', () => {
+    const host = makeHost()
+    applyInit(initPlan(hostInput(host, '@acme/ui')))
+    rmSync(join(host, '.gitignore'))
+    for (const plan of [syncPlan(hostInput(host)), agentsPlan(hostInput(host))]) {
+      expect(plan).toMatchObject({ writes: [], removes: [], refusals: [] })
+      expect(plan.notes).toEqual([])
+    }
+  })
+
+  test('a sources/, a project or a guide of the tool that cannot be read is not an empty folder', () => {
+    const host = makeHost()
+    const real = diskOf()
+    const closing = (folder: string): Disk => ({ ...real, entries: (at) => (at === folder ? null : real.entries(at)), folder: (at) => at === folder || (real.folder?.(at) ?? false) })
+    const material = posix.join(host, 'sources')
+    const plan = initPlan({ ...hostInput(host, '@acme/ui'), disk: closing(material) })
+    expect(plan.writes.some((item) => item.path === posix.join(host, '.gitignore'))).toBe(false)
+    expect(plan.notes.join('\n')).toContain('with files already')
+    const project = posix.join(host, 'canvas')
+    expect(initPlan({ ...hostInput(host, '@acme/ui'), disk: closing(project) }).refusals).toEqual([expect.stringContaining('cannot be read')])
+    expect(() => initPlan({ ...hostInput(host, '@acme/ui'), disk: closing(posix.join(toolRoot, 'guide')) })).toThrow('guide/ of the tool')
+  })
+
+  test('a host that has a sources/ with files: a note and no line; an empty one, or one with the line, is no note', () => {
+    const host = makeHost()
+    const planOf = () => initPlan(hostInput(host, '@acme/ui'))
+    const wrote = (plan = planOf()) => plan.writes.some((item) => item.path === posix.join(host, '.gitignore'))
+    write(join(host, 'sources/.gitkeep'), '')
+    expect(wrote()).toBe(true)
+    write(join(host, 'sources/main.ts'), 'export {}')
+    expect(wrote()).toBe(false)
+    expect(planOf().notes.join('\n')).toContain('The host has a sources/ with files already')
+    write(join(host, '.gitignore'), 'sources\n')
+    expect(wrote()).toBe(false)
+    expect(planOf().notes.join('\n')).not.toContain('.gitignore')
+  })
+
+  test('a project in sources/ of the host: the folder is of the application, and init adds no line', () => {
+    const host = makeHost()
+    for (const project of ['sources', 'sources/app/canvas'].map((folder) => posix.join(host, folder))) {
+      const plan = initPlan(hostInput(host, '@acme/ui', project))
+      expect(plan.refusals).toEqual([])
+      expect(plan.writes.some((item) => item.path === posix.join(host, '.gitignore'))).toBe(false)
+      expect(plan.notes.join('\n')).not.toContain('.gitignore')
+    }
+  })
+
+  test('a file that the tool cannot change safely: a note and no write', () => {
+    const host = makeHost()
+    const path = posix.join(host, '.gitignore')
+    const expectNote = (input: InitInput) => {
+      const plan = initPlan(input)
+      expect(plan.writes.some((item) => item.path === path)).toBe(false)
+      expect(plan.notes.join('\n')).toContain('init cannot change the .gitignore of the host')
+    }
+    const input = hostInput(host, '@acme/ui')
+    expectNote({ ...input, real: (at) => (at === path ? '/elsewhere/.gitignore' : at) })
+    expectNote({ ...input, real: (at) => (at === path ? null : at) })
+    expectNote({ ...input, real: (at) => (at === host ? null : at) })
+    const real = diskOf()
+    write(path, 'dist\n')
+    expectNote({ ...input, disk: { read: (at) => (at === path ? null : real.read(at)), entries: real.entries } })
+    rmSync(path)
+    mkdirSync(path)
+    expectNote(input)
+  })
+
+  test('standalone init writes none: the .gitignore of the tool has the line', () => {
+    const tool = makeTool()
+    const plan = initPlan({ disk: diskOf(), tool, host: tool, project: tool, library: '@acme/ui' })
+    expect(plan.refusals).toEqual([])
+    expect(plan.writes.some((item) => item.path.endsWith('.gitignore'))).toBe(false)
+    expect(plan.notes.join('\n')).not.toContain('.gitignore')
+    expect(read(join(toolRoot, '.gitignore')).split('\n')).toContain(sourcesIgnoreLine)
+  })
+})
+
 describe('initPlan standalone', () => {
-  test('the pack with its package.json and the install to run; nothing else of the tool changes', () => {
+  test('the pack with its package.json and the install to run; and the stubs of the skills', () => {
     const tool = makeTool()
     const input = (library: string | null): InitInput => ({ disk: diskOf(), tool, host: tool, project: tool, library })
     expect(initPlan(input(null)).refusals[0]).toContain('canvas init --library <package>@<range>')
     const plan = initPlan(input('@acme/ui@^2.1.0'))
     expect(plan.refusals).toEqual([])
-    expect(plan.writes.map((item) => posix.relative(tool, item.path)).sort()).toEqual([
+    expect(plan.writes.filter((item) => !item.path.endsWith('SKILL.md')).map((item) => posix.relative(tool, item.path)).sort()).toEqual([
       'packs/acme/library/provider.tsx',
       'packs/acme/library/tokens.ts',
       'packs/acme/pack.json',
@@ -471,7 +643,7 @@ describe('a repository with workspaces, from a package', () => {
     const input = inputOf(toolRoot, project, null, web)
     expect(input.host).toBe(repo)
     expect(input.workspace).toBe(web)
-    expect(runOf(posix.join(repo, 'node_modules/canvas-editor'), project, input.host).where).toBe('')
+    expect(runOf({ ...input, tool: posix.join(repo, 'node_modules/canvas-editor') }).where).toBe('')
     const plan = initPlan(input)
     expect(plan.refusals).toEqual([])
     expect(plan.notes[0]).toContain('@acme/ui')
@@ -507,5 +679,409 @@ describe('initProject', () => {
     expect(initProject(null, {}, '/r/apps/web', '/t', exists(['/r/.git', '/r/package.json', '/r/apps/web/package.json']))).toBe('/r/canvas')
     // A repository of its own inside a different one keeps its project.
     expect(initProject(null, {}, '/r/sub', '/t', exists(['/r/.git', '/r/package.json', '/r/sub/.git', '/r/sub/package.json']))).toBe('/r/sub/canvas')
+  })
+})
+
+describe('initCommand and syncCommand with OpenSpec', () => {
+  // A clone of the tool, with the package of OpenSpec when `installed`, next
+  // to a host.
+  function places(installed = true) {
+    const tool = makeTool()
+    if (installed) writeJson(join(tool, 'node_modules', openspecName, 'package.json'), { name: openspecName, version: '2.3.0', bin: { openspec: 'bin/openspec.js' } })
+    const host = makeHost()
+    return { tool, host, project: posix.join(host, 'canvas') }
+  }
+
+  const configOf = (host: string) => join(host, 'openspec/config.yaml')
+  const skillOf = (host: string) => join(host, '.agents/skills/openspec/SKILL.md')
+
+  // A runner that writes a skill as OpenSpec does, and keeps its calls and
+  // whether the config was there.
+  function fakeRunner(ok = true, output = '') {
+    const calls: { args: string[]; cwd: string; config: boolean }[] = []
+    const runner: OpenspecRunner = (call) => {
+      calls.push({ args: call.args.slice(1), cwd: call.cwd, config: existsSync(configOf(call.cwd)) })
+      if (ok) write(skillOf(call.cwd), '---\nname: openspec\n---\n`openspec list`\n')
+      return { ok, output }
+    }
+    return { calls, runner }
+  }
+
+  function quiet() {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    return () => [...log.mock.calls, ...error.mock.calls].flat().join('\n')
+  }
+
+  // The files of a folder with their texts.
+  function snapshot(folder: string): Record<string, string> {
+    return Object.fromEntries(filesBelow(diskOf(), folder).map((file) => [file, read(join(folder, file))]))
+  }
+
+  test('init writes the config before it runs OpenSpec, then puts the command of the tool into the skills', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, '@acme/ui', host, [], runner)).toBe(0)
+    expect(calls).toEqual([{ args: ['init', '--tools', 'agents', '--scope', 'project'], cwd: host, config: true }])
+    expect(read(configOf(host))).toContain('canvas/stories/<flow>.md')
+    expect(read(skillOf(host))).toMatch(/`node \S*bin\/canvas\.js openspec list`/)
+    expect(said()).toContain('wrote openspec/config.yaml')
+    expect(said()).toContain('OpenSpec is set up')
+    for (const place of ['sources/', 'context.md', 'canvas/stories/', 'canvas/screens/', 'openspec/ (node ']) expect(said()).toContain(place)
+    expect(said()).toContain('Ask the agent for a screen, or first for the stories of a flow')
+    expect(said()).toContain('a transcript or notes in sources/')
+  })
+
+  test('a second init and a second sync run no OpenSpec and change nothing', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    const first = fakeRunner()
+    initCommand(tool, project, '@acme/ui', host, [], first.runner)
+    const before = snapshot(host)
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, null, host, [], runner)).toBe(0)
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(calls).toEqual([])
+    expect(snapshot(host)).toEqual(before)
+    expect(said()).toContain('The project is set up; nothing changed.')
+    expect(said()).not.toContain('OpenSpec is not set up')
+  })
+
+  describe('--agent', () => {
+    const skill = (host: string, text = '---\nname: openspec\ndescription: D.\n---\n`openspec list`\n') => {
+      const runner: OpenspecRunner = () => {
+        write(skillOf(host), text)
+        return { ok: true, output: '' }
+      }
+      return runner
+    }
+
+    test('a folder and a file get the stubs of the two kinds and the block; sync keeps them', () => {
+      const { tool, host, project } = places()
+      quiet()
+      expect(initCommand(tool, project, '@acme/ui', host, ['.bot', 'BOT.md'], skill(host))).toBe(0)
+      expect(JSON.parse(read(join(project, 'agents.json')))).toEqual({ skills: ['.bot/skills'], instructions: ['BOT.md'] })
+      expect(read(join(host, '.bot/skills/canvas-screen/SKILL.md'))).toContain('](../../../canvas/guide/skills/canvas-screen/SKILL.md)')
+      expect(read(join(host, '.bot/skills/openspec/SKILL.md'))).toContain('](../../../.agents/skills/openspec/SKILL.md)')
+      expect(read(join(host, 'BOT.md'))).toContain(blockStart)
+      const before = snapshot(host)
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(snapshot(host)).toEqual(before)
+      rmSync(join(host, '.bot'), { recursive: true })
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(snapshot(host)).toEqual(before)
+    })
+
+    test('a second init adds an agent to the first', () => {
+      const { tool, host, project } = places()
+      quiet()
+      initCommand(tool, project, '@acme/ui', host, ['.bot'], skill(host))
+      expect(initCommand(tool, project, null, host, ['claude'], skill(host), () => new Map([['claude', '.claude/skills']]))).toBe(0)
+      expect(JSON.parse(read(join(project, 'agents.json')))).toEqual({ skills: ['.bot/skills', '.claude/skills'], instructions: ['CLAUDE.md'] })
+      expect(read(join(host, 'CLAUDE.md'))).toContain(blockStart)
+    })
+
+    test('an unknown agent stops the command before it writes', () => {
+      const { tool, host, project } = places()
+      quiet()
+      expect(initCommand(tool, project, '@acme/ui', host, ['.bot', 'nope'], skill(host), () => new Map())).toBe(1)
+      expect(existsSync(project)).toBe(false)
+      expect(existsSync(join(host, '.bot'))).toBe(false)
+    })
+
+    test('a folder of an agent that comes later gets the stubs at the next sync', () => {
+      const { tool, host, project } = places()
+      quiet()
+      initCommand(tool, project, '@acme/ui', host, [], skill(host))
+      mkdirSync(join(host, '.later/skills'), { recursive: true })
+      syncCommand(tool, project)
+      for (const name of ['canvas-screen', 'openspec']) expect(existsSync(join(host, `.later/skills/${name}/SKILL.md`))).toBe(true)
+    })
+
+    test('a skill of the user stays, a stub whose skill is gone goes out', () => {
+      const { tool, host, project } = places()
+      quiet()
+      write(join(host, '.bot/skills/openspec/SKILL.md'), 'mine')
+      // As Git checks a link out on Windows.
+      write(join(host, '.file/skills/openspec'), '../../.agents/skills/openspec')
+      write(join(host, '.file/skills/canvas-screen'), 'x')
+      initCommand(tool, project, '@acme/ui', host, ['.bot'], skill(host))
+      expect(read(join(host, '.bot/skills/openspec/SKILL.md'))).toBe('mine')
+      expect(read(join(host, '.file/skills/openspec'))).toContain('.agents')
+      expect(existsSync(join(host, '.file/skills/canvas-apply/SKILL.md'))).toBe(true)
+      const stub = join(host, '.bot/skills/openspec-old/SKILL.md')
+      write(stub, '---\nname: openspec-old\ndescription: D.\n---\n\nThis is a stub. The skill is `x`.\n')
+      syncCommand(tool, project)
+      expect(existsSync(dirname(stub))).toBe(false)
+    })
+
+    test('a user skill, a folder with a file of the user, and a skill of an OpenSpec of the user stay', () => {
+      const { tool, host, project } = places()
+      quiet()
+      initCommand(tool, project, '@acme/ui', host, ['.bot'], skill(host))
+      const stub = read(join(host, '.bot/skills/openspec/SKILL.md'))
+      write(join(host, '.bot/skills/openspec-mine/SKILL.md'), '---\nname: openspec-mine\ndescription: D.\n---\nMine.\n')
+      write(join(host, '.bot/skills/openspec-two/SKILL.md'), stub)
+      write(join(host, '.bot/skills/openspec-two/notes.md'), 'mine')
+      mkdirSync(join(host, '.bot/skills/openspec-own'))
+      write(join(host, '.agents/skills/openspec-own/SKILL.md'), '---\nname: openspec-own\ndescription: D.\n---\n`openspec list`\n')
+      write(configOf(host), 'schema: mine\n')
+      const before = snapshot(host)
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(snapshot(host)).toEqual(before)
+    })
+
+    test('the report names the places; a second run changes nothing', () => {
+      const { tool, host, project } = places()
+      const said = quiet()
+      initCommand(tool, project, '@acme/ui', host, ['.bot', 'BOT.md'], skill(host))
+      expect(said()).toContain('The agents: skills in .agents/skills, .bot/skills; instructions in AGENTS.md, BOT.md.')
+      vi.mocked(console.log).mockClear()
+      expect(initCommand(tool, project, null, host, ['.bot'], skill(host))).toBe(0)
+      expect(said()).toContain('nothing changed')
+    })
+
+    test('refuses a folder of the canvas and a path that is not a folder, before it writes', () => {
+      const { tool, host, project } = places()
+      quiet()
+      write(join(host, '.rules'), 'x')
+      mkdirSync(join(host, 'DIR.md'))
+      for (const value of ['canvas/guide', 'canvas/guide/skills', './canvas', 'canvas/AGENTS.md', '.rules', '.rules/x', 'DIR.md']) {
+        expect(initCommand(tool, project, '@acme/ui', host, [value], skill(host)), value).toBe(1)
+      }
+      expect(existsSync(project)).toBe(false)
+    })
+
+    test('sync leaves out a place of agents.json where it cannot write, and says so', () => {
+      const { tool, host, project } = places()
+      const said = quiet()
+      initCommand(tool, project, '@acme/ui', host, [], skill(host))
+      write(join(host, '.rules'), 'x')
+      writeJson(join(project, 'agents.json'), { skills: ['.rules/skills', 'canvas/guide/skills'], instructions: ['canvas/AGENTS.md'] })
+      const before = snapshot(host)
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(snapshot(host)).toEqual(before)
+      expect(said()).toContain('.rules is a file, not a folder')
+    })
+
+    test('an agents.json that is not valid stops the command', () => {
+      const { tool, host, project } = places()
+      quiet()
+      initCommand(tool, project, '@acme/ui', host, [], skill(host))
+      write(join(project, 'agents.json'), 'x')
+      expect(() => syncCommand(tool, project)).toThrow('agents.json')
+    })
+
+    test('in the tool repository: the stubs and no instruction file', () => {
+      const tool = makeTool()
+      const said = quiet()
+      writeJson(join(tool, 'package.json'), { name: 'canvas-editor', version: '1.0.0', workspaces: ['packs/*'] })
+      expect(initCommand(tool, tool, '@acme/ui', tool, ['.bot', 'BOT.md'], () => ({ ok: true, output: '' }))).toBe(0)
+      expect(read(join(tool, '.bot/skills/canvas-screen/SKILL.md'))).toContain('](../../../guide/skills/canvas-screen/SKILL.md)')
+      expect(existsSync(join(tool, 'BOT.md'))).toBe(false)
+      expect(JSON.parse(read(join(tool, 'agents.json')))).toEqual({ skills: ['.bot/skills'], instructions: [] })
+      expect(said()).toContain('writes no instruction file')
+      expect(said()).not.toContain('instructions in')
+      expect(initCommand(tool, tool, null, tool, ['guide'], () => ({ ok: true, output: '' }))).toBe(1)
+    })
+
+    test.runIf(process.platform !== 'win32')('a place behind a link in the host is written once, and no stub through a link of the user', () => {
+      const { tool, host, project } = places()
+      quiet()
+      const away = tempFolder()
+      write(join(away, 'SKILL.md'), 'mine')
+      mkdirSync(join(host, '.agents/skills'), { recursive: true })
+      mkdirSync(join(host, '.bot/skills'), { recursive: true })
+      mkdirSync(join(host, 'a/b'), { recursive: true })
+      symlinkSync(join(host, '.agents/skills'), join(host, 'a/b/skills'))
+      symlinkSync(away, join(host, '.bot/skills/canvas-screen'))
+      symlinkSync(join(away, 'none'), join(host, '.bot/skills/openspec'))
+      expect(initCommand(tool, project, '@acme/ui', host, ['a/b'], skill(host))).toBe(0)
+      expect(read(join(host, '.agents/skills/canvas-screen/SKILL.md'))).toContain('](../../../canvas/guide/')
+      expect(read(join(away, 'SKILL.md'))).toBe('mine')
+      expect(existsSync(join(host, '.bot/skills/canvas-apply/SKILL.md'))).toBe(true)
+    })
+
+    test.runIf(process.platform !== 'win32')('nothing is written through a link out of the host', () => {
+      const { tool, host, project } = places()
+      quiet()
+      const away = tempFolder()
+      mkdirSync(join(away, 'skills'))
+      for (const name of ['.away', '.claude', '.github']) symlinkSync(away, join(host, name))
+      symlinkSync(join(away, 'BOT.md'), join(host, 'BOT.md'))
+      for (const value of ['.away', 'BOT.md']) expect(initCommand(tool, project, '@acme/ui', host, [value], skill(host)), value).toBe(1)
+      expect(initCommand(tool, project, '@acme/ui', host, [], skill(host))).toBe(0)
+      writeJson(join(project, 'agents.json'), { skills: ['.away/x/skills'], instructions: ['BOT.md', '.away/X.md'] })
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(filesBelow(diskOf(), away)).toEqual([])
+      expect(existsSync(join(away, 'BOT.md'))).toBe(false)
+    })
+  })
+
+  test('sync rewrites the skills that OpenSpec wrote again, and never sets OpenSpec up', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    initCommand(tool, project, '@acme/ui', host, [], fakeRunner(false).runner)
+    rmSync(join(host, 'openspec'), { recursive: true })
+    vi.mocked(console.log).mockClear()
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(existsSync(skillOf(host))).toBe(false)
+    expect(existsSync(join(host, 'openspec'))).toBe(false)
+    expect(said()).not.toContain('OpenSpec')
+    initCommand(tool, project, null, host, [], fakeRunner().runner)
+    write(skillOf(host), '`openspec list`\n')
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(read(skillOf(host))).toContain('bin/canvas.js openspec list`')
+  })
+
+  test('sync rewrites the skills of a setup of the tool also when the user wrote a different config', () => {
+    const { tool, host, project } = places()
+    quiet()
+    initCommand(tool, project, '@acme/ui', host, [], fakeRunner().runner)
+    write(configOf(host), 'schema: mine\n')
+    // As after a change from an installed tool to a clone.
+    write(skillOf(host), '`npx canvas openspec list`\n')
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(read(skillOf(host))).toContain('bin/canvas.js openspec list`')
+    expect(read(configOf(host))).toBe('schema: mine\n')
+  })
+
+  test('init and sync leave the skills of a host that set up OpenSpec itself', () => {
+    // A complete setup, and an incomplete one.
+    for (const name of ['openspec', 'openspec-propose']) {
+      const { tool, host, project } = places()
+      quiet()
+      const skill = join(host, '.agents/skills', name, 'SKILL.md')
+      write(configOf(host), 'schema: spec-driven\n')
+      write(skill, '`openspec list`\n')
+      const { calls, runner } = fakeRunner()
+      expect(initCommand(tool, project, '@acme/ui', host, [], runner)).toBe(0)
+      expect(syncCommand(tool, project)).toBe(0)
+      expect(calls).toEqual([])
+      expect(read(skill)).toBe('`openspec list`\n')
+    }
+  })
+
+  test('init and sync rewrite only the skill that calls the tool in a host that set up OpenSpec itself', () => {
+    const { tool, host, project } = places()
+    quiet()
+    const other = join(host, '.agents/skills/openspec-propose/SKILL.md')
+    write(configOf(host), 'schema: spec-driven\n')
+    write(other, '`openspec list`\n')
+    for (const command of [() => initCommand(tool, project, '@acme/ui', host, [], fakeRunner().runner), () => syncCommand(tool, project)]) {
+      write(skillOf(host), '`npx canvas openspec list`\n')
+      expect(command()).toBe(0)
+      expect(read(skillOf(host))).toContain('bin/canvas.js openspec list`')
+      expect(read(other)).toBe('`openspec list`\n')
+    }
+  })
+
+  test('sync leaves the skills of the own OpenSpec of a host, when the tool has no package', () => {
+    const { tool, host, project } = places(false)
+    quiet()
+    initCommand(tool, project, '@acme/ui', host, [], fakeRunner().runner)
+    write(skillOf(host), '`openspec list`\n')
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(read(skillOf(host))).toBe('`openspec list`\n')
+  })
+
+  test.runIf(canLock)('sync prints its report also when a skill cannot be written', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    initCommand(tool, project, '@acme/ui', host, [], fakeRunner().runner)
+    write(skillOf(host), '`openspec list`\n')
+    chmodSync(skillOf(host), 0o444)
+    write(join(project, 'guide/requests.md'), 'older\n')
+    vi.mocked(console.log).mockClear()
+    expect(syncCommand(tool, project)).toBe(0)
+    expect(said()).toContain('wrote canvas/guide/')
+    expect(said()).toContain('SKILL.md')
+  })
+
+  test('an openspec/ that the host has already: a note, no run, and no change of it', () => {
+    const { tool, host, project } = places()
+    write(join(host, 'openspec/AGENTS.md'), 'older')
+    const said = quiet()
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, '@acme/ui', host, [], runner)).toBe(0)
+    expect(calls).toEqual([])
+    expect(filesBelow(diskOf(), join(host, 'openspec'))).toEqual(['AGENTS.md'])
+    expect(said()).toContain('canvas.js openspec init in a terminal')
+    expect(said()).toContain('OpenSpec is not set up')
+  })
+
+  test('a project in a package: the skills and the config name the project', () => {
+    const { tool, host } = places()
+    quiet()
+    const project = posix.join(host, 'packages/app/canvas')
+    expect(initCommand(tool, project, '@acme/ui', host, [], fakeRunner().runner)).toBe(0)
+    expect(read(skillOf(host))).toContain('canvas.js openspec --project packages/app/canvas list`')
+    expect(read(configOf(host))).toContain('canvas.js openspec --project packages/app/canvas <command>`')
+  })
+
+  test('OpenSpec that fails is a note with its output, and the next init tries again', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    expect(initCommand(tool, project, '@acme/ui', host, [], fakeRunner(false, 'no space left').runner)).toBe(0)
+    expect(said()).toContain('OpenSpec is not set up: no space left')
+    expect(said()).toContain('what the system does: OpenSpec is not set up')
+    expect(existsSync(join(project, 'canvas.config.ts'))).toBe(true)
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, null, host, [], runner)).toBe(0)
+    expect(calls.length).toBe(1)
+    expect(read(skillOf(host))).toContain('canvas.js openspec list')
+  })
+
+  test('a runner that throws, and a config that cannot be written, are notes too', () => {
+    const { tool, host, project } = places()
+    const said = quiet()
+    const broken: OpenspecRunner = () => {
+      throw new Error('the runner broke')
+    }
+    expect(initCommand(tool, project, '@acme/ui', host, [], broken)).toBe(0)
+    expect(said()).toContain('OpenSpec is not set up: the runner broke')
+    const other = places()
+    write(join(other.host, 'openspec'), 'a file')
+    const { calls, runner } = fakeRunner()
+    vi.mocked(console.log).mockClear()
+    expect(initCommand(other.tool, other.project, '@acme/ui', other.host, [], runner)).toBe(0)
+    expect(calls).toEqual([])
+    expect(read(join(other.host, 'openspec'))).toBe('a file')
+    expect(said()).toContain('OpenSpec is not set up: ')
+  })
+
+  test('with no package: one note with the install line, and no run', () => {
+    const { tool, host, project } = places(false)
+    const said = quiet()
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, '@acme/ui', host, [], runner)).toBe(0)
+    expect(calls).toEqual([])
+    expect(existsSync(join(host, 'openspec'))).toBe(false)
+    expect(said().split(missingText({ disk: diskOf(), tool, host, project })).length).toBe(2)
+    expect(said()).toContain('what the system does: OpenSpec is not set up')
+  })
+
+  test('a plan with a refusal runs no step', () => {
+    const { tool, host, project } = places()
+    quiet()
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, project, '@acme/none', host, [], runner)).toBe(1)
+    expect(calls).toEqual([])
+    expect(existsSync(join(host, 'openspec'))).toBe(false)
+    expect(syncCommand(tool, project)).toBe(1)
+  })
+
+  test('standalone: in the root of the tool', () => {
+    const { tool } = places()
+    quiet()
+    const { calls, runner } = fakeRunner()
+    expect(initCommand(tool, tool, '@acme/ui', tool, [], runner)).toBe(0)
+    expect(calls).toMatchObject([{ cwd: tool, config: true }])
+    const text = read(configOf(tool))
+    expect(text).toContain('    stories/<flow>.md')
+    expect(text).toContain('`node bin/canvas.js openspec <command>`')
+    expect(read(skillOf(tool))).toContain('`node bin/canvas.js openspec list`')
   })
 })

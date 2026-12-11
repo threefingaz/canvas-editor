@@ -1,5 +1,7 @@
 // The export of the clean tool: a copy of the tracked files with no library
-// pack, no screens, no own components, no lock file and no finished plans
+// pack, no screens, no own components, no stories, no specifications, no
+// input material, no context, no handoff, no archive of a restart, no lock
+// file and no finished plans
 // (`npm run export -- <folder>`, `export-tool.ts`). The result is the tool
 // in the state "no library", for a person who connects a library of their
 // own.
@@ -21,16 +23,32 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { config } from '../canvas.config.ts'
 import { connectSentence } from '../src/frame/library-setup.ts'
 import { packsFolder } from './pack.ts'
-import { foldsCase } from './project.ts'
+import { archiveFolder, contextFile, foldsCase, handoffFolder, openspecFolder, sourcesFolder, storiesFolder } from './project.ts'
 
 // The folders whose files are left out, relative to the project root.
-export const leftOutFolders = [packsFolder, config.screens, config.components, 'docs/plans']
+export const leftOutFolders = [
+  packsFolder,
+  config.screens,
+  config.components,
+  storiesFolder,
+  archiveFolder,
+  openspecFolder,
+  sourcesFolder,
+  handoffFolder,
+  'docs/plans',
+]
 
 // The files that are left out, relative to the project root.
-export const leftOutFiles = ['package-lock.json']
+export const leftOutFiles = ['package-lock.json', 'agents.json', contextFile]
 
 // The tracked empty files that keep the empty folders in the export.
 export const placeholders = [`${packsFolder}/.gitkeep`, `${config.screens}/.gitkeep`]
+
+// The skills that OpenSpec writes, in the folder of each agent: a folder, a link to a folder (which Git
+// lists as one file), or its mark `.openspec-target`.
+function isOpenspecSkill(file: string): boolean {
+  return /^\.[^/]+\/skills\/\.?openspec/.test(file)
+}
 
 // Pure: the files of the export, from the tracked files (paths relative to the
 // project root, with `/`). The sequence is sorted.
@@ -39,7 +57,7 @@ export function exportedFiles(tracked: string[]): string[] {
     .filter(
       (file) =>
         placeholders.includes(file) ||
-        (!leftOutFiles.includes(file) && !leftOutFolders.some((folder) => file.startsWith(`${folder}/`))),
+        (!leftOutFiles.includes(file) && !isOpenspecSkill(file) && !leftOutFolders.some((folder) => file.startsWith(`${folder}/`))),
     )
     .sort()
 }

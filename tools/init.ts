@@ -11,29 +11,42 @@
 //   of the library that the host has installed, an empty token file, and a
 //   copy of the guide (`AGENTS.md` and `guide/`) with a line that names the
 //   version of the tool. At the host root it writes the stubs of the skills
-//   and one marked block in each instruction file (`adapters.ts`).
-// - Standalone (the project is the tool repository): only the pack, with its
+//   and one marked block in each instruction file (`adapters.ts`), and it adds
+//   the line of the input material to the `.gitignore` of the host.
+// - Standalone (the project is the tool repository): the pack, with its
 //   `package.json` (an npm workspace that installs the library), and the
-//   command says which install to run.
+//   command says which install to run; with `--agent`, also the stubs.
+//
+// The agents of a project and their places are in `agents.ts`.
 //
 // A file of the project is written only when it is not there (the user owns it
 // then); the copy of the guide, the stubs and the block are the tool's own and
 // are written again when they differ. Thus a second run changes nothing.
 //
+// After the files of the plan, `canvas init` sets up OpenSpec at the host root
+// (`openspec.ts`), when its package is installed and it is not set up yet.
+// `canvas sync` only puts the command of the tool into its skills again. Each
+// command then writes the stubs of these skills (`openspecStubs`).
+//
 // The plans are pure over a disk given as an argument (`Disk`); `applyInit`
 // writes a plan, and the `…Command` functions are the commands of `cli.ts`.
 
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs'
 import { posix } from 'node:path'
 import { config } from '../canvas.config.ts'
 import { agentSentence } from '../src/editor/requests/agent-sentence.ts'
 import { tokensSentence } from '../src/frame/library-setup.ts'
-import { formatTokens, isRecord } from '../src/tokens/format.ts'
-import { adapterFiles, hostBlock, isStub, instructionFiles, skillFolders, withBlock, type SkillSource } from './adapters.ts'
+import { formatTokens, isRecord, messageOf } from '../src/tokens/format.ts'
+import { adapterFiles, hostBlock, isStub, skillHead, stubOf, withBlock, type SkillSource } from './adapters.ts'
+import { agentFolders, agentsFile, agentsText, isInstructionFile, chosenPlaces, instructionFilesOf, joined, noAgents, parseAgents, skillFoldersOf, type AgentFolders, type AgentPlaces } from './agents.ts'
+import { contentOf, diskOf, filesBelow, findInstalled, isFolderOn, listed, parseJson, unreadableFolder, writeWithFolders, type Disk, type FileWrite } from './disk.ts'
+import { isOpenspecSkill, hostCommand, openspecPackage, openspecSkillFolder, runOpenspec, setUpOpenspec, toolCallPattern, toolRun, rewriteSkills, type OpenspecRunner, type Place } from './openspec.ts'
 import { choosePack, isFolderSource, manifestName, packsFolder, providerFile, sourceFolder, tokensEntry, type FoundManifest } from './pack.ts'
 import {
+  contextFile,
   guideName,
   guidePathOf,
+  handoffFolder,
   hostProjectFolder,
   hostRoot,
   isInside,
@@ -41,61 +54,19 @@ import {
   namedProject,
   parentOf,
   projectConfigName,
-  readText,
   relativePath,
   samePath,
   slashes,
+  sourcesFolder,
+  sourcesIgnoreLine,
+  sourcesRule,
+  storiesFolder,
 } from './project.ts'
 import { tokensEntryFile } from './react-resolve.ts'
-
-// The disk as the plans read it. Each path is absolute, with `/` between the
-// parts. `read` gives the text of a file, or null (no file, or a folder);
-// `entries` gives the names in a folder, or null when it is no folder.
-export type Disk = {
-  read(path: string): string | null
-  entries(path: string): string[] | null
-}
-
-export function diskOf(): Disk {
-  return {
-    read: readText,
-    entries(path) {
-      try {
-        return statSync(path).isDirectory() ? readdirSync(path) : null
-      } catch {
-        return null
-      }
-    },
-  }
-}
-
-// The files below a folder, also in its sub folders, as paths relative to it,
-// sorted.
-export function filesBelow(disk: Disk, folder: string): string[] {
-  const names = disk.entries(folder)
-  if (names === null) return []
-  return names
-    .flatMap((name) => {
-      const path = posix.join(folder, name)
-      return disk.entries(path) === null ? [name] : filesBelow(disk, path).map((file) => `${name}/${file}`)
-    })
-    .sort()
-}
-
-function parseJson(text: string | null): unknown {
-  if (text === null) return null
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null
-  }
-}
+import { fill, template } from './template.ts'
 
 // The folder of the guide in the tool and in a project.
 export const guideFolder = 'guide'
-
-// The folder of the templates of a project, in the tool.
-export const templatesFolder = 'tools/templates'
 
 // The short name of the pack from its source: the scope of a scoped package
 // (`@mui/material` gives `mui`), the name of a package, or the last part of a
@@ -187,16 +158,13 @@ export function toolVersionOf(packageText: string | null): string {
 }
 
 // How `canvas <command>` runs in a project, written into its copy of
-// `AGENTS.md`: `npx canvas <command>` with the tool below `node_modules`, else
-// the script of a clone, from the folder of the project. `npx canvas` runs
-// from the host root when the project is `canvas/` of the host (the lookup of
-// the project finds it there), else from the folder of the project.
-export function runOf(tool: string, project: string, host: string): { command: string; where: string } {
-  const inFolder = ', in the folder of this file'
-  if (isInstalled(tool)) {
-    return { command: 'npx canvas', where: posix.relative(host, project) === hostProjectFolder ? '' : inFolder }
-  }
-  return { command: `node ${posix.join(relativePath(project, tool), 'bin/canvas.js')}`, where: inFolder }
+// `AGENTS.md` (`toolRun`). It runs from the host root when the project is
+// `canvas/` of the host and the tool is installed (the lookup of the project
+// finds it there), else from the folder of the project.
+export function runOf(place: Place): { command: string; where: string } {
+  const { tool, project, host } = place
+  if (isInstalled(tool) && posix.relative(host, project) === hostProjectFolder) return { command: toolRun(place, host), where: '' }
+  return { command: toolRun(place, project), where: ', in the folder of this file' }
 }
 
 // The lines of the `AGENTS.md` of the tool that the copy in a project changes.
@@ -244,16 +212,6 @@ export function projectGuide(text: string, version: string, run: { command: stri
   return `${out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '')}\n`
 }
 
-// Fills the `{{name}}` parts of a template.
-export function fill(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
-    if (!(name in values)) throw new Error(`The template has no value for ${name}.`)
-    return values[name]
-  })
-}
-
-export type FileWrite = { path: string; text: string }
-
 // What a command does: the files to write and the folders or files to
 // remove (absolute paths), what it says, and why it cannot run. A plan with
 // a refusal changes nothing.
@@ -281,7 +239,68 @@ export type InitInput = {
   // workspaces a package below the host (`apps/web`), whose `package.json`
   // lists the library. The host when it is not given.
   workspace?: string
+  // The places of the agents that `--agent` names (`agents.ts`).
+  agents?: AgentPlaces
+  // The real path behind the links of a path, or null when a link leads
+  // nowhere. The path itself when it is not given.
+  real?: (path: string) => string | null
 }
+
+// The places of the agents of a project: the ones of its `agents.json`, and
+// the ones of the option.
+function agentPlaces(input: InitInput): AgentPlaces {
+  const named = input.agents ?? noAgents
+  // The tool repository writes no instruction file.
+  const places = isStandalone(input) ? { ...named, instructions: [] } : named
+  return joined(parseAgents(input.disk.read(posix.join(input.project, agentsFile))), places)
+}
+
+const realOf = (input: InitInput, path: string): string | null => (input.real ?? ((at: string) => at))(path)
+
+// True for a stub below a place whose folder or file is a link, or whose
+// folder is a file (a link of Git on Windows): the tool does not write it.
+function isBlocked(input: InitInput, place: string, path: string): boolean {
+  if (input.disk.read(posix.join(input.host, posix.dirname(path))) !== null) return true
+  const [from, to] = [realOf(input, posix.join(input.host, place)), realOf(input, posix.join(input.host, path))]
+  return from === null || to === null || !samePath(to, posix.join(from, posix.relative(place, path)))
+}
+
+// Why the tool does not write at a place of an agent (a path from the host
+// root), or null: a link leads it out of the host, it is in the project or in
+// the guide of the tool (a stub would overwrite the skill that it links), or
+// a file is where a folder must be.
+function placeProblem(input: InitInput, path: string): string | null {
+  const { disk, tool, host, project } = input
+  const at = posix.join(host, path)
+  const target = realOf(input, at)
+  if (target === null || !isInside(target, realOf(input, host) ?? host)) return `${path} leads out of the host through a link`
+  // A project that is its own host has only the guide to protect.
+  const own = samePath(host, project) ? posix.join(isStandalone(input) ? tool : project, guideFolder) : project
+  if (isInside(target, realOf(input, own) ?? own)) return `${path} is in the folder of the canvas`
+  const isFile = isInstructionFile(path)
+  if (isFile && disk.entries(at) !== null) return `${path} is a folder`
+  const parts = path.split('/')
+  const folders = parts.slice(0, isFile ? -1 : undefined).map((_, index) => parts.slice(0, index + 1).join('/'))
+  const file = folders.find((folder) => disk.read(posix.join(host, folder)) !== null)
+  return file === undefined ? null : `${file} is a file, not a folder`
+}
+
+// The places from a list where the tool writes, and why it leaves out the
+// others.
+function usable(input: InitInput, paths: string[]): { paths: string[]; notes: string[] } {
+  const problems = paths.map((path) => placeProblem(input, path))
+  // Two paths of one place (a link in the host, or `.Claude` next to `.claude`
+  // where a name has no case): the first one only.
+  const places = paths.map((path) => realOf(input, posix.join(input.host, path)))
+  const isFirst = (index: number) => places.findIndex((place) => place !== null && samePath(place, places[index] ?? '')) === index
+  return {
+    paths: paths.filter((_, index) => problems[index] === null && isFirst(index)),
+    notes: problems.flatMap((problem) => (problem === null ? [] : [`${problem}: the tool writes nothing there.`])),
+  }
+}
+
+const foldersOf = (input: InitInput) => usable(input, skillFoldersOf(input.disk, input.host, agentPlaces(input)))
+const filesOf = (input: InitInput) => usable(input, instructionFilesOf(input.disk, input.host, agentPlaces(input)))
 
 function isStandalone(input: Pick<InitInput, 'tool' | 'project'>): boolean {
   return samePath(input.tool, input.project)
@@ -297,12 +316,6 @@ function keep(plan: InitPlan, disk: Disk, path: string, text: string): void {
   if (disk.read(path) !== text) plan.writes.push({ path, text })
 }
 
-function template(disk: Disk, tool: string, name: string): string {
-  const text = disk.read(posix.join(tool, templatesFolder, `${name}.template`))
-  if (text === null) throw new Error(`The template ${templatesFolder}/${name}.template of the tool is missing.`)
-  return text
-}
-
 // The skills of the guide of the tool.
 function guideSkills(disk: Disk, tool: string): SkillSource[] {
   const folder = posix.join(tool, guideFolder, 'skills')
@@ -311,29 +324,69 @@ function guideSkills(disk: Disk, tool: string): SkillSource[] {
     .filter((skill): skill is SkillSource => skill.text !== null)
 }
 
-// The stubs of the skills at the host root: in `.agents/skills/`, and in
-// `.github/skills/` and `.claude/skills/` when their parent folder exists. A
-// stub of a skill that the guide no longer has is removed; a folder that is
-// not a stub of the tool stays.
+// The stubs of the skills at the host root, in each folder of an agent
+// (`skillFoldersOf`). A stub of a skill that the guide no longer has is
+// removed.
 function planStubs(plan: InitPlan, input: InitInput): void {
   const { disk, tool, host, project } = input
   const skills = guideSkills(disk, tool)
-  const folders = skillFolders.filter((folder, index) => index === 0 || disk.entries(posix.join(host, posix.dirname(folder))) !== null)
+  const { paths: folders, notes } = foldersOf(input)
+  plan.notes.push(...notes)
   const guidePath = posix.join(posix.relative(host, project), guideFolder)
-  for (const file of adapterFiles(skills, folders, guidePath)) keep(plan, disk, posix.join(host, file.path), file.text)
+  for (const file of adapterFiles(skills, folders, guidePath)) {
+    const folder = posix.dirname(posix.dirname(file.path))
+    if (!isBlocked(input, folder, file.path)) keep(plan, disk, posix.join(host, file.path), file.text)
+  }
   const names = skills.map((skill) => skill.folder)
   for (const folder of folders) {
-    for (const name of disk.entries(posix.join(host, folder)) ?? []) {
-      if (!name.startsWith('canvas-') || names.includes(name)) continue
-      // Only a folder that has the stub alone (and the files that the system
-      // puts in a folder, `.DS_Store`): a folder with a file of the user, or a
-      // skill that only quotes the stub, stays.
-      const path = posix.join(host, folder, name)
-      const text = disk.read(posix.join(path, 'SKILL.md'))
-      const entries = (disk.entries(path) ?? []).filter((entry) => !systemFiles.has(entry))
-      if (text !== null && isStub(text) && entries.length === 1) plan.removes.push(path)
-    }
+    removeStubs(plan, input, folder, (name) => name.startsWith('canvas-') && !names.includes(name))
   }
+}
+
+// Removes each stub in a folder whose skill is gone: only a folder that has
+// the stub alone (and the files that the system puts in a folder,
+// `.DS_Store`). A folder with a file of the user, or a skill that only quotes
+// the stub, or that is a link, stays.
+function removeStubs(plan: InitPlan, input: InitInput, folder: string, isGone: (name: string) => boolean): void {
+  const { disk, host } = input
+  for (const name of (disk.entries(posix.join(host, folder)) ?? []).filter(isGone)) {
+    if (isBlocked(input, folder, posix.join(folder, name, 'SKILL.md'))) continue
+    const path = posix.join(host, folder, name)
+    const text = disk.read(posix.join(path, 'SKILL.md'))
+    const entries = (disk.entries(path) ?? []).filter((entry) => !systemFiles.has(entry))
+    if (text !== null && isStub(text) && entries.length === 1) plan.removes.push(path)
+  }
+}
+
+// The stubs of the skills of OpenSpec in each folder of an agent but the one
+// that has the skills: one for each skill that the tool made (it has a call of
+// the tool), where no skill is yet. A stub whose skill is gone is removed.
+export function openspecStubs(input: InitInput): InitPlan {
+  const { disk, host } = input
+  const pathOf = (folder: string, name: string) => posix.join(folder, name, 'SKILL.md')
+  const skills = (disk.entries(posix.join(host, openspecSkillFolder)) ?? []).filter(isOpenspecSkill).sort().flatMap((name) => {
+    const text = disk.read(posix.join(host, pathOf(openspecSkillFolder, name)))
+    if (text === null || !toolCallPattern.test(text)) return []
+    try {
+      return [{ name, head: skillHead(text) }]
+    } catch {
+      // A skill with no head: no agent loads it.
+      return []
+    }
+  })
+  const plan = emptyPlan()
+  for (const folder of foldersOf(input).paths) {
+    if (folder === openspecSkillFolder) continue
+    for (const { name, head } of skills) {
+      if (isBlocked(input, folder, pathOf(folder, name))) continue
+      const path = posix.join(host, pathOf(folder, name))
+      const there = disk.read(path)
+      const text = stubOf(head, pathOf(openspecSkillFolder, name), pathOf(folder, name))
+      if (there === null ? disk.entries(posix.dirname(path)) === null : isStub(there)) keep(plan, disk, path, text)
+    }
+    removeStubs(plan, input, folder, (name) => isOpenspecSkill(name) && disk.read(posix.join(host, pathOf(openspecSkillFolder, name))) === null)
+  }
+  return plan
 }
 
 // The files that the system writes into a folder by itself; they do not make
@@ -348,9 +401,11 @@ function planGuide(plan: InitPlan, input: InitInput): void {
   const agents = disk.read(posix.join(tool, guideName))
   if (agents === null) throw new Error(`The ${guideName} of the tool is missing.`)
   const version = toolVersionOf(disk.read(posix.join(tool, 'package.json')))
-  const guide = projectGuide(agents, version, runOf(tool, project, input.host), guidePathOf(project, input.host))
+  const guide = projectGuide(agents, version, runOf(input), guidePathOf(project, input.host))
   keep(plan, disk, posix.join(project, guideName), guide)
   const files = filesBelow(disk, posix.join(tool, guideFolder))
+  // With no guide to copy, each file of the copy would be removed.
+  if (files.length === 0) throw new Error(`The ${guideFolder}/ of the tool is missing or cannot be read.`)
   for (const file of files) {
     keep(plan, disk, posix.join(project, guideFolder, file), disk.read(posix.join(tool, guideFolder, file)) ?? '')
   }
@@ -360,15 +415,15 @@ function planGuide(plan: InitPlan, input: InitInput): void {
 }
 
 // The block in each instruction file of the host root: `AGENTS.md` (made when
-// it is not there), and the others when they exist.
+// it is not there), and the others of `instructionFilesOf`.
 function planBlocks(plan: InitPlan, input: InitInput): void {
   const { disk, host, project } = input
   const block = hostBlock(posix.relative(host, project))
-  for (const [index, name] of instructionFiles.entries()) {
+  const { paths, notes } = filesOf(input)
+  plan.notes.push(...notes)
+  for (const name of paths) {
     const path = posix.join(host, name)
-    const text = disk.read(path)
-    if (text === null && index > 0) continue
-    keep(plan, disk, path, withBlock(text, block))
+    keep(plan, disk, path, withBlock(disk.read(path), block))
   }
 }
 
@@ -438,17 +493,6 @@ function packStateOn(disk: Disk, project: string) {
   return choosePack(found)
 }
 
-// The `package.json` of a package that Node finds from a folder (the host):
-// in `node_modules` of that folder or of a folder above it, as when the
-// packages of a repository with workspaces are in its root. Null for none.
-export function installedPackage(disk: Disk, folder: string, name: string): unknown {
-  for (let at: string | null = folder; at !== null; at = parentOf(at)) {
-    const data = parseJson(disk.read(posix.join(at, 'node_modules', name, 'package.json')))
-    if (data !== null) return data
-  }
-  return null
-}
-
 const installHint = (source: string) => `npm install ${source}`
 
 // The `package.json` files whose dependencies can name the library: of the
@@ -478,7 +522,7 @@ function hostPackages(input: InitInput): Record<string, Record<string, unknown>>
 function chooseLibrary(plan: InitPlan, input: InitInput, standalone: boolean): LibraryOption | null {
   const { disk, host } = input
   // A package counts when the project can import it: Node looks in
-  // `node_modules` from the project upward (`installedPackage`).
+  // `node_modules` from the project upward (`findInstalled`).
   if (input.library !== null) {
     const library = parseLibrary(input.library)
     if (isFolderSource(library.source)) {
@@ -493,7 +537,7 @@ function chooseLibrary(plan: InitPlan, input: InitInput, standalone: boolean): L
     const names = dependencyNames(hostPackages(input), ['dependencies', 'devDependencies', 'peerDependencies'])
     // A package that the host does not list can be installed all the same
     // (a package of a workspace, or one that a different package brings).
-    if (!names.includes(library.source) && installedPackage(disk, input.project, library.source) === null) {
+    if (!names.includes(library.source) && findInstalled(disk, input.project, library.source) === null) {
       plan.refusals.push(`The host has no dependency ${library.source}: install it in the host first (${installHint(library.source)}), then run canvas init again.`)
       return null
     }
@@ -504,7 +548,7 @@ function chooseLibrary(plan: InitPlan, input: InitInput, standalone: boolean): L
     plan.refusals.push('Name the library: canvas init --library <package>@<range> (for example @mui/material@^9).')
     return null
   }
-  const candidates = libraryCandidates(hostPackages(input), (name) => installedPackage(disk, input.project, name))
+  const candidates = libraryCandidates(hostPackages(input), (name) => findInstalled(disk, input.project, name)?.packageJson ?? null)
   if (candidates.length === 1) {
     plan.notes.push(`The library: ${candidates[0]}, the one dependency of the host with React as a peer dependency.`)
     return { source: candidates[0], range: null }
@@ -516,7 +560,7 @@ function chooseLibrary(plan: InitPlan, input: InitInput, standalone: boolean): L
   } else {
     plan.refusals.push(
       [
-        'More than one dependency of the host can be the library. Name it, with one of these commands:',
+        `More than one dependency of the host can be the library. Name it, with one of these commands${input.agents === undefined ? '' : ' (and your --agent again)'}:`,
         ...candidates.map((name) => `  canvas init --library ${name}`),
       ].join('\n'),
     )
@@ -530,7 +574,7 @@ function planPack(plan: InitPlan, input: InitInput, library: LibraryOption, stan
   const name = packNameOf(library.source)
   const folder = posix.join(project, packsFolder, name)
   const isPackage = !isFolderSource(library.source)
-  const stylesheet = isPackage ? stylesheetOf(library.source, installedPackage(disk, project, library.source)) : null
+  const stylesheet = isPackage ? stylesheetOf(library.source, findInstalled(disk, project, library.source)?.packageJson) : null
   create(plan, disk, posix.join(folder, manifestName), `${JSON.stringify({ name, sources: [library.source] }, null, 2)}\n`)
   create(
     plan,
@@ -561,6 +605,52 @@ function planPack(plan: InitPlan, input: InitInput, library: LibraryOption, stan
   }
 }
 
+// The comment above the line of the input material (`sourcesIgnoreLine`).
+const sourcesIgnoreComment = '# The input material of the canvas'
+
+// The text of a `.gitignore` (null for no file) with the line of the input
+// material, or null when a line about the folder is there. The text that is
+// there stays, with its line ends and with or without its last newline.
+export function withSourcesIgnored(text: string | null): string | null {
+  const old = text ?? ''
+  if (sourcesRule(text) !== null) return null
+  const end = old.includes('\r\n') ? '\r\n' : '\n'
+  const added = `${sourcesIgnoreComment}${end}${sourcesIgnoreLine}`
+  // White space only: a comment after spaces on its line would be a pattern.
+  if (old.trim() === '') return `${old === '' || old.endsWith('\n') ? old : `${old}${end}`}${added}${end}`
+  return old.endsWith('\n') ? `${old}${end}${added}${end}` : `${old}${end}${end}${added}`
+}
+
+// The line of the input material in the `.gitignore` of the host. A
+// `sources/` with files that no line names can be the host's own code: it
+// gets a note only.
+function planSourcesIgnore(plan: InitPlan, input: InitInput): void {
+  const { disk, host, project } = input
+  const material = posix.join(host, sourcesFolder)
+  // A folder of that name with the project in it is of the application
+  // (`sources/app/canvas/`): the line would keep the project out of Git.
+  if (isInside(project, material)) return
+  const path = posix.join(host, '.gitignore')
+  const old = disk.read(path)
+  const text = withSourcesIgnored(old)
+  if (text === null) return
+  const byHand = `To keep it out of Git, add the line ${sourcesIgnoreLine} to .gitignore.`
+  // A folder that cannot be read can have files.
+  if (contentOf(disk, material).length > 0 || unreadableFolder(disk, material)) {
+    plan.notes.push(`The host has a ${sourcesFolder}/ with files already; init does not change .gitignore. When it is the input material: ${byHand}`)
+    return
+  }
+  // A link, a folder, or a file that gives no text (no permission): a write
+  // would go to a different file, fail, or lose its lines.
+  const unread = old === null && listed(disk.entries(host) ?? [], '.gitignore')
+  if (isBlocked(input, '.', '.gitignore') || isFolderOn(disk, path) || unread) {
+    plan.notes.push(`init cannot change the .gitignore of the host. The input material goes into ${sourcesFolder}/. ${byHand}`)
+    return
+  }
+  plan.writes.push({ path, text })
+  plan.notes.push(`Added ${sourcesIgnoreLine} to .gitignore: Git does not track the input material. To track it, change the line to !${sourcesIgnoreLine}`)
+}
+
 // `canvas init`.
 export function initPlan(input: InitInput): InitPlan {
   const { disk, tool, project } = input
@@ -571,6 +661,7 @@ export function initPlan(input: InitInput): InitPlan {
     if (problem !== null) return { ...plan, refusals: [problem] }
     const entries = disk.entries(project)
     if (entries === null && disk.read(project) !== null) return { ...plan, refusals: [`${project} is a file, not a folder.`] }
+    if (unreadableFolder(disk, project)) return { ...plan, refusals: [`${project} cannot be read: give it the permission to read, or choose a different folder with --project.`] }
     if (entries !== null && entries.length > 0 && disk.read(posix.join(project, projectConfigName)) === null) {
       return { ...plan, refusals: [`${project} is not empty and is no canvas project (it has no ${projectConfigName}): choose a new or an empty folder with --project.`] }
     }
@@ -589,6 +680,12 @@ export function initPlan(input: InitInput): InitPlan {
     planPack(plan, input, library, standalone)
     created = true
   }
+  const { agents } = input
+  if (agents !== undefined) {
+    const path = posix.join(project, agentsFile)
+    const text = agentsText(agentPlaces(input))
+    if (text !== agentsText(parseAgents(disk.read(path)))) plan.writes.push({ path, text })
+  }
   if (!standalone) {
     create(plan, disk, posix.join(project, projectConfigName), template(disk, tool, 'canvas.config.ts'))
     create(
@@ -598,17 +695,21 @@ export function initPlan(input: InitInput): InitPlan {
       fill(template(disk, tool, 'tsconfig.json'), { tokens: relativePath(project, posix.join(tool, tokensEntryFile)) }),
     )
     create(plan, disk, posix.join(project, '.gitignore'), template(disk, tool, 'gitignore'))
+    planSourcesIgnore(plan, input)
     const sync = syncPlan({ ...input, disk: withWrites(disk, plan.writes) })
     plan.writes.push(...sync.writes)
     plan.removes.push(...sync.removes)
-    const run = runOf(tool, project, input.host)
+    plan.notes.push(...sync.notes)
+    const run = runOf(input)
     const folder = posix.relative(input.host, project)
     plan.next.push(`${run.where === '' ? '' : `cd ${folder} && `}${run.command} dev (it opens the editor; the canvas shows the library)`)
   } else {
+    planStubs(plan, standaloneInput(input))
+    if (agents !== undefined && agents.instructions.length > 0) plan.notes.push(`In the tool repository init writes no instruction file: in ${agents.instructions.join(', ')}, tell the agent to read ${guideName}.`)
     plan.next.push('npm run dev (it opens the editor; the canvas shows the library)')
   }
   plan.next.push(
-    created ? `Ask the agent for a screen. For the tokens of the library (not needed for the first screen), give it: ${tokensSentence}` : 'canvas status shows the state of the project.',
+    created ? `Ask the agent for a screen, or first for the stories of a flow: its screens then follow them, and a transcript or notes in ${sourcesFolder}/ help. For the tokens of the library (not needed for the first screen), give it: ${tokensSentence}` : 'Ask the agent for a screen, or first for the stories of a flow. canvas status shows the state of the project.',
   )
   return plan
 }
@@ -619,16 +720,14 @@ function withWrites(disk: Disk, writes: readonly FileWrite[]): Disk {
   return {
     read: (path) => files.get(path) ?? disk.read(path),
     entries: disk.entries,
+    folder: (path) => !files.has(path) && isFolderOn(disk, path),
   }
 }
 
 // Writes a plan. A remove of a path that is not there does nothing.
 export function applyInit(plan: InitPlan): void {
   if (plan.refusals.length > 0) throw new Error(plan.refusals.join('\n'))
-  for (const write of plan.writes) {
-    mkdirSync(posix.dirname(write.path), { recursive: true })
-    writeFileSync(write.path, write.text)
-  }
+  for (const write of plan.writes) writeWithFolders(write)
   for (const path of plan.removes) rmSync(path, { recursive: true, force: true })
 }
 
@@ -701,28 +800,114 @@ export function workspaceOf(cwd: string, host: string, exists: (path: string) =>
 // where the command ran.
 export function inputOf(tool: string, project: string, library: string | null, cwd: string): InitInput {
   const host = hostRoot(project, existsSync)
-  return { disk: diskOf(), tool, project, host, library, workspace: workspaceOf(cwd, host, existsSync) }
+  return { disk: diskOf(), tool, project, host, library, workspace: workspaceOf(cwd, host, existsSync), real: realPath }
 }
 
-function run(plan: InitPlan, input: InitInput, done: string): number {
-  const groups = [posix.join(input.project, guideFolder), ...skillFolders.map((folder) => posix.join(input.host, folder))]
+// The real path of a path whose last parts need not be there yet; null for a
+// link that leads nowhere (a write would go through it).
+function realPath(path: string): string | null {
+  for (let at: string | null = path; at !== null; at = parentOf(at)) {
+    try {
+      return posix.join(slashes(realpathSync.native(at)), path.slice(at.length))
+    } catch {
+      if (isLink(at)) return null
+    }
+  }
+  return path
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+// What a command did after its plan: more files, and what it says.
+type After = { writes: FileWrite[]; notes: string[]; removes: string[] }
+
+// Applies a plan, then does `after`, and prints the report of the two.
+function run(plan: InitPlan, input: InitInput, done: string, after: () => After = () => ({ writes: [], notes: [], removes: [] })): number {
   if (plan.refusals.length > 0) {
     console.error(planReport(plan, input.host, done))
     return 1
   }
   applyInit(plan)
-  console.log(planReport(plan, input.host, done, groups))
+  const { writes, notes, removes } = withStubs(after(), input)
+  const groups = [posix.join(input.project, guideFolder), ...foldersOf(input).paths.map((folder) => posix.join(input.host, folder))]
+  console.log(planReport({ ...plan, writes: [...plan.writes, ...writes], removes: [...plan.removes, ...removes], notes: [...plan.notes, ...notes] }, input.host, done, groups))
   return 0
 }
 
-export function initCommand(tool: string, project: string, library: string | null, cwd: string): number {
-  const input = inputOf(tool, project, library, cwd)
-  return run(initPlan(input), input, 'The project is set up; nothing changed.')
+// Writes the stubs of the skills of OpenSpec after a call of it; gives the
+// text of an error, or null.
+export function writeStubs(place: Pick<InitInput, 'disk' | 'tool' | 'host' | 'project'>): string | null {
+  const { notes } = withStubs({ writes: [], notes: [], removes: [] }, { ...place, library: null, real: realPath })
+  return notes[0] ?? null
+}
+
+// What a command did, with the stubs of the skills of OpenSpec: they need the
+// skills on the disk. A failure is a note, as OpenSpec is optional.
+function withStubs(after: After, input: InitInput): After {
+  try {
+    const plan = openspecStubs(isStandalone(input) ? standaloneInput(input) : input)
+    applyInit(plan)
+    return { ...after, writes: [...after.writes, ...plan.writes], removes: [...after.removes, ...plan.removes] }
+  } catch (error) {
+    return { ...after, notes: [...after.notes, `The stubs of the skills of OpenSpec are not all written: ${messageOf(error)}`] }
+  }
+}
+
+// The layers of a project with their places from the host root, for
+// the report of `canvas init`. `specs` is true when OpenSpec is set up.
+export function layerLines(input: Pick<InitInput, 'disk' | 'tool' | 'host' | 'project'>, specs: boolean): string[] {
+  const at = (name: string) => posix.join(relativePath(input.host, input.project), name)
+  return [
+    'The layers of the project (each but the screens is optional):',
+    `  input material, what the people gave (transcripts, notes): ${sourcesFolder}/`,
+    `  context, the product and its words: ${contextFile}`,
+    `  stories, what the people do and why: ${at(storiesFolder)}/`,
+    `  screens, how it looks: ${at(config.screens)}/`,
+    `  specifications, what the system does: ${specs ? `openspec/ (${hostCommand(input, 'openspec')})` : 'OpenSpec is not set up'}`,
+    `  handoff, the document for the developers: ${handoffFolder}/`,
+  ]
+}
+
+export function initCommand(
+  tool: string,
+  project: string,
+  library: string | null,
+  cwd: string,
+  agents: readonly string[] = [],
+  openspec: OpenspecRunner = runOpenspec,
+  list: () => AgentFolders | null = () => agentFolders(diskOf(), tool),
+): number {
+  const { places, problems } = chosenPlaces(agents, list)
+  const base = inputOf(tool, project, library, cwd)
+  const input = agents.length === 0 ? base : { ...base, agents: places }
+  const refusals = [...problems, ...usable(input, [...places.skills, ...places.instructions]).notes]
+  if (refusals.length > 0) {
+    console.error(refusals.join('\n'))
+    return 1
+  }
+  const { host } = input
+  return run(initPlan(input), input, 'The project is set up; nothing changed.', () => {
+    const { writes, notes, ready } = setUpOpenspec({ disk: input.disk, env: process.env, project, host, tool }, openspec)
+    const files = isStandalone(input) ? '' : `; instructions in ${filesOf(input).paths.join(', ')}`
+    const agentLine = agents.length === 0 ? [] : [`The agents: skills in ${foldersOf(input).paths.join(', ')}${files}.`]
+    return { writes, notes: [...notes, ...agentLine, ...layerLines(input, ready)], removes: [] }
+  })
 }
 
 export function syncCommand(tool: string, project: string): number {
   const input = inputOf(tool, project, null, project)
-  return run(syncPlan(input), input, 'The guide, the stubs and the block are up to date.')
+  return run(syncPlan(input), input, 'The guide, the stubs and the block are up to date.', () => {
+    // Else the skills are of an OpenSpec of the user.
+    if (openspecPackage(input.disk, tool) === null) return { writes: [], notes: [], removes: [] }
+    const { writes, problem } = rewriteSkills(input)
+    return { writes, notes: problem === null ? [] : [problem], removes: [] }
+  })
 }
 
 export function agentsCommand(tool: string, project: string): number {

@@ -115,7 +115,7 @@ export function getEditableChannelHex({
 }
 
 export function getColorSurfaceModel(mode: ColorFormatMode): ColorSurfaceModel {
-  // Figma keeps Hex, RGB, and HSB on the hue/saturation/brightness surface.
+  // Hex, RGB, and HSB stay on the hue/saturation/brightness surface.
   // HSL is the one editable format with a distinct saturation/lightness plane.
   return mode === "hsl" ? "hsl" : "hsb";
 }

@@ -2,7 +2,8 @@
 // Markdown in `guide/skills/<name>/SKILL.md`; an agent that loads a skill by
 // its description scans a folder of its own. Into each such folder goes a
 // stub of each skill: its `name`, its `description`, and one line that sends
-// the agent to the skill in the guide. A stub has no content of its own, thus
+// the agent to the skill in the guide. (A skill of OpenSpec gets a stub too,
+// which leads to it and keeps its permission of the shell.) A stub has no content of its own, thus
 // it does not drift. The instruction file of a host gets one marked block that
 // sends the agent to the guide of the project.
 // Pure functions; `canvas init`, `canvas sync` and `canvas agents` write the
@@ -15,11 +16,14 @@ export const skillFolders = ['.agents/skills', '.github/skills', '.claude/skills
 
 // The instruction files of a host root that get the block. `AGENTS.md` is
 // made when it is not there; the other two only get the block when they exist.
+// `agents.ts` has the ones of each other agent.
 export const instructionFiles = ['AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md']
 
 export const descriptionLimit = 1024
 
-export type SkillHead = { name: string; description: string }
+// `permission` is the field `allowed-tools` of a skill of OpenSpec: the calls
+// that the agent runs with no question. A stub keeps it.
+export type SkillHead = { name: string; description: string; permission?: string }
 
 // A skill as its folder in the guide has it: the name of the folder and the
 // text of `SKILL.md`.
@@ -41,7 +45,8 @@ export function skillHead(text: string): SkillHead {
   const description = fields.get('description') ?? ''
   if (!name) throw new Error('The head of the skill has no name.')
   if (!description) throw new Error(`The head of the skill ${name} has no description.`)
-  return { name, description }
+  const permission = fields.get('allowed-tools') ?? ''
+  return permission === '' ? { name, description } : { name, description, permission }
 }
 
 // The text of a stub. `skillPath` and `stubPath` are the paths of the two
@@ -52,6 +57,7 @@ export function stubOf(head: SkillHead, skillPath: string, stubPath: string): st
     '---',
     `name: ${head.name}`,
     `description: ${head.description}`,
+    ...(head.permission === undefined ? [] : [`allowed-tools: ${head.permission}`]),
     '---',
     '',
     `# ${head.name}`,
@@ -65,7 +71,7 @@ export function stubOf(head: SkillHead, skillPath: string, stubPath: string): st
 // form with no heading): the head, and one line that sends the agent to the
 // skill. A skill of the user that quotes that line is not a stub.
 export function isStub(text: string): boolean {
-  return /^---\nname: [^\n]*\ndescription: [^\n]*\n---\n\n(?:# [^\n]*\n\n)?This is a stub\. The skill is [^\n]*\n?$/.test(text.replaceAll('\r\n', '\n'))
+  return /^---\nname: [^\n]*\ndescription: [^\n]*\n(?:allowed-tools: [^\n]*\n)?---\n\n(?:# [^\n]*\n\n)?This is a stub\. The skill is [^\n]*\n?$/.test(text.replaceAll('\r\n', '\n'))
 }
 
 // The stub of each skill in each folder. `guidePath` is the folder of the
@@ -95,14 +101,14 @@ export function adapterFiles(skills: SkillSource[], folders: string[], guidePath
   )
 }
 
-// A description with each path of the project in it (`guide/…`, `screens/…`
-// in back quotes) relative to the root of the stubs: the description of a
-// skill names the paths from the folder of the project, and the stubs of a
-// host are at the host root. `project` is the folder of the project relative
-// to that root (`.` in the tool, `canvas` in a host).
+// A description with each path of the project in it (`guide/…`, `screens/…`,
+// `stories/…` in back quotes) relative to the root of the stubs: the
+// description of a skill names the paths from the folder of the project, and
+// the stubs of a host are at the host root. `project` is the folder of the
+// project relative to that root (`.` in the tool, `canvas` in a host).
 export function rootedDescription(description: string, project: string): string {
   if (project === '.' || project === '') return description
-  return description.replace(/`(guide|screens)\//g, (_, folder: string) => `\`${project}/${folder}/`)
+  return description.replace(/`(guide|screens|stories)\//g, (_, folder: string) => `\`${project}/${folder}/`)
 }
 
 export const blockStart = '<!-- canvas-editor:start -->'

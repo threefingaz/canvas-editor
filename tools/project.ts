@@ -31,6 +31,75 @@ export const hostProjectFolder = 'canvas'
 // The guide of a project: the file that the fixed sentence names.
 export const guideName = 'AGENTS.md'
 
+// The folder of the stories in the project.
+export const storiesFolder = 'stories'
+
+// The folder in the project of what a restart moved away (`restart.ts`).
+export const archiveFolder = 'archive'
+
+// The folder of OpenSpec in the host root.
+export const openspecFolder = 'openspec'
+
+// The folder of the input material in the host root (`guide/sources.md`).
+export const sourcesFolder = 'sources'
+
+// The file of the context of the project in the host root (`guide/context.md`).
+export const contextFile = 'context.md'
+
+// The folder of the handoff documents in the host root.
+export const handoffFolder = 'handoff'
+
+// A handoff document (the skill `canvas-handoff`): `<yyyymmdd>.md`, or
+// `<yyyymmdd>-<n>.md` with `n` from 2 for a later one of the same day. Its day
+// (`yyyymmdd` as a number) and its number (1 with none), or null for a
+// different name and for a day that no calendar has.
+export function handoffDocument(name: string): { day: number; number: number } | null {
+  const match = /^(\d{4})(\d\d)(\d\d)(?:-([2-9]|[1-9]\d+))?\.md$/.exec(name)
+  if (match === null) return null
+  const [year, month, date] = [match[1], match[2], match[3]].map(Number)
+  const day = new Date(Date.UTC(year, month - 1, date))
+  if (day.getUTCFullYear() !== year || day.getUTCMonth() !== month - 1 || day.getUTCDate() !== date) return null
+  return { day: year * 10000 + month * 100 + date, number: Number(match[4] ?? 1) }
+}
+
+// The line of the `.gitignore` of a host that keeps the input material out of
+// Git. The `/` at its start leaves a `src/sources/` of the application alone.
+export const sourcesIgnoreLine = `/${sourcesFolder}/`
+
+// A line of a `.gitignore` about the folder in the host root, in each spelling
+// (`sources`, `**/sources/`, `/sources/*`). With `!` the user tracks it.
+const sourcesPattern = new RegExp(`^(!?)(?:/|\\*\\*/)?${sourcesFolder}(/\\*{0,2})?$`)
+
+// The places that a line names: the folder itself (`sources`, `sources/`),
+// the names at its top (`sources/*`), or each path in it (`sources/**`).
+type SourcesLine = { tracks: boolean; folder: boolean; top: boolean; deep: boolean }
+
+function sourcesLineOf(line: string): SourcesLine | null {
+  const match = sourcesPattern.exec(line)
+  if (match === null) return null
+  const tail = match[2] ?? ''
+  return { tracks: match[1] === '!', folder: tail === '' || tail === '/', top: tail === '/*' || tail === '/**', deep: tail === '/**' }
+}
+
+// What a `.gitignore` text (null for no file) says about the folder in the
+// host root: `ignored`, `tracked`, or null when no line names it. As in Git,
+// the last line that names a path decides it, and nothing in a folder that is
+// ignored can be tracked: `/sources/` and then `!/sources/*` still ignores
+// each file. When a file at the top or in a sub folder is ignored, the result
+// is `ignored`.
+export function sourcesRule(text: string | null): 'ignored' | 'tracked' | null {
+  const lines = (text ?? '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => sourcesLineOf(line.trimEnd()))
+    .filter((line) => line !== null)
+  if (lines.length === 0) return null
+  const ignores = (place: 'folder' | 'top' | 'deep') => !(lines.findLast((line) => line[place])?.tracks ?? true)
+  // A file at the top; then a file in a sub folder, a name at the top.
+  const top = ignores('folder') || ignores('top')
+  return top || ignores('deep') ? 'ignored' : 'tracked'
+}
+
 // The folder of the built site in the project.
 export const distFolder = 'dist'
 
@@ -149,6 +218,28 @@ export function hostRoot(project: string, exists: Exists): string {
 // then no project: the lookup that ends at the tool found no project.
 export function isInstalled(tool: string): boolean {
   return slashes(tool).split('/').includes('node_modules')
+}
+
+// The command that runs a script with Node, for a shell: the path is in double
+// quotes when it has a character that a shell can read as its own (a space).
+export function nodeCommand(script: string): string {
+  return `node ${shellPath(script)}`
+}
+
+// A path as a word of a shell. A path with a colon is in quotes too: in the
+// permission of a skill, a colon ends the command. A path with a character
+// that the quotes do not hold is refused before (`shellProblem`).
+export function shellPath(path: string): string {
+  return /^[\p{L}\p{M}\p{N}_./-]+$/u.test(path) ? path : `"${path}"`
+}
+
+// The message when the tool cannot write its command into the files of a host,
+// or null: the path of the project or of the tool from the host root has a
+// character that a shell reads also between double quotes.
+export function shellProblem(project: string, host: string, tool: string): string | null {
+  const path = [project, tool].map((folder) => relativePath(host, folder)).find((folder) => /["$`\\\p{Cc}]/u.test(folder))
+  if (path === undefined) return null
+  return `The path ${path} has a character that a shell does not read as it is (", $, \`, \\ or a control character), and the command of the tool goes into files that an agent runs. Rename the folder.`
 }
 
 // The message for a lookup that found no project, or null. The lookup ends at
