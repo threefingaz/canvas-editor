@@ -57,6 +57,11 @@ These rules hold for each screen. A simple screen needs only them.
 - An error state keeps the input, sits at its field, and says the cause and the fix. Name a cause only if the system can know it.
 - A button that acts has a verb ("Send"); a link or a tab that opens a place has the name of the place ("Orders"). No "Click", "Enter", "Select" or "Please" in a label.
 
+**Text that explains**
+
+- No line that only explains the screen: a subtitle below a title, a help text, an introduction. When the screen is not clear with no such line, repair the labels, the groups or the sequence. A line stays when a person without it makes a mistake or cannot decide: why we ask, why a control is not available, what an action changes, where a number comes from.
+- An explanation is given one time in a flow, at the place where the person needs it.
+
 **Lists**
 
 - No pager with page numbers: content scrolls, and portions are cut by meaning (dates, letters), not by a count. Items show in the terms that the person searches by: names, dates, numbers of their own.
@@ -65,6 +70,8 @@ These rules hold for each screen. A simple screen needs only them.
 **The look**
 
 - The distance inside a thing is smaller than the distance between things. Groups are made by gaps first.
+- The strongest thing on the screen is what the person came for: the main content, the main action, or a problem that needs a reaction.
+- No ornament by habit (the table below).
 - Red only for a problem, green only for success. Color is never the only sign of a state, and each text has enough contrast to be read.
 - Each component of the design system for its purpose, in its standard form and size. A status or a badge does not look like a button.
 
@@ -78,6 +85,19 @@ These rules hold for each screen. A simple screen needs only them.
 
 - Real and a little awkward content: a long name, item 138 of 169, an empty result. No placeholder text. Use the real count of items that the task gives. Where a picture is content and there is no picture file, draw a plain block of the correct proportions with no text on it, give it a name in the code that says what the picture shows ("A photo of the apron, front view"), and name it in your report.
 - Only the text of the product. Each text on a screen is a text that the person reads in the product. A note about the picture itself never goes on a screen (see section 5).
+
+**Habits to question**
+
+A generated screen often has these things because such screens usually have them. None of them is forbidden: each one stays when it has a job on this screen, and you can name the job. A rule of a part (the thin divider between wide rows) and the own look of a component that is made for the purpose count as a job.
+
+| The habit | Its job | With no job |
+|---|---|---|
+| a small line above a title | without it, the person does not know which section or object this is | leave it out |
+| a frame or a background around one block | the block is one object that the person opens, chooses or moves | a gap |
+| a badge or a tag | it shows a difference that the person acts on | plain text; when most rows have the same value, mark only the others |
+| a divider | the eye loses the row without it | a gap |
+| a number at a section ("01", "02") | the sequence is a part of the meaning | leave it out |
+| a pattern or a gradient behind the content | it shows data | leave it out |
 
 ## 4. The design system has the last word on the look
 
@@ -180,6 +200,8 @@ To add guidance: put a rule into the section of its part. A new section gets its
 Check each screen against the list "What to check" in [Access for each person](./references/accessibility.md). Read a different section of that file only for a point of the list that the screen does not pass.
 
 Walk the task through the screens that you wrote. At each step, name what the person must notice, read, remember, compute, enter and hit. A step that needs arithmetic, memory of an earlier screen, a guess or a second try is a defect: fix it before you report. Then read each text of the screen together with its neighbors, as a stranger: two correct parts can say a wrong thing together (see "Meanings that nobody intended" in [Messages](./references/messages.md) when a general text, a status or a reaction control meets real content).
+
+Then check the weight. You do not see the screen, thus list from the code what is strong on it, the strongest first: a filled part, a strong color, the largest text, a badge, a picture. What the person came for (section 1) is at the top of the list. Make each thing that stands above it weaker, with a weaker form that the design system gives, or remove it. In the same pass, question each line that explains and each habit of section 3.
 
 Then run the check of the code (`canvas check` with the screens that you wrote; `AGENTS.md` says how the command runs). You do not see the screen, and the check reads what the code says: a part that is not from the design system, a style of your own, a value that is not from a scale, a link to no screen. Fix each finding, or name it in your report with its reason, as step 6 of [canvas-screen](../canvas-screen/SKILL.md) says.
 
