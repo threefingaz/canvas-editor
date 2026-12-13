@@ -47,7 +47,7 @@ function foldersOf(flow: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join('/'))
 }
 
-// The new name of a state or an option of a renamed base: a name that starts
+// The new name of an option of a renamed base: a name that starts
 // with the old name of the base and `-` gets the new name in its place
 // (`welcome-option-2` of `welcome` is `hello-option-2` of `hello`); a
 // different name stays.

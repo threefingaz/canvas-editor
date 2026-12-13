@@ -6,7 +6,7 @@
 //
 // `vite` is resolved from the folder of this file, thus from the tool: npm
 // can put the packages of the tool below its own `node_modules`, not in the
-// one of the host project.
+// one of the app.
 
 import { fileURLToPath } from 'node:url'
 
@@ -19,7 +19,7 @@ try {
   process.exit(1)
 }
 
-// An error of a command (a port in use, a pack that is not valid) shows as
+// An error of a command (a Vite config that cannot be read) shows as
 // its message, with no stack; `CANVAS_DEBUG=1` shows the stack too.
 const cli = fileURLToPath(new URL('../tools/cli.ts', import.meta.url))
 try {

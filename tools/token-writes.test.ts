@@ -11,11 +11,16 @@ describe('writesTokens', () => {
     expect(writesTokens('/project/library/parts/colors.ts', folder)).toBe(true)
   })
 
-  test('a stylesheet or a code file of a folder source of the host starts it too', () => {
+  test('a stylesheet or a code file of a folder of the library starts it too', () => {
     const folders = ['/project/library', '/host/src/ui']
     expect(writesTokens('/host/src/ui/theme.css', folders)).toBe(true)
     expect(writesTokens('/host/src/ui/tokens.ts', folders)).toBe(true)
     expect(writesTokens('/host/src/other/theme.css', folders)).toBe(false)
+  })
+
+  test('an entry that is watched by its own path starts it, and the files next to it do not', () => {
+    expect(writesTokens('/app/src/tokens.ts', ['/app/src/tokens.ts'])).toBe(true)
+    expect(writesTokens('/app/src/main.tsx', ['/app/src/tokens.ts'])).toBe(false)
   })
 
   test('a test file does not start it', () => {

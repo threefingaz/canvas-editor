@@ -25,7 +25,7 @@ describe('chosenPlaces', () => {
     expect(problems('Other')).toEqual([])
   })
 
-  test('refuses an unknown name, a path out of the host, and a folder that is for no agent', () => {
+  test('refuses an unknown name, a path out of the app, and a folder that is for no agent', () => {
     expect(problems('nope')[0]).toContain('The names: claude, other.')
     for (const value of ['../x', '/abs', './', '.', 'a/../b', 'C:/x', '../X.md', '.git', '.GIT', 'Node_Modules/x', '.bot/rules/x.mdc', '.bot.yml', 'a//b', '.x$y']) expect(problems(value), value).toHaveLength(1)
   })
@@ -55,7 +55,7 @@ describe('parseAgents', () => {
   })
 })
 
-describe('the places in a host', () => {
+describe('the places in an app', () => {
   const disk = plainDisk({ '/h/.github/x': '', '/h/.bot/skills/a/SKILL.md': '', '/h/.git/skills/a': '', '/h/.empty/x': '', '/h/plain/skills/a': '', '/h/CLAUDE.md': '' })
 
   test('the shared folder, the known ones, each folder of skills that is there, and the chosen ones', () => {

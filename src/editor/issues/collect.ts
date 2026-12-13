@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { ScreenEntry } from 'virtual:canvas-screens'
-import { renderErrorAttribute } from '../../frame/screen-id.ts'
-import { linkTarget, screenPrefix, type LinkNode } from '../../frame/screen-link.ts'
+import { renderErrorAttribute } from '../../runtime/marks.ts'
+import { linkTarget, screenPrefix } from '../../runtime/screen-link.ts'
 import type { Issue } from '../../requests/format.ts'
 import { messageOf, type Token } from '../../tokens/format.ts'
 import type { Item } from '../edits/model.ts'
@@ -9,7 +9,8 @@ import { edits } from '../edits/store.ts'
 import { frameWindowOf } from '../frame-window.ts'
 import { targetOf } from '../inspector/edit.ts'
 import { inspectorModel } from '../inspector/model.ts'
-import type { Site } from '../locate/fiber.ts'
+import { placeIn } from '../canvas/frame-place.ts'
+import { elementOf, isWithin, type Site } from '../locate/fiber.ts'
 import { codeText } from '../preview/apply.ts'
 import { hiddenIn } from '../preview/css.ts'
 import { fileErrors } from '../requests/file-errors.ts'
@@ -97,6 +98,12 @@ export function crossingSites<N>(
 // document, also a link that a library part draws inside its own nodes.
 export const screenLinkSelector = `a[href^="${screenPrefix}"]`
 
+// The fields of a link node that the lookup reads.
+export type LinkNode = {
+  getAttribute(name: string): string | null
+  parentElement: LinkNode | null
+}
+
 // The addresses of the broken links of a document, by the location of the
 // screen element that each link belongs to: the inner screen element of the
 // link node or of its nearest parent node that is the first node of a screen
@@ -145,13 +152,19 @@ export function* issueSteps(
   ids: readonly string[],
   relation: string | null,
   pass: StylePass,
+  // The file of the screen: the elements of the shell of the app around the
+  // screen are left out. Null counts each element of the page (an app with its
+  // own router, whose screens have no file of their own), and no link: `#/…` is
+  // then an address of that router, not one of a screen.
+  file: string | null,
 ): Generator<void, Issue[] | null> {
   const error = document.documentElement.getAttribute(renderErrorAttribute)
   if (error === null && !screenRendered(document)) return null
   const hidden = hiddenIn(items)
-  const sites = sitesIn(document)
+  const all = sitesIn(document)
+  const sites = file === null ? all : all.filter(({ node, site }) => isWithin(elementOf(node, site.loc), file))
   const innerOf = innerLocs<Element>(sites)
-  const links = brokenLinks(sites, Array.from(document.querySelectorAll(screenLinkSelector)), ids, hidden, innerOf)
+  const links = brokenLinks(sites, file === null ? [] : Array.from(document.querySelectorAll(screenLinkSelector)), ids, hidden, innerOf)
   const places = placesOf(sites, hidden, innerOf)
   const elements: IssueElement[] = []
   for (const place of places) {
@@ -203,6 +216,27 @@ export function issuesReading<T>(
     },
     done: report.done,
     failed: report.failed,
+  }
+}
+
+// What a reading of the Issues list of a frame does with its result: `set`
+// takes a list, but only of the frame at home (`placeIn`): with Preview on it can
+// show a different screen, or a different combination of its own; `fail` takes the text of an error, or null.
+export function issuesReport(
+  document: Document,
+  { id, screenId }: { id: string; screenId: string },
+  set: (list: Issue[]) => void,
+  fail: (text: string | null) => void,
+): Pick<Reading<Issue[] | null>, 'done' | 'failed'> {
+  return {
+    done: (list) => {
+      if (list && placeIn(document, screenId) === 'home') set(list)
+      fail(null)
+    },
+    failed: (error) => {
+      console.error(error)
+      fail(`Cannot read the issues of ${id}: ${messageOf(error)}`)
+    },
   }
 }
 
@@ -264,8 +298,10 @@ const browserTimers: Timers = {
 // its list is the render error. The cause of a broken relation
 // (`relationError` of the entry) is an issue of the list too. `ids` are the
 // ids of the list of screens: a new list reads the links again.
-export function useIssues(screen: ScreenEntry, document: Document | null, ids: readonly string[]) {
-  const { id, error } = screen
+// `screen` is the entry of the frame: its `id` is the one of the frame.
+export function useIssues(screen: ScreenEntry & { screenId: string }, document: Document | null, ids: readonly string[]) {
+  const { id, screenId, error } = screen
+  const file = screen.path === undefined ? screen.file : null
   const relation = screen.relationError ?? null
   // New tokens can link a value or take a link away: the list is read again.
   const tokenFile = useTokenFile()
@@ -282,17 +318,8 @@ export function useIssues(screen: ScreenEntry, document: Document | null, ids: r
     const errorKey = `collect:${id}`
     const reading = issuesReading(
       document,
-      (pass) => issueSteps(document, edits.get(id), frameTokens(tokenFile.tokens ?? [], document), ids, relation, pass),
-      {
-        done: (list) => {
-          if (list) issues.set(id, list)
-          fileErrors.report(errorKey, null)
-        },
-        failed: (error) => {
-          console.error(error)
-          fileErrors.report(errorKey, `Cannot read the issues of ${id}: ${messageOf(error)}`)
-        },
-      },
+      (pass) => issueSteps(document, edits.get(id), frameTokens(tokenFile.tokens ?? [], document), ids, relation, pass, file),
+      issuesReport(document, { id, screenId }, (list) => issues.set(id, list), (text) => fileErrors.report(errorKey, text)),
     )
     // A change of the document holds a reading that runs: it read the old
     // nodes. The reading starts again after the delay.
@@ -313,5 +340,5 @@ export function useIssues(screen: ScreenEntry, document: Document | null, ids: r
       watch.dispose()
       fileErrors.report(errorKey, null)
     }
-  }, [id, error, relation, document, tokenFile, ids])
+  }, [id, screenId, file, error, relation, document, tokenFile, ids])
 }

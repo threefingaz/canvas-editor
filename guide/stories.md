@@ -1,6 +1,6 @@
 # Stories
 
-A story says what a person does in their work, and why, with no word about a screen. The stories of a flow give the reason of its screens. This file is the reference of their form; the skill [canvas-stories](./skills/canvas-stories/SKILL.md) has the jobs (write them, derive them from screens, find what is not drawn). A path in this file is relative to the folder of the project (the folder of `AGENTS.md`), except a Markdown link, which is relative to this file.
+A story says what a person does in their work, and why, with no word about a screen. The stories of a flow give the reason of its screens. This file is the reference of their form; the skill [canvas-stories](./skills/canvas-stories/SKILL.md) has the jobs (write them, derive them from screens, find what is not drawn). A path in this file is relative to the root of the app (the folder of its `vite.config.ts`), except a Markdown link, which is relative to this file.
 
 The method is the working stories of A. Shapiro; the file, the ids and the statuses are an addition of this tool.
 
@@ -8,7 +8,7 @@ Stories are an optional layer of a project. Only the agent and the user read the
 
 ## The file
 
-- **One file for one flow:** `stories/<flow>.md`, with the folder name of the flow in `screens/`. A nested flow `a/b` has `stories/a/b.md`. The screens directly in `screens/`, with no flow, have `stories/_root.md`.
+- **One file for one flow:** `stories/<flow>.md`, with the folder name of the flow in `src/screens/`. A nested flow `a/b` has `stories/a/b.md`. The screens directly in `src/screens/`, with no flow, have `stories/_root.md`.
 - A flow can have stories and no screens, or screens and no stories.
 - **A story names no screen,** neither its id nor its title. Thus a rename, a delete or an option of a screen changes no story. Compute which screen carries which story when somebody asks.
 - **The screen actions of the editor do not move a story file.** After a rename of a flow, rename its story file too; `canvas status` names a story file whose flow has no screens. When a flow is deleted, leave the file and ask the user.
@@ -47,7 +47,7 @@ Form: a short list of checks that gives the decision. Alternative, rejected: the
 ### S-11 → see `stories/payments.md`
 ```
 
-- **The head:** the title with the name of the flow, then a line `Source:` with each source and its date. A source can be a file of `sources/`, at the root of the host (`sources/2026-11-30-talk.md`), as [Input material](./sources.md) says. A status `confirmed` rests on a source of this line.
+- **The head:** the title with the name of the flow, then a line `Source:` with each source and its date. A source can be a file of `sources/` (`sources/2026-11-30-talk.md`), as [Input material](./sources.md) says. A status `confirmed` rests on a source of this line.
 - **The id** is `S-<number>`, continuous in the whole project, not in one file. A new story takes the highest number of all story files plus one. Do not number the stories again: a specification can name an id. When you delete a story that a specification names, keep the line `### S-<number> (removed)`.
 - **The name** of a story is a few words that say the step: "Decide on the return".
 - **A stage** is a part of the activity with a result of its own. The stages, and the stories in a stage, are in the sequence of time.

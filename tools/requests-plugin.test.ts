@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { config } from '../canvas.config.ts'
 import { bodyLimit, quotedHash, type ActionAnswer, type TrashAnswer } from '../src/requests/api.ts'
 import { formatRequest, type IssuesFile, type RequestFile } from '../src/requests/format.ts'
 import { createRequestsHandler, type Handler } from './requests-plugin.ts'
-import { screenNames } from './screens-plugin.ts'
+import { defaultSettings } from './options.ts'
+import { workFolder } from './project.ts'
+import { screenIds } from './screen-files.ts'
 import { emptyRequest, hashOf } from './requests.ts'
 
 const id = 'onboarding/welcome'
@@ -16,12 +17,12 @@ const id = 'onboarding/welcome'
 const request: RequestFile = {
   version: 1,
   screen: id,
-  file: 'screens/onboarding/welcome.tsx',
+  file: 'src/screens/onboarding/welcome.tsx',
   edits: [
     {
       id: 'e1',
       target: {
-        file: 'screens/onboarding/welcome.tsx',
+        file: 'src/screens/onboarding/welcome.tsx',
         line: 12,
         column: 7,
         tag: 'Button',
@@ -45,15 +46,15 @@ let handle: Handler
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'canvas-api-'))
-  handle = createRequestsHandler({ root, screenIds: () => [id] })
+  handle = createRequestsHandler({ root, settings: defaultSettings, screenIds: () => [id] })
 })
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const requestPath = () => join(root, config.work, 'requests', `${id}.json`)
-const issuesPath = () => join(root, config.work, 'issues', `${id}.json`)
+const requestPath = () => join(root, workFolder, 'requests', `${id}.json`)
+const issuesPath = () => join(root, workFolder, 'issues', `${id}.json`)
 
 // One call with plain objects in place of the request and the answer of the
 // server.
@@ -93,10 +94,11 @@ const put = (body: string, headers: Record<string, string> = {}) =>
 const ifMatch = (text: string) => ({ 'if-match': quotedHash(hashOf(text)) })
 
 describe('createRequestsHandler', () => {
-  test('an address outside the API goes to the next middleware; an unknown API address is 404', async () => {
+  test('an address outside the API goes to the next middleware; an address below the prefix that is not of the API too', async () => {
     expect((await call('GET', '/index.html')).next).toBe(true)
-    expect((await call('GET', '/__canvas/other/a')).status).toBe(404)
-    expect((await call('GET', `/__canvas/issues/${id}`)).status).toBe(404)
+    // The editor page and its modules: the next middleware serves them.
+    expect((await call('GET', '/__canvas/src/editor/main.tsx')).next).toBe(true)
+    expect((await call('GET', `/__canvas/issues/${id}`)).next).toBe(true)
   })
 
   test('a different origin is 403, an unknown screen 404', async () => {
@@ -107,8 +109,8 @@ describe('createRequestsHandler', () => {
   test('GET with no file gives the empty request with its ETag', async () => {
     const answer = await call('GET', address)
     expect(answer.status).toBe(200)
-    expect(answer.body).toBe(emptyRequest(id))
-    expect(answer.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id))))
+    expect(answer.body).toBe(emptyRequest(id, defaultSettings))
+    expect(answer.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id, defaultSettings))))
   })
 
   test('the checks of a PUT: 415, 413, 400, 428, 409', async () => {
@@ -123,34 +125,34 @@ describe('createRequestsHandler', () => {
     // content and its hash, and nothing is written.
     const stale = await put(text, ifMatch('old text'))
     expect(stale.status).toBe(409)
-    expect(stale.body).toBe(emptyRequest(id))
-    expect(stale.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id))))
+    expect(stale.body).toBe(emptyRequest(id, defaultSettings))
+    expect(stale.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id, defaultSettings))))
     expect(existsSync(requestPath())).toBe(false)
   })
 
   test('a PUT on its base writes the file, and GET reads it', async () => {
     const text = formatRequest(request)
-    const saved = await put(JSON.stringify(request), ifMatch(emptyRequest(id)))
+    const saved = await put(JSON.stringify(request), ifMatch(emptyRequest(id, defaultSettings)))
     expect(saved.status).toBe(200)
     expect(saved.body).toBe(text)
     expect(saved.headers.ETag).toBe(quotedHash(hashOf(text)))
     expect(readFileSync(requestPath(), 'utf8')).toBe(text)
     expect((await call('GET', address)).body).toBe(text)
     // The old base no longer matches.
-    expect((await put(text, ifMatch(emptyRequest(id)))).status).toBe(409)
+    expect((await put(text, ifMatch(emptyRequest(id, defaultSettings)))).status).toBe(409)
   })
 
   test('a PUT with no edits deletes the file and gives the empty request', async () => {
     const text = formatRequest(request)
-    await put(text, ifMatch(emptyRequest(id)))
+    await put(text, ifMatch(emptyRequest(id, defaultSettings)))
     const answer = await put(JSON.stringify({ ...request, edits: [] }), ifMatch(text))
     expect(answer.status).toBe(200)
-    expect(answer.body).toBe(emptyRequest(id))
-    expect(answer.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id))))
+    expect(answer.body).toBe(emptyRequest(id, defaultSettings))
+    expect(answer.headers.ETag).toBe(quotedHash(hashOf(emptyRequest(id, defaultSettings))))
     expect(existsSync(requestPath())).toBe(false)
     // The empty folder of the flow goes too; the folder of the requests stays.
     expect(existsSync(dirname(requestPath()))).toBe(false)
-    expect(existsSync(join(root, config.work, 'requests'))).toBe(true)
+    expect(existsSync(join(root, workFolder, 'requests'))).toBe(true)
   })
 
   test('an issues file needs no If-Match', async () => {
@@ -166,7 +168,7 @@ describe('createRequestsHandler', () => {
     // The first look at the list (the address) has the screen; the look after
     // the body has not: a delete ran in between.
     let looks = 0
-    handle = createRequestsHandler({ root, screenIds: () => (looks++ === 0 ? [id] : []) })
+    handle = createRequestsHandler({ root, settings: defaultSettings, screenIds: () => (looks++ === 0 ? [id] : []) })
     const answer = await call('PUT', `/__canvas/issues/${encodeURIComponent(id)}`, { body: JSON.stringify(issues), headers: json })
     expect(answer.status).toBe(404)
     expect(existsSync(issuesPath())).toBe(false)
@@ -192,23 +194,24 @@ export default function Screen() {
   beforeEach(() => {
     handle = createRequestsHandler({
       root,
-      screenIds: () => screenNames(join(root, config.screens)).map((name) => name.slice(0, -'.tsx'.length)),
+      settings: defaultSettings,
+      screenIds: () => screenIds(root, defaultSettings),
       now: () => time,
     })
-    write('screens/onboarding/welcome.tsx', screen(`{ title: 'Welcome', width: 1440 }`, '<Button href="#/onboarding/workspace">Next</Button>'))
-    write('screens/onboarding/workspace.tsx', screen(`{ title: 'Workspace', width: 1440 }`))
+    write('src/screens/onboarding/welcome.tsx', screen(`{ title: 'Welcome', width: 1440 }`, '<Button href="#/onboarding/workspace">Next</Button>'))
+    write('src/screens/onboarding/workspace.tsx', screen(`{ title: 'Workspace', width: 1440 }`))
     write(
-      'screens/onboarding/workspace-error.tsx',
-      screen(`{ title: 'Workspace, error', width: 1440, stateOf: 'onboarding/workspace' }`),
+      'src/screens/onboarding/workspace-dense.tsx',
+      screen(`{ title: 'Workspace, dense', width: 1440, optionOf: 'onboarding/workspace' }`),
     )
-    write('screens/onboarding/flow.json', `${JSON.stringify({ order: ['workspace', 'welcome'] }, null, 2)}\n`)
+    write('src/screens/onboarding/flow.json', `${JSON.stringify({ order: ['workspace', 'welcome'] }, null, 2)}\n`)
     write(
       '.canvas/requests/onboarding/workspace.json',
       formatRequest({
         ...request,
         screen: 'onboarding/workspace',
-        file: 'screens/onboarding/workspace.tsx',
-        edits: request.edits.map((edit) => ({ ...edit, target: { ...edit.target!, file: 'screens/onboarding/workspace.tsx' } })),
+        file: 'src/screens/onboarding/workspace.tsx',
+        edits: request.edits.map((edit) => ({ ...edit, target: { ...edit.target!, file: 'src/screens/onboarding/workspace.tsx' } })),
       }),
     )
   })
@@ -228,56 +231,56 @@ export default function Screen() {
         screens: [],
         linkedBy: [],
         moves: [],
-        writes: ['screens/onboarding/flow.json'],
+        writes: ['src/screens/onboarding/flow.json'],
         removes: [],
       },
     })
-    expect(JSON.parse(read('screens/onboarding/flow.json'))).toEqual({ order: ['welcome', 'workspace'] })
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['welcome', 'workspace'] })
   })
 
-  test('an action takes the widths of the project: a screen of a width that they do not have is a file with an error', async () => {
-    write('screens/onboarding/wide.tsx', screen(`{ title: 'Wide', width: 1280 }`))
+  test('an action takes the widths of the settings: a screen of a width that they do not have is a file with an error', async () => {
+    write('src/screens/onboarding/wide.tsx', screen(`{ title: 'Wide', width: 1280 }`))
     const refused = await post({ action: 'title', screen: 'onboarding/wide', title: 'Wider' })
     expect(refused.status).toBe(409)
     handle = createRequestsHandler({
       root,
-      widths: [1440, 1280],
-      screenIds: () => screenNames(join(root, config.screens)).map((name) => name.slice(0, -'.tsx'.length)),
+      settings: { ...defaultSettings, widths: [1440, 1280] },
+      screenIds: () => screenIds(root, defaultSettings),
     })
     const answer = await post({ action: 'title', screen: 'onboarding/wide', title: 'Wider' })
     expect(answer.status).toBe(200)
-    expect(read('screens/onboarding/wide.tsx')).toContain(`title: 'Wider'`)
+    expect(read('src/screens/onboarding/wide.tsx')).toContain(`title: 'Wider'`)
   })
 
   test('a new title replaces the literal', async () => {
     const answer = await post({ action: 'title', screen: 'onboarding/welcome', title: "Hello, it's me" })
     expect(answer.status).toBe(200)
-    expect(read('screens/onboarding/welcome.tsx')).toContain(`title: 'Hello, it\\'s me'`)
+    expect(read('src/screens/onboarding/welcome.tsx')).toContain(`title: 'Hello, it\\'s me'`)
   })
 
-  test('a rename moves the screen, its state and its request file, and changes the links', async () => {
+  test('a rename moves the screen, its option and its request file, and changes the links', async () => {
     const answer = await post({ action: 'rename', screen: 'onboarding/workspace', flow: 'onboarding', name: 'team' })
     expect(answer.status).toBe(200)
     const result = answerOf(answer)
     expect(result.applied && result.plan.screens).toEqual([
       { from: 'onboarding/workspace', to: 'onboarding/team' },
-      { from: 'onboarding/workspace-error', to: 'onboarding/team-error' },
+      { from: 'onboarding/workspace-dense', to: 'onboarding/team-dense' },
     ])
-    expect(existsSync(join(root, 'screens/onboarding/workspace.tsx'))).toBe(false)
-    expect(read('screens/onboarding/team-error.tsx')).toContain(`stateOf: 'onboarding/team'`)
-    expect(read('screens/onboarding/welcome.tsx')).toContain('href="#/onboarding/team"')
+    expect(existsSync(join(root, 'src/screens/onboarding/workspace.tsx'))).toBe(false)
+    expect(read('src/screens/onboarding/team-dense.tsx')).toContain(`optionOf: 'onboarding/team'`)
+    expect(read('src/screens/onboarding/welcome.tsx')).toContain('href="#/onboarding/team"')
     expect(JSON.parse(read('.canvas/requests/onboarding/team.json'))).toMatchObject({
       screen: 'onboarding/team',
-      file: 'screens/onboarding/team.tsx',
+      file: 'src/screens/onboarding/team.tsx',
     })
-    expect(JSON.parse(read('screens/onboarding/flow.json'))).toEqual({ order: ['team', 'welcome'] })
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['team', 'welcome'] })
   })
 
   test('a rename to an id that exists is 409 with the refusal, and changes nothing', async () => {
     const answer = await post({ action: 'rename', screen: 'onboarding/workspace', flow: 'onboarding', name: 'welcome' })
     expect(answer.status).toBe(409)
     expect(answerOf(answer)).toEqual({ applied: false, refusals: ["a screen with the id 'onboarding/welcome' exists"] })
-    expect(existsSync(join(root, 'screens/onboarding/workspace.tsx'))).toBe(true)
+    expect(existsSync(join(root, 'src/screens/onboarding/workspace.tsx'))).toBe(true)
   })
 
   test('a delete moves the screens into the trash and names the screens that link to it; the trash lists it; a restore puts it back', async () => {
@@ -287,9 +290,9 @@ export default function Screen() {
     expect(result.applied && result.plan.linkedBy).toEqual(['onboarding/welcome'])
     expect(result.applied && result.plan.screens).toEqual([
       { from: 'onboarding/workspace', to: null },
-      { from: 'onboarding/workspace-error', to: null },
+      { from: 'onboarding/workspace-dense', to: null },
     ])
-    expect(existsSync(join(root, 'screens/onboarding/workspace.tsx'))).toBe(false)
+    expect(existsSync(join(root, 'src/screens/onboarding/workspace.tsx'))).toBe(false)
     expect(existsSync(join(root, '.canvas/requests/onboarding/workspace.json'))).toBe(false)
 
     const trash = await call('GET', '/__canvas/trash')
@@ -300,9 +303,9 @@ export default function Screen() {
         folder: '20261123-101500-onboarding-workspace',
         screen: 'onboarding/workspace',
         files: [
-          'screens/onboarding/workspace.tsx',
+          'src/screens/onboarding/workspace.tsx',
           '.canvas/requests/onboarding/workspace.json',
-          'screens/onboarding/workspace-error.tsx',
+          'src/screens/onboarding/workspace-dense.tsx',
         ],
         time: time.toISOString(),
       },
@@ -312,12 +315,23 @@ export default function Screen() {
     expect(restored.status).toBe(200)
     expect(answerOf(restored)).toMatchObject({
       applied: true,
-      plan: { screens: [{ from: null, to: 'onboarding/workspace' }, { from: null, to: 'onboarding/workspace-error' }] },
+      plan: { screens: [{ from: null, to: 'onboarding/workspace' }, { from: null, to: 'onboarding/workspace-dense' }] },
     })
-    expect(existsSync(join(root, 'screens/onboarding/workspace.tsx'))).toBe(true)
-    expect(JSON.parse(read('screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'] })
+    expect(existsSync(join(root, 'src/screens/onboarding/workspace.tsx'))).toBe(true)
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'] })
     expect(readdirSync(join(root, '.canvas/trash'))).toEqual([])
     expect(JSON.parse((await call('GET', '/__canvas/trash')).body)).toEqual({ items: [] })
+  })
+
+  test('a pin writes the frame into flow.json, and an unpin takes it out', async () => {
+    const pin = { state: { invites: 'empty' }, width: 390 }
+    const pinned = await post({ action: 'pin', screen: 'onboarding/workspace', ...pin })
+    expect(pinned.status).toBe(200)
+    expect(answerOf(pinned)).toMatchObject({ applied: true, plan: { action: 'pin', writes: ['src/screens/onboarding/flow.json'] } })
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'], pinned: { workspace: [pin] } })
+    expect((await post({ action: 'unpin', screen: 'onboarding/workspace', ...pin })).status).toBe(200)
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'] })
+    expect((await post({ action: 'pin', screen: 'onboarding/workspace', state: { a: 1 }, width: 390 })).status).toBe(400)
   })
 
   test('a restore of a folder that the trash does not have is 409', async () => {
@@ -330,7 +344,7 @@ export default function Screen() {
     const other = { origin: 'https://other.example' }
     expect((await post({ action: 'delete', screen: 'onboarding/workspace' }, other)).status).toBe(403)
     expect((await call('GET', '/__canvas/trash', { headers: other })).status).toBe(403)
-    expect(existsSync(join(root, 'screens/onboarding/workspace.tsx'))).toBe(true)
+    expect(existsSync(join(root, 'src/screens/onboarding/workspace.tsx'))).toBe(true)
   })
 
   test('an unknown screen is 404, also for a screen in the trash', async () => {
@@ -339,30 +353,30 @@ export default function Screen() {
     expect((await post({ action: 'title', screen: 'onboarding/workspace', title: 'Back' })).status).toBe(404)
   })
 
-  test('a body that is not an action is 400; a different content type is 415; a different method is 404', async () => {
+  test('a body that is not an action is 400; a different content type is 415; a different method goes to the next middleware', async () => {
     expect((await post({ action: 'move', screen: 'onboarding/welcome' })).status).toBe(400)
     expect((await post({ action: 'reorder', screen: 'onboarding/welcome', to: -1 })).status).toBe(400)
     expect((await post({ action: 'title', screen: 'onboarding/welcome' })).status).toBe(400)
     expect((await call('POST', '/__canvas/screens', { body: '{}' })).status).toBe(415)
-    expect((await call('GET', '/__canvas/screens')).status).toBe(404)
-    expect((await call('POST', '/__canvas/trash', { body: '{}', headers: json })).status).toBe(404)
+    expect((await call('GET', '/__canvas/screens')).next).toBe(true)
+    expect((await call('POST', '/__canvas/trash', { body: '{}', headers: json })).next).toBe(true)
   })
 
   test('a body over the limit is 413, and changes nothing', async () => {
     const big = { ...json, 'content-length': String(bodyLimit + 1) }
     expect((await post({ action: 'reorder', screen: 'onboarding/welcome', to: 0 }, big)).status).toBe(413)
     expect((await call('POST', '/__canvas/screens', { body: Buffer.alloc(bodyLimit + 1, 32), headers: json })).status).toBe(413)
-    expect(JSON.parse(read('screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'] })
+    expect(JSON.parse(read('src/screens/onboarding/flow.json'))).toEqual({ order: ['workspace', 'welcome'] })
   })
 
   test('a step of the action that fails is 500, and the files are as before', async () => {
     // A folder where the action writes flow.json: the write fails.
-    rmSync(join(root, 'screens/onboarding/flow.json'))
-    mkdirSync(join(root, 'screens/onboarding/flow.json'))
+    rmSync(join(root, 'src/screens/onboarding/flow.json'))
+    mkdirSync(join(root, 'src/screens/onboarding/flow.json'))
     const answer = await post({ action: 'reorder', screen: 'onboarding/welcome', to: 0 })
     expect(answer.status).toBe(500)
     expect(answer.body).toContain('the action failed')
-    expect(statSync(join(root, 'screens/onboarding/flow.json')).isDirectory()).toBe(true)
+    expect(statSync(join(root, 'src/screens/onboarding/flow.json')).isDirectory()).toBe(true)
     expect(readdirSync(join(root, '.canvas/tmp'))).toEqual([])
   })
 })

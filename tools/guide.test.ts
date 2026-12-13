@@ -2,10 +2,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { config } from '../canvas.config.ts'
-import { agentSentence, guidePath } from '../src/editor/requests/agent-sentence.ts'
+import { agentSentence, toolGuidePath } from '../src/editor/requests/agent-sentence.ts'
 import { partMarker } from './part.ts'
-import { contextFile, handoffDocument, handoffFolder, sourcesFolder } from './project.ts'
+import { contextFile, handoffDocument, handoffFolder, sourcesFolder, workFolder } from './project.ts'
 
 // The guide for the agent: the short `AGENTS.md`, the references in `guide/`
 // and the skills in `guide/skills/`. An agent follows a relative link from one
@@ -104,18 +103,18 @@ describe('the guide', () => {
   })
 
   // The fixed sentence names only the guide; the guide names the folder of the
-  // request files in the work folder of the config.
+  // request files in the work folder.
   test('the row of the requests in AGENTS.md has the fixed sentence', () => {
     const row = tableRows(read(agents), 'What to read').find((line) => line.includes('**Requests:**'))
-    expect(row).toContain(agentSentence(guidePath))
+    expect(row).toContain(agentSentence(toolGuidePath))
   })
 
   test.each(['guide/requests.md', 'guide/skills/canvas-apply/SKILL.md'])('%s names the folder of the request files', (name) => {
-    expect(read(join(root, name))).toContain(`${config.work}/requests/<screen id>.json`)
+    expect(read(join(root, name))).toContain(`${workFolder}/requests/<screen id>.json`)
   })
 
   test('guide/requests.md has the fixed sentence', () => {
-    expect(read(join(root, 'guide/requests.md'))).toContain(agentSentence(guidePath))
+    expect(read(join(root, 'guide/requests.md'))).toContain(agentSentence(toolGuidePath))
   })
 
   // The agent writes the marker of the block of an option as the parser
@@ -176,7 +175,7 @@ describe('the guide', () => {
   })
 
   // The input material and the context of a project: two layers that can be
-  // missing, at the root of the host.
+  // missing, at the root of the app.
   test.each([
     ['guide/sources.md', './context.md'],
     ['guide/sources.md', './stories.md'],
@@ -329,7 +328,7 @@ describe('the guide', () => {
     ['`sources/`', 'guide/sources.md'],
     ['`context.md`', 'guide/context.md'],
     ['`handoff/<yyyymmdd>.md`', null],
-  ])('AGENTS.md has the folder row of %s, at the root of the host', (path, link) => {
+  ])('AGENTS.md has the folder row of %s, at the root of the app', (path, link) => {
     const row = tableRows(read(agents), 'The folders').find((line) => line.startsWith(`| ${path}`))
     expect(row).toBeDefined()
     const links = relativeLinks(row ?? '')
@@ -448,6 +447,20 @@ describe('the guide', () => {
 
   test('canvas-apply names the report of a kept option that changes the principle of a story', () => {
     expect(keptStory(read(join(root, 'guide/skills/canvas-apply/SKILL.md')))).toContain('leave the story file as it is')
+  })
+
+  test('no text of the guide names the structure before version 0.4.0', () => {
+    const older = ['packs/', 'pack.json', 'canvas.config', 'stateOf', 'canvas build', 'canvas dev', 'canvas preview', 'frame.html', 'site.html', 'root of the host', 'picture of one state']
+    for (const path of [join(root, 'AGENTS.md'), ...markdownFiles(join(root, 'guide'))]) {
+      const text = read(path)
+      for (const word of older) expect(text.includes(word), `${relative(root, path)}: ${word}`).toBe(false)
+    }
+  })
+
+  test('the guide writes a control as the runtime has it, and an item of a request names its state', () => {
+    expect(read(join(root, 'guide/screen-files.md'))).toContain("import { useControl } from 'canvas-editor/runtime'")
+    expect(read(join(root, 'guide/requests.md'))).toContain('- `controls`:')
+    expect(sectionOf(read(join(root, 'AGENTS.md')), 'What stays fixed')).toContain('its states as controls')
   })
 
   test('AGENTS.md names no agent and no code editor', () => {

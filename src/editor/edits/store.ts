@@ -13,8 +13,16 @@ import {
 } from './history.ts'
 import { addEdit, discard, isPlaced, replaceComment, type Item } from './model.ts'
 import { own } from '../../own.ts'
+import { framePartsOf, screenIdOf } from '../canvas/frame-id.ts'
+import { shownStateOf } from '../canvas/frame-stores.ts'
+import type { State } from '../../runtime/state.ts'
 
 // The edits of all screens, by screen id. A screen with no edits has no key.
+//
+// The canvas can show more than one frame of a screen: the edits are of the
+// screen, thus each function takes the id of a frame too (`frame-id.ts`) and
+// finds its screen. An edit that a frame gives gets the combination of that
+// frame (`controls`).
 export type Screens = Readonly<Record<string, Item[]>>
 
 export type EditsStore = {
@@ -46,7 +54,8 @@ export type EditsStore = {
   replace: (screenId: string, edits: Edit[]) => void
   // `mark` and `retarget` make no history record. They change each version,
   // because they tell a fact about the current screen file.
-  mark: (screenId: string, id: string, stale: boolean) => void
+  // `waits` false is the default: the item is decided (`edit-check.ts`).
+  mark: (screenId: string, id: string, stale: boolean, waits?: boolean) => void
   retarget: (screenId: string, id: string, line: number, column: number) => void
   subscribe: (listener: () => void) => () => void
 }
@@ -55,6 +64,12 @@ export type EditsStore = {
 export type EditChange = { screenId: string; edit: Edit; replaces?: readonly string[] }
 
 const none: Item[] = []
+
+// The edit with the combination of the frame where the user made it; as it is
+// for the default combination.
+function inState(edit: Edit, state: State): Edit {
+  return Object.keys(state).length === 0 ? edit : { ...edit, controls: state }
+}
 
 // A computed key in the literal defines an own property, also for the id
 // `__proto__`, where an assignment would set the prototype of the record.
@@ -84,10 +99,11 @@ function updateItem(list: Item[], id: string, change: (item: Item) => Item): Ite
   return changed ? next : list
 }
 
-export function createEditsStore(): EditsStore {
+// `stateOf` gives the combination of a frame.
+export function createEditsStore(stateOf: (frameId: string) => State = (frameId) => framePartsOf(frameId).state): EditsStore {
   let history: History<Screens> = startHistory({})
   const listeners = new Set<() => void>()
-  const get = (screenId: string) => own(history.present, screenId) ?? none
+  const get = (frameId: string) => own(history.present, screenIdOf(frameId)) ?? none
 
   const set = (next: History<Screens>) => {
     if (next === history) return
@@ -97,7 +113,8 @@ export function createEditsStore(): EditsStore {
 
   // A new version from a change of the list of one screen; true when the
   // list changed.
-  const change = (screenId: string, next: (list: Item[]) => Item[]): boolean => {
+  const change = (frameId: string, next: (list: Item[]) => Item[]): boolean => {
+    const screenId = screenIdOf(frameId)
     const list = get(screenId)
     const changed = next(list)
     if (changed === list) return false
@@ -106,7 +123,8 @@ export function createEditsStore(): EditsStore {
   }
 
   // A change of one item in each version, with no record.
-  const changeEverywhere = (screenId: string, id: string, item: (item: Item) => Item) => {
+  const changeEverywhere = (frameId: string, id: string, item: (item: Item) => Item) => {
+    const screenId = screenIdOf(frameId)
     const present = history.present
     const next = mapHistory(history, (screens) => {
       const list = own(screens, screenId)
@@ -121,9 +139,10 @@ export function createEditsStore(): EditsStore {
 
   const applyAll = (changes: readonly EditChange[]): boolean => {
     let next = history.present
-    for (const { screenId, edit, replaces = [] } of changes) {
+    for (const { screenId: frameId, edit, replaces = [] } of changes) {
+      const screenId = screenIdOf(frameId)
       const list = own(next, screenId) ?? none
-      const changed = addEdit(replaces.reduce(discard, list), edit)
+      const changed = addEdit(replaces.reduce(discard, list), inState(edit, stateOf(frameId)))
       if (changed !== list) next = withScreen(next, screenId, changed)
     }
     if (next === history.present) return false
@@ -146,14 +165,15 @@ export function createEditsStore(): EditsStore {
     },
     undo: () => set(undo(history)),
     redo: () => set(redo(history)),
-    replace: (screenId, edits) => {
+    replace: (frameId, edits) => {
+      const screenId = screenIdOf(frameId)
       const list = edits.map((edit) => ({ edit }))
       set(dropRepeats(mapHistory(history, (screens) => withScreen(screens, screenId, list)), sameScreens))
     },
-    mark: (screenId, id, stale) =>
+    mark: (screenId, id, stale, waits = false) =>
       changeEverywhere(screenId, id, (item) => {
-        if ((item.stale === true) === stale) return item
-        return stale ? { ...item, stale: true } : { edit: item.edit }
+        if ((item.stale === true) === stale && (item.waits === true) === waits) return item
+        return { edit: item.edit, ...(stale && { stale }), ...(waits && { waits }) }
       }),
     retarget: (screenId, id, line, column) =>
       changeEverywhere(screenId, id, (item) => {
@@ -168,8 +188,9 @@ export function createEditsStore(): EditsStore {
   }
 }
 
-// The edits of the editor.
-export const edits = createEditsStore()
+// The edits of the editor. The address of the view of one frame can
+// name a control that its screen does not have there: the edit leaves it out.
+export const edits = createEditsStore(shownStateOf)
 
 export function useEditScreens(): Screens {
   return useSyncExternalStore(edits.subscribe, edits.screens, edits.screens)

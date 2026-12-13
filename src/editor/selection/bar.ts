@@ -28,7 +28,7 @@ export function barPlace(selection: Rect, bar: Size, canvas: Size, gap: number, 
 export type BarAction = 'comment' | 'options' | 'remove'
 
 // The reason why an element with no place in the code takes no edit.
-export const noSite = 'The element has no place in the screen file.'
+export const noSite = 'The element has no place in the code.'
 
 // True when the selected element is inside an own component of the project:
 // its place in the code (`siteFile`) is not in the file of the screen. False
@@ -39,20 +39,20 @@ export function inOwnComponent(siteFile: string | null, screenFile: string | nul
 
 // The actions of the bar, and the reason why they are off, or null when they
 // work: each action of the bar is on or off for the same reason, the arrows
-// of the move too. `option`: the screen is an option, thus it has no "Ask for
-// options" (an option has no options). `block`: the reason why the screen
+// of the move too. `options`: the screen can have options (`takesOptions`);
+// an element of a different one has no "Ask for options". `block`: the reason why the screen
 // takes no edit with a target (an open `keep`, see `editBlock`). `site`: the
 // element has a place in the code; with none, it takes no edit. Which arrow
 // of the move is on is `arrowNext` of `move.ts`, with `off`.
 // `inComponent`: the element is inside an own component of the project: an
 // option is a copy of the screen file, and that element is not in it, thus
 // it has no "Ask for options" (the component on the screen has it).
-export function barActions(state: { option: boolean; block: string | null; site: boolean; inComponent: boolean }): {
+export function barActions(state: { options: boolean; block: string | null; site: boolean; inComponent: boolean }): {
   actions: BarAction[]
   off: string | null
 } {
   return {
-    actions: state.option || state.inComponent ? ['comment', 'remove'] : ['comment', 'options', 'remove'],
+    actions: !state.options || state.inComponent ? ['comment', 'remove'] : ['comment', 'options', 'remove'],
     off: state.site ? state.block : noSite,
   }
 }
@@ -60,6 +60,7 @@ export function barActions(state: { option: boolean; block: string | null; site:
 // The reason why a group has no "Ask for options".
 export const noGroupOptions = {
   option: 'One of the elements is on an option screen, and an option has no options.',
+  route: 'The screens of an app with its own router have no options.',
   inComponent: 'One of the elements is inside an own component, which has no options.',
 }
 
@@ -71,12 +72,13 @@ export const groupBar: readonly BarAction[] = ['comment', 'options', 'remove']
 // when it works. `block`: the reason why the group takes no edit
 // (`groupBlock`: a screen with an open `keep`, an element with no place in
 // the code); it turns each action off. `option`: one of the elements is on an
-// option screen; `inComponent`: one is inside an own component of the
+// option screen; `route`: one is on a screen of an app with its own router;
+// `inComponent`: one is inside an own component of the
 // project. Such an element has no "Ask for options" (`barActions`), and a
 // request for a part of the group would not be what the user sees selected,
 // thus the action is off for all and says why.
-export function groupOff(state: { block: string | null; option: boolean; inComponent: boolean }): Record<BarAction, string | null> {
-  const options = state.option ? noGroupOptions.option : state.inComponent ? noGroupOptions.inComponent : null
+export function groupOff(state: { block: string | null; option: boolean; route: boolean; inComponent: boolean }): Record<BarAction, string | null> {
+  const options = state.option ? noGroupOptions.option : state.route ? noGroupOptions.route : state.inComponent ? noGroupOptions.inComponent : null
   return { comment: state.block, options: state.block ?? options, remove: state.block }
 }
 

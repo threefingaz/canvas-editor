@@ -11,6 +11,8 @@ import {
 } from '@phosphor-icons/react'
 import { useMemo, type ReactNode } from 'react'
 import { screens } from 'virtual:canvas-screens'
+import { takesOptions } from '../../related/groups.ts'
+import { frameEntryOf } from '../canvas/frame-controls.ts'
 import { counted } from '../../words.ts'
 import { overlayStrips, type Point, type Rect, type View } from '../canvas/viewport.ts'
 import { bubble } from '../comments/bubble-store.ts'
@@ -59,8 +61,8 @@ import { useMove } from './use-move.ts'
 // (`CommentBubble.tsx`), and Ask for options the options panel of the element
 // (`OptionsPanel.tsx`).
 //
-// "Select all the same" is a button with a small menu, "On this screen" and
-// "On each screen": it selects each element with the same tag name in the
+// "Select all the same" is a button with a small menu, "In this frame" and
+// "In each frame": it selects each element with the same tag name in the
 // code as the element of the bar (`samePicks`), in the frame of the element
 // or in each frame with a document, with the element of the bar first. It is
 // no edit, thus it works also while the actions are off. The menu renders in
@@ -108,10 +110,10 @@ export function SelectionBar({ selected, rect, view, box, documents, whole }: Se
   const element = useMemo(() => elementOf(selected.node, selected.loc), [selected.node, selected.loc])
   const site = element && siteOf(element)
   const items = useScreenEdits(selected.screenId)
-  const screen = screens.find((entry) => entry.id === selected.screenId)
+  const screen = frameEntryOf(screens, selected.screenId)
   const move = useMove(selected, items, screen?.width ?? null)
   const { actions, off } = barActions({
-    option: screen?.optionOf !== undefined,
+    options: screen !== undefined && takesOptions(screen),
     block: editBlock(items),
     site: site !== null,
     inComponent: inOwnComponent(site?.file ?? null, screen?.file ?? null),
@@ -146,8 +148,8 @@ export function SelectionBar({ selected, rect, view, box, documents, whole }: Se
   }
   useBarKeys(runIfOn, moveIfOn)
 
-  // Selects each element that is the same as the element of the bar, on its
-  // screen or (`each`) on each screen, in the sequence of the screens; the
+  // Selects each element that is the same as the element of the bar, in its
+  // frame or (`each`) in each frame, in the sequence of the frames; the
   // element of the bar stays the first. A frame with no document yet, or one
   // that loads again (no window), is left out, and so is an element that the
   // crop of its frame cuts or does not show (`whole`), as for the rectangle
@@ -156,7 +158,7 @@ export function SelectionBar({ selected, rect, view, box, documents, whole }: Se
   const selectSame = (each: boolean) => {
     const like = likeOf(element)
     if (!like) return
-    const ids = each ? screens.map((entry) => entry.id) : [selected.screenId]
+    const ids = each ? [...documents.keys()] : [selected.screenId]
     const same = ids.flatMap((screenId) => {
       const frameDocument = documents.get(screenId)
       if (!frameDocument || !frameWindowOf(frameDocument)) return []
@@ -207,10 +209,10 @@ export function SelectionBar({ selected, rect, view, box, documents, whole }: Se
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-auto" data-same-menu="">
                 <DropdownMenuItem onClick={() => selectSame(false)} data-same-item="screen">
-                  On this screen
+                  In this frame
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => selectSame(true)} data-same-item="each">
-                  On each screen
+                  In each frame
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

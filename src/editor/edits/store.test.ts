@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { Change, Edit, Target } from '../../requests/format.ts'
+import { frameIdOf } from '../canvas/frame-id.ts'
 import { createEditsStore } from './store.ts'
 
 const welcome = 'onboarding/welcome'
@@ -216,6 +217,18 @@ describe('edits store', () => {
     expect(store.canRedo()).toBe(false)
   })
 
+  test('mark sets an item that waits, and the next decision clears it', () => {
+    const store = createEditsStore()
+    store.apply(welcome, edit('e1'))
+    store.mark(welcome, 'e1', false, true)
+    expect(store.get(welcome)).toEqual([{ edit: edit('e1'), waits: true }])
+    const list = store.get(welcome)
+    store.mark(welcome, 'e1', false, true)
+    expect(store.get(welcome)).toBe(list)
+    store.mark(welcome, 'e1', false)
+    expect(store.get(welcome)).toEqual([{ edit: edit('e1') }])
+  })
+
   test('mark sets and clears the stale mark with no history record', () => {
     const store = createEditsStore()
     store.apply(welcome, edit('e1'))
@@ -337,5 +350,50 @@ describe('edits store', () => {
     const list = store.get(welcome)
     store.retarget(welcome, 'c1', 20, 5)
     expect(store.get(welcome)).toBe(list)
+  })
+})
+
+describe('an edit of a frame', () => {
+  const error = { invites: 'wrong email' }
+
+  test('goes to the list of the screen, with the values of the controls of its frame', () => {
+    const store = createEditsStore()
+    store.apply(welcome, edit('e1'))
+    store.apply(frameIdOf(welcome, error), edit('e2', { kind: 'comment', text: 'Too long' }))
+    expect(Object.keys(store.screens())).toEqual([welcome])
+    expect(store.get(welcome).map((item) => item.edit.controls)).toEqual([undefined, error])
+  })
+
+  test('the values are the ones that the frame really shows', () => {
+    const store = createEditsStore(() => ({ invites: 'wrong email' }))
+    store.apply(frameIdOf(welcome, { ...error, other: 'x' }, { one: true }), edit('e1'))
+    expect(store.get(welcome)[0].edit.controls).toEqual(error)
+  })
+
+  test('each action from a frame is about the list of the screen', () => {
+    const frame = frameIdOf(welcome, error, { width: 390 })
+    const comment = (id: string, text: string): Edit => ({ id, target: null, width: 390, change: { kind: 'comment', text } })
+    const store = createEditsStore()
+    const ids = () => store.get(welcome).map((item) => item.edit.id)
+    store.replace(frame, [comment('c1', 'One'), comment('c2', 'Two'), edit('e1')])
+    expect(Object.keys(store.screens())).toEqual([welcome])
+    store.changeComment(frame, 'c1', 'Uno')
+    expect(store.get(frame)[0].edit.change).toEqual({ kind: 'comment', text: 'Uno' })
+    store.mark(frame, 'e1', true)
+    expect(store.get(welcome)[2].stale).toBe(true)
+    store.retarget(frame, 'e1', 99, 3)
+    expect(store.get(welcome)[2].edit.target).toMatchObject({ line: 99, column: 3 })
+    store.discard(frame, 'c2')
+    expect(ids()).toEqual(['c1', 'e1'])
+    store.undo()
+    expect(ids()).toEqual(['c1', 'c2', 'e1'])
+    store.replace(frame, [])
+    expect(store.screens()).toEqual({})
+  })
+
+  test('a pinned width adds no values', () => {
+    const store = createEditsStore()
+    store.apply(frameIdOf(welcome, {}, { width: 390 }), edit('e1'))
+    expect(store.get(welcome)[0].edit).toEqual(edit('e1'))
   })
 })

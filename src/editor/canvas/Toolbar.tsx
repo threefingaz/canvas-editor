@@ -2,12 +2,15 @@ import {
   ArrowUUpLeftIcon,
   ArrowUUpRightIcon,
   BoundingBoxIcon,
+  BrowserIcon,
+  CornersOutIcon,
   FlowArrowIcon,
   FrameCornersIcon,
   MinusIcon,
   MoonIcon,
   PlayIcon,
   PlusIcon,
+  SquaresFourIcon,
   SunIcon,
   WarningCircleIcon,
 } from '@phosphor-icons/react'
@@ -17,9 +20,14 @@ import { useFileErrors } from '../requests/file-errors.ts'
 import { RequestsButton } from '../requests/RequestsButton.tsx'
 import { Button, PanelIconButton, PanelSurface, Separator, Toggle, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
 import type { EditorTheme } from '../theme.ts'
+import type { Control } from '../../runtime/controls.ts'
+import type { State } from '../../runtime/state.ts'
+import { ControlSelect } from './ControlSelect.tsx'
 import { maxScale, minScale } from './viewport.ts'
 
-// The floating bar at the bottom center of the canvas: the Preview switch
+// The floating bar at the bottom center of the canvas: the way back to the
+// prototype, the switch between the canvas and the view of one frame (with the
+// switchers of its controls, and no zoom), the Preview switch
 // (`operate.ts`), which says next to it that Preview is on, undo and redo of
 // the edits of all screens, the buttons that give the sentence to the agent
 // with the count of the changes as a badge (`RequestsButton.tsx`: "Copy for
@@ -45,7 +53,20 @@ type ToolbarProps = {
   onToggleLinks: () => void
   theme: EditorTheme
   onToggleTheme: () => void
+  // The view of one frame.
+  one: boolean
+  onShowCanvas: () => void
+  onShowOne: () => void
+  // The address of the app at the place of the editor.
+  prototype: string
+  // The controls of the one frame and their values.
+  controls: readonly Control[] | undefined
+  state: State | undefined
+  onState: (state: State) => void
 }
+
+const noControls: readonly Control[] = []
+const noState: State = {}
 
 // Memoized: a pan of the canvas does not render the toolbar; a zoom does
 // (`scale`).
@@ -65,6 +86,13 @@ function ToolbarView({
   onToggleLinks,
   theme,
   onToggleTheme,
+  one,
+  onShowCanvas,
+  onShowOne,
+  prototype,
+  controls = noControls,
+  state = noState,
+  onState,
 }: ToolbarProps) {
   const canUndo = useCanUndo()
   const canRedo = useCanRedo()
@@ -73,7 +101,40 @@ function ToolbarView({
     <PanelSurface
       className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-xl p-1 shadow-lg"
       data-toolbar=""
+      data-view={one ? 'one' : 'all'}
     >
+      <Button
+        className="gap-1.5"
+        data-open-prototype=""
+        nativeButton={false}
+        render={<a href={prototype} title="Back to the prototype, at this screen and state" />}
+        variant="ghost"
+      >
+        <BrowserIcon />
+        Prototype
+      </Button>
+      <Button
+        className="gap-1.5"
+        data-view-switch=""
+        onClick={one ? onShowCanvas : onShowOne}
+        title={one ? 'All screens and their states on the canvas' : 'One screen at its own width, as large as the window allows'}
+        type="button"
+        variant="ghost"
+      >
+        {one ? <SquaresFourIcon /> : <CornersOutIcon />}
+        {one ? 'Canvas' : 'One screen'}
+      </Button>
+      <Separator className="mx-1 h-4 data-vertical:self-center" orientation="vertical" />
+      {one && !operate && controls.length > 0 && (
+        <>
+          <span className="flex items-center gap-2 px-1" data-toolbar-controls="">
+            {controls.map((control) => (
+              <ControlSelect key={control.name} control={control} state={state} onChange={onState} />
+            ))}
+          </span>
+          <Separator className="mx-1 h-4 data-vertical:self-center" orientation="vertical" />
+        </>
+      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -91,7 +152,7 @@ function ToolbarView({
         <TooltipContent className="max-w-80" side="top">
           {operate
             ? 'Turn Preview off to select and edit elements'
-            : 'Turn Preview on: a click on a link goes to the frame of its screen'}
+            : 'Turn Preview on: the app works, with its links, fields and buttons'}
         </TooltipContent>
       </Tooltip>
       {operate && (
@@ -123,40 +184,44 @@ function ToolbarView({
           <BoundingBoxIcon weight={markers ? 'bold' : 'regular'} />
         </PanelIconButton>
       </span>
-      <span data-links-switch={links ? 'on' : 'off'}>
-        <PanelIconButton
-          className={links ? 'text-[color:var(--accent)]' : undefined}
-          label={links ? 'Hide links between screens' : 'Show links between screens'}
-          onClick={onToggleLinks}
-        >
-          <FlowArrowIcon weight={links ? 'bold' : 'regular'} />
-        </PanelIconButton>
-      </span>
-      <PanelIconButton label="Zoom out" disabled={scale <= minScale} onClick={onZoomOut}>
-        <MinusIcon />
-      </PanelIconButton>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              aria-label="Zoom to 100%"
-              className="w-14 tabular-nums"
-              onClick={onZoomReset}
-              type="button"
-              variant="ghost"
-            />
-          }
-        >
-          {Math.round(scale * 100)}%
-        </TooltipTrigger>
-        <TooltipContent side="top">Zoom to 100% (Shift+0)</TooltipContent>
-      </Tooltip>
-      <PanelIconButton label="Zoom in" disabled={scale >= maxScale} onClick={onZoomIn}>
-        <PlusIcon />
-      </PanelIconButton>
-      <PanelIconButton label="Fit all frames (Shift+1)" onClick={onFitAll}>
-        <FrameCornersIcon />
-      </PanelIconButton>
+      {!one && (
+        <>
+          <span data-links-switch={links ? 'on' : 'off'}>
+            <PanelIconButton
+              className={links ? 'text-[color:var(--accent)]' : undefined}
+              label={links ? 'Hide links between screens' : 'Show links between screens'}
+              onClick={onToggleLinks}
+            >
+              <FlowArrowIcon weight={links ? 'bold' : 'regular'} />
+            </PanelIconButton>
+          </span>
+          <PanelIconButton label="Zoom out" disabled={scale <= minScale} onClick={onZoomOut}>
+            <MinusIcon />
+          </PanelIconButton>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="Zoom to 100%"
+                  className="w-14 tabular-nums"
+                  onClick={onZoomReset}
+                  type="button"
+                  variant="ghost"
+                />
+              }
+            >
+              {Math.round(scale * 100)}%
+            </TooltipTrigger>
+            <TooltipContent side="top">Zoom to 100% (Shift+0)</TooltipContent>
+          </Tooltip>
+          <PanelIconButton label="Zoom in" disabled={scale >= maxScale} onClick={onZoomIn}>
+            <PlusIcon />
+          </PanelIconButton>
+          <PanelIconButton label="Fit all frames (Shift+1)" onClick={onFitAll}>
+            <FrameCornersIcon />
+          </PanelIconButton>
+        </>
+      )}
       <Separator className="mx-1 h-4 data-vertical:self-center" orientation="vertical" />
       <PanelIconButton label={theme === 'dark' ? 'Light theme' : 'Dark theme'} onClick={onToggleTheme}>
         {theme === 'dark' ? <SunIcon /> : <MoonIcon />}

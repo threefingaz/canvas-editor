@@ -105,9 +105,9 @@ describe('the way', () => {
     expect(await agentWay(() => Promise.reject(new TypeError('Failed to fetch')))).toEqual(clipboardWay)
   })
 
-  test('the idle label names the preset, or the command of the config', () => {
+  test('the idle label names the preset, or the command of the options', () => {
     expect(sendLabel(idle, 'idle', sentence, 'vscode')).toBe('Open the chat of the agent with the sentence for the agent, by the preset vscode')
-    expect(sendLabel(idle, 'idle', sentence)).toBe('Open the chat of the agent with the sentence for the agent, by the command of canvas.config.ts')
+    expect(sendLabel(idle, 'idle', sentence)).toBe('Open the chat of the agent with the sentence for the agent, by the command of the option `agent`')
   })
 
   test('the texts of the one button of the clipboard', () => {

@@ -45,7 +45,7 @@ The same information can be a sentence, a table, a chart, a larger visualisation
 - **A motion of a process says little about its result.** To compare results, find a still picture that shows the property that matters.
 - **Let the person change the parameters** of the thing that is explained (the place of a light, the shape of an object) and see the result at once, with a short text at each example.
 - **A video is a poor answer to a question.** A person who asks how to do one thing needs one picture and one line, not three minutes of a talk. Use a video only when the motion itself is the content.
-- On a screen that is a picture of one state, draw the row of steps and name the behavior in your report.
+- With no motion built, show the row of steps and name the motion in your report.
 
 ## The medium
 

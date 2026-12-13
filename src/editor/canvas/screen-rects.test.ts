@@ -65,8 +65,9 @@ function screen() {
 function frameDocument(nodes: Element[], options: { rendered?: boolean; window?: boolean } = {}): MeasureDocument {
   return {
     elementFromPoint: () => null,
-    body: { getElementsByTagName: () => nodes },
-    getElementById: () => ({ hasChildNodes: () => options.rendered ?? true }),
+    documentElement: { hasAttribute: () => false },
+    // Before the app mounts, the page has no node of it.
+    body: { getElementsByTagName: () => (options.rendered === false ? [] : nodes) },
     defaultView: options.window === false ? null : {},
   }
 }

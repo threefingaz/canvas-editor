@@ -97,10 +97,10 @@ export function isHostTag(tag: string): boolean {
   return !tag.includes('.') && (/^[a-z]/.test(tag) || tag.includes('-') || tag.includes(':'))
 }
 
-// The sources of the library (`sources` of the manifest of the pack,
-// `librarySources` in `pack.ts`): the npm packages, and the folders of code
-// of the host, relative to the project root with `/` between the parts
-// (`../src/ui`).
+// The sources of the library (the option `library` of the plugin,
+// `librarySources` in `library-info.ts`): the npm packages, and the folders of
+// code of the app, relative to its root with `/` between the parts
+// (`src/ui`).
 export type LibrarySources = { packages: readonly string[]; folders: readonly string[] }
 
 // True when the module of an import is a source of the library: a package of
@@ -116,10 +116,10 @@ export function isLibrarySource(source: string, file: string, library: LibrarySo
   if (library.packages.some((name) => source === name || source.startsWith(`${name}/`))) return true
   if (!source.startsWith('./') && !source.startsWith('../')) return false
   const path = posix.normalize(posix.join(posix.dirname(file.replaceAll('\\', '/')), source))
-  // Both paths are relative to the project root. The path is in a folder
+  // Both paths are relative to the root of the app. The path is in a folder
   // when the parts of the folder start it and the next part does not go up:
-  // `..` as a folder (the host root above the project) takes `../src/x`, not
-  // `../../other/x`; `.` takes each path in the project. A folder that stays
+  // `..` as a folder (the one above the app) takes `../src/x`, not
+  // `../../other/x`; `.` takes each path in the app. A folder that stays
   // absolute (on a different drive of Windows) has no relative import.
   const own = pathParts(path)
   return library.folders.some((folder) => {

@@ -117,7 +117,7 @@ describe('screenFacts', () => {
     expect(facts.raw.map((raw) => raw.text)).toEqual(['1px solid currentColor'])
   })
 
-  it('finds a number that stands for pixels where the pack names the keys of its scales', () => {
+  it('finds a number that stands for pixels where the app names the keys of its scales', () => {
     const code = `const a = <Box padding={3} sx={{ p: 2, fontSize: 14, borderRadius: 1, gap: 4, marginTop: -8, lineHeight: 1.5, width: 320, mb: 0 }} />`
     const scale = new Set(['padding', 'gap', 'borderRadius'])
     const facts = screenFacts(code, 'screens/a.tsx', null, scale)
@@ -129,20 +129,27 @@ describe('screenFacts', () => {
     expect(screenFacts('const a = <Box sx={{ marginTop: 8 }} />', 'screens/a.tsx', null).sets).toEqual([])
   })
 
-  it('finds what a picture of one state must not have', () => {
+  it('finds the class names, the imports of the app and of the tool, and a placeholder text', () => {
     const code = `import { useState } from 'react'
 import { Shared } from './shared.tsx'
 import { rows } from './rows'
-import { config } from '../../canvas.config.ts'
+import { tokens } from 'canvas-editor/tokens'
 export default function S() {
   const [open] = useState(false)
   return <Box className="p-4" onClick={() => {}}>Lorem ipsum dolor</Box>
 }`
-    const facts = screenFacts(code, 'screens/a/s.tsx', null)
-    expect(facts.behavior.map((item) => `${item.line} ${item.text}`)).toEqual(['6 the hook `useState`', '7 Box: the handler `onClick`'])
+    const facts = screenFacts(code, 'src/screens/a/s.tsx', null)
     expect(facts.classNames).toEqual([{ line: 7, column: 10, tag: 'Box' }])
-    expect(facts.imports.map((item) => item.source)).toEqual(['./shared.tsx', './rows', '../../canvas.config.ts'])
+    expect(facts.imports.map((item) => item.source)).toEqual(['./shared.tsx', './rows', 'canvas-editor/tokens'])
     expect(facts.placeholders).toEqual([{ line: 7, column: 50 }])
+  })
+
+  it('finds each call of useControl of the runtime, also with a different name, and no function of the same name', () => {
+    const body = `\nexport default function S() {\n  const a = useControl('a', ['x', 'y'])\n  const b = control('b', ['x', 'y'])\n  return <p>{a}{b}</p>\n}`
+    const controls = (line: string) => screenFacts(line + body, 'src/screens/a/s.tsx', null).controls
+    expect(controls("import { useControl } from 'canvas-editor/runtime'")).toEqual([{ line: 3, column: 13 }])
+    expect(controls("import { useControl as control } from 'canvas-editor/runtime'")).toEqual([{ line: 4, column: 13 }])
+    expect(controls("import { useControl } from './controls.ts'")).toEqual([])
   })
 
   it('takes a re-export and an `import()` of a text as imports too', () => {
@@ -175,11 +182,6 @@ export default function S() {
     const facts = screenFacts('const a = <Box sx={{ [fontSize]: 14 }} />', 'screens/a.tsx', null, new Set(['padding']))
     expect(facts.raw).toEqual([])
     expect(facts.sets).toEqual([])
-  })
-
-  it('takes a handler with an expression and a hook of React only', () => {
-    const code = 'const a = () => { user.useThing(); React[useKey](); React.useMemo(() => 1, []); return <Switch onColor="green" onChange={go} /> }'
-    expect(screenFacts(code, 'screens/a.tsx', null).behavior.map((item) => item.text)).toEqual(['the hook `useMemo`', 'Switch: the handler `onChange`'])
   })
 
   it('does not mark a computed label of an attribute', () => {

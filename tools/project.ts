@@ -1,34 +1,37 @@
-// The project root and the host root.
+// The project: the root of a Vite app of the user, and the folder of the tool.
 //
-// The tool and its content can be two folders. The project is the folder of
-// the content: `screens/`, `packs/`, `tokens.json`, `.canvas/`, and its own
-// `canvas.config.ts` and `AGENTS.md`. The root of Vite stays the folder of the
-// tool. In standalone (this repository, a clone of the clean tool) the project
-// is the folder of the tool.
+// The agent works in the root of the app. It has the config of Vite with the
+// plugin of the tool, the screens, the copy of the guide (`canvas/`), the work
+// files (`.canvas/`) and the optional layers (`stories/`, `openspec/`,
+// `sources/`, `context.md`, `handoff/`). The folder of the tool is no project:
+// only `canvas agents` (its own stubs) and `canvas export` work on it.
 //
-// The host is the folder where the agent works: the repository of an ongoing
-// project that has the canvas project in a sub folder (`canvas/`). In
-// standalone it is the project.
-//
-// `projectRoot` and `hostRoot` are pure: they take the environment, the
-// current folder and a test for a path as arguments. `currentProject` calls
-// the first with the values of this process.
+// `projectRoot` is pure: it takes the environment, the current folder and a
+// test for a path as arguments. `currentProject` calls it with the values of
+// this process.
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // The variable of the project folder. The command (`tools/cli.ts`) sets it to
-// the folder that it found, thus the Vite config, each script and each child
-// process (the token script of the dev server) read the same project.
+// the folder that it found, thus each script and each child process read the
+// same project.
 export const projectVariable = 'CANVAS_PROJECT'
 
-// The config file of a project, and the sub folder of a host that has the
-// project in it.
-export const projectConfigName = 'canvas.config.ts'
-export const hostProjectFolder = 'canvas'
+// The folder in an app that has the copy of the guide and the guidance of its
+// library.
+export const guideHome = 'canvas'
 
-// The guide of a project: the file that the fixed sentence names.
+// The work folder of the tool in the root of an app, which Git ignores: the
+// requests, the issues, the trash, the token file and the caches.
+export const workFolder = '.canvas'
+
+// The token file, which the dev server writes from the token entry of the
+// library (`tokens-plugin.ts`).
+export const tokensFile = `${workFolder}/tokens.json`
+
+// The entry of the guide: the file that the fixed sentence names.
 export const guideName = 'AGENTS.md'
 
 // The folder of the stories in the project.
@@ -37,16 +40,16 @@ export const storiesFolder = 'stories'
 // The folder in the project of what a restart moved away (`restart.ts`).
 export const archiveFolder = 'archive'
 
-// The folder of OpenSpec in the host root.
+// The folder of OpenSpec in the project.
 export const openspecFolder = 'openspec'
 
-// The folder of the input material in the host root (`guide/sources.md`).
+// The folder of the input material in the project (`guide/sources.md`).
 export const sourcesFolder = 'sources'
 
-// The file of the context of the project in the host root (`guide/context.md`).
+// The file of the context in the project (`guide/context.md`).
 export const contextFile = 'context.md'
 
-// The folder of the handoff documents in the host root.
+// The folder of the handoff documents in the project.
 export const handoffFolder = 'handoff'
 
 // A handoff document (the skill `canvas-handoff`): `<yyyymmdd>.md`, or
@@ -62,11 +65,11 @@ export function handoffDocument(name: string): { day: number; number: number } |
   return { day: year * 10000 + month * 100 + date, number: Number(match[4] ?? 1) }
 }
 
-// The line of the `.gitignore` of a host that keeps the input material out of
+// The line of the `.gitignore` of an app that keeps the input material out of
 // Git. The `/` at its start leaves a `src/sources/` of the application alone.
 export const sourcesIgnoreLine = `/${sourcesFolder}/`
 
-// A line of a `.gitignore` about the folder in the host root, in each spelling
+// A line of a `.gitignore` about the folder in the root, in each spelling
 // (`sources`, `**/sources/`, `/sources/*`). With `!` the user tracks it.
 const sourcesPattern = new RegExp(`^(!?)(?:/|\\*\\*/)?${sourcesFolder}(/\\*{0,2})?$`)
 
@@ -82,7 +85,7 @@ function sourcesLineOf(line: string): SourcesLine | null {
 }
 
 // What a `.gitignore` text (null for no file) says about the folder in the
-// host root: `ignored`, `tracked`, or null when no line names it. As in Git,
+// root: `ignored`, `tracked`, or null when no line names it. As in Git,
 // the last line that names a path decides it, and nothing in a folder that is
 // ignored can be tracked: `/sources/` and then `!/sources/*` still ignores
 // each file. When a file at the top or in a sub folder is ignored, the result
@@ -99,9 +102,6 @@ export function sourcesRule(text: string | null): 'ignored' | 'tracked' | null {
   const top = ignores('folder') || ignores('top')
   return top || ignores('deep') ? 'ignored' : 'tracked'
 }
-
-// The folder of the built site in the project.
-export const distFolder = 'dist'
 
 // The folder of the tool, with `/` between the parts and no `/` at the end.
 // In the case of the disk (`diskCase`): a command typed in a different case
@@ -137,8 +137,8 @@ export function samePath(a: string, b: string, fold: boolean = foldsCase): boole
 // The folder as the disk spells it, when it differs only in the case of its
 // letters (`--project ~/work/App` for `~/Work/app` on macOS): the file watcher
 // gives each path in the case of the disk, and the plugins compare paths as
-// they are. A link stays as it is. A folder that is not there yet (`canvas/`
-// of `canvas init`) gets the case of its nearest parent that is there.
+// they are. A link stays as it is. A folder that is not there yet
+// gets the case of its nearest parent that is there.
 export function diskCase(folder: string): string {
   try {
     const real = slashes(realpathSync.native(folder))
@@ -171,10 +171,19 @@ export function namedProject(option: string | null, env: Readonly<Record<string,
   return variable !== undefined && variable !== '' ? absolute(variable, cwd) : null
 }
 
-// The folder of the project, in this sequence: the option `--project`, the
-// variable `CANVAS_PROJECT`, the nearest folder from `cwd` upward that has
-// `canvas.config.ts` (that folder) or `canvas/canvas.config.ts` (its
-// `canvas` folder), and else the folder of the tool. A relative folder is
+// The names of the config of Vite, as Vite looks for it.
+export const viteConfigNames = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map((end) => `vite.config.${end}`)
+
+// True for the root of an app: a config of Vite, or a `package.json` next to
+// an `index.html` (an app with the defaults of Vite).
+export function isApp(folder: string, exists: Exists): boolean {
+  const has = (name: string) => exists(posix.join(folder, name))
+  return viteConfigNames.some(has) || (has('package.json') && has('index.html'))
+}
+
+// The root of the app, in this sequence: the option `--project`, the variable
+// `CANVAS_PROJECT`, the nearest folder from `cwd` upward that is an app, never
+// the folder of the tool; null when there is none. A relative folder is
 // relative to `cwd`. The folder of the option and of the variable is not
 // checked here (`folderProblem`).
 export function projectRoot(
@@ -183,39 +192,16 @@ export function projectRoot(
   cwd: string,
   tool: string,
   exists: Exists,
-): string {
+): string | null {
   const named = namedProject(option, env, cwd)
   if (named !== null) return named
   for (let folder: string | null = absolute(cwd, cwd); folder !== null; folder = parentOf(folder)) {
-    if (exists(posix.join(folder, projectConfigName))) return folder
-    const nested = posix.join(folder, hostProjectFolder)
-    if (exists(posix.join(nested, projectConfigName))) return nested
+    if (!samePath(folder, tool) && isApp(folder, exists)) return folder
   }
-  return slashes(tool)
+  return null
 }
 
-// The folder where the agent works. A project with its own `.git` or
-// `package.json` is a project of its own: the host is the project. Else the
-// nearest folder above the project that has `.git` and a `package.json` (the
-// root of a repository with packages in sub folders, also when the command
-// runs in one of them); with none, the nearest folder above it with one of
-// the two; with none, the project. A `.git` with no `package.json` (a home
-// folder that is a repository) is a host only when no folder below it has
-// a `package.json`.
-export function hostRoot(project: string, exists: Exists): string {
-  const git = (folder: string) => exists(posix.join(folder, '.git'))
-  const npm = (folder: string) => exists(posix.join(folder, 'package.json'))
-  if (git(project) || npm(project)) return project
-  let nearest: string | null = null
-  for (let folder = parentOf(project); folder !== null; folder = parentOf(folder)) {
-    if (git(folder) && npm(folder)) return folder
-    if (nearest === null && (git(folder) || npm(folder))) nearest = folder
-  }
-  return nearest ?? project
-}
-
-// True when the tool is a package installed below `node_modules`. Its folder is
-// then no project: the lookup that ends at the tool found no project.
+// True when the tool is a package installed below `node_modules`.
 export function isInstalled(tool: string): boolean {
   return slashes(tool).split('/').includes('node_modules')
 }
@@ -233,41 +219,26 @@ export function shellPath(path: string): string {
   return /^[\p{L}\p{M}\p{N}_./-]+$/u.test(path) ? path : `"${path}"`
 }
 
-// The message when the tool cannot write its command into the files of a host,
-// or null: the path of the project or of the tool from the host root has a
-// character that a shell reads also between double quotes.
-export function shellProblem(project: string, host: string, tool: string): string | null {
-  const path = [project, tool].map((folder) => relativePath(host, folder)).find((folder) => /["$`\\\p{Cc}]/u.test(folder))
-  if (path === undefined) return null
+// The message when the tool cannot write its command into the files of an app,
+// or null: the path of the tool from the app has a character that a shell
+// reads also between double quotes.
+export function shellProblem(project: string, tool: string): string | null {
+  const path = relativePath(project, tool)
+  if (!/["$`\\\p{Cc}]/u.test(path)) return null
   return `The path ${path} has a character that a shell does not read as it is (", $, \`, \\ or a control character), and the command of the tool goes into files that an agent runs. Rename the folder.`
 }
 
-// The message for a lookup that found no project, or null. The lookup ends at
-// the tool when it finds no project: that is the project only when the
-// command runs in the folder of the tool (standalone). An installed tool is
-// never a project, and a clone of the tool run from a different folder (a
-// host before `canvas init`) is not the project of that folder.
-export function noProjectProblem(project: string, tool: string, cwd: string, fold: boolean = foldsCase): string | null {
-  if (!samePath(project, tool, fold)) return null
-  if (!isInstalled(tool) && isInside(slashes(cwd), slashes(tool), fold)) return null
-  return `No canvas project was found from ${slashes(cwd)} upward (a ${projectConfigName}, or ${hostProjectFolder}/${projectConfigName}). Run canvas init in the host first, or name the project with --project <folder>.`
+// The message for a lookup that found no app.
+export function noProjectText(cwd: string): string {
+  return `No Vite app was found from ${slashes(cwd)} upward (a vite.config.ts, or a package.json next to an index.html). Run the command in the folder of the app, or name it with --project <folder>.`
 }
 
-// The message for a host that `canvas init` and `canvas sync` must not write
-// into, or null: the home folder, a folder above it (`/Users`), or the root of
-// the file system. The lookup of
-// the host goes upward with no bound, thus a folder with no `package.json`
-// and no `.git` can give a home folder that is a repository.
+// The message for a root that a command must not write into, or null: the home
+// folder, a folder above it (`/Users`), or the root of the file system.
 export function hostProblem(host: string, home: string, fold: boolean = foldsCase): string | null {
   const folder = slashes(host)
   if (!isInside(slashes(home), folder, fold) && parentOf(folder) !== null) return null
-  return `The host would be ${folder}: canvas init writes AGENTS.md and the skill folders there. Run the command in the folder of the host project (a folder with package.json or .git), or name the project with --project <folder>.`
-}
-
-// The path of the guide of the project, relative to the host root:
-// `AGENTS.md` in standalone, `canvas/AGENTS.md` in a host.
-export function guidePathOf(project: string, host: string): string {
-  return posix.join(posix.relative(host, project), guideName)
+  return `The project would be ${folder}: the command writes AGENTS.md and the skill folders there. Run it in the folder of a Vite app, or name the app with --project <folder>.`
 }
 
 // The path of `to` relative to the folder `from`, both absolute with `/`
@@ -297,20 +268,6 @@ export function isInnerPath(path: string): boolean {
   return path !== '' && !path.includes('\0') && !/^[\\/]/.test(path) && !/^[A-Za-z]:/.test(path) && !path.split(/[\\/]/).includes('..')
 }
 
-// A matcher of the file watcher: true for a cache of the dependency step in
-// the work folder of the project (`.canvas/vite`, `.canvas/vite-editor`,
-// `.canvas/vite-frame`). The dependency step writes many files there, and
-// each would be an event of the watcher.
-export function cacheMatcher(project: string, work: string): (path: string) => boolean {
-  const prefix = `${posix.join(project, work)}/vite`
-  return (path) => {
-    const file = slashes(path)
-    if (!file.startsWith(prefix)) return false
-    const rest = file.slice(prefix.length)
-    return /^(-[^/]*)?(\/|$)/.test(rest)
-  }
-}
-
 // True when the path is a folder on the disk (a link to a folder counts).
 export function isFolder(path: string): boolean {
   try {
@@ -335,9 +292,12 @@ export function folderProblem(folder: string, folderTest: (path: string) => bool
 }
 
 // The project of this process: the variable (which the command sets), else the
-// lookup from the current folder, else the tool. In the case of the disk
-// (`diskCase`), as the command gives it, thus a run of Vite or of a script
-// with no command compares the same paths as the file watcher.
+// lookup from the current folder. In the case of the disk (`diskCase`), as the
+// command gives it, thus a script with no command compares the same paths as
+// the file watcher. Throws when there is none.
 export function currentProject(): string {
-  return diskCase(projectRoot(null, process.env, diskCase(slashes(process.cwd())), toolRoot, existsSync))
+  const cwd = diskCase(slashes(process.cwd()))
+  const project = projectRoot(null, process.env, cwd, toolRoot, existsSync)
+  if (project === null) throw new Error(noProjectText(cwd))
+  return diskCase(project)
 }

@@ -1,4 +1,4 @@
-import { linkTarget } from '../../frame/screen-link.ts'
+import { linkTarget } from '../../runtime/screen-link.ts'
 import type { Rect } from './viewport.ts'
 
 // The rectangles of the links of each screen in its frame document: for each

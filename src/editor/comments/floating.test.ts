@@ -39,7 +39,6 @@ function frame() {
   Object.assign(document, {
     elementFromPoint: () => null,
     body: { getElementsByTagName: () => nodes },
-    getElementById: () => ({ hasChildNodes: () => true }),
   })
   return { document, nodes }
 }

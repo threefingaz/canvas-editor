@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import { config } from '../canvas.config.ts'
-import { agentSentence, guidePath } from '../src/editor/requests/agent-sentence.ts'
-import { agentCommand, agentCommands, agentOf, choiceOf, vscodeLine, codeOfTerminal, codePlaces, failedReason, inCodeTerminal, isPreset, settingText, startFailure, startResult, wayText } from './agent.ts'
+import { agentSentence, toolGuidePath } from '../src/editor/requests/agent-sentence.ts'
+import { defaultSettings } from './options.ts'
+import { agentCommand, agentCommands, agentOf, vscodeLine, codeOfTerminal, codePlaces, failedReason, inCodeTerminal, settingText, startFailure, startResult, wayText } from './agent.ts'
 
 const agent = { command: 'code', args: ['chat', '--mode', 'agent'] }
 
@@ -12,6 +12,12 @@ describe('agentOf', () => {
   test("'auto' takes the preset vscode in a terminal of VS Code", () => {
     expect(agentOf('auto', { TERM_PROGRAM: 'vscode' })).toEqual(vscode)
     expect(agentOf('auto', { VSCODE_GIT_ASKPASS_MAIN: askpass })).toEqual(vscode)
+  })
+
+  test('no option is `auto`', () => {
+    expect(agentOf(defaultSettings.agent, {})).toEqual({ kind: 'clipboard' })
+    expect(agentOf(defaultSettings.agent, { TERM_PROGRAM: 'vscode' })).toEqual(vscode)
+    expect(inCodeTerminal({})).toBe(false)
   })
 
   test("'auto' takes the clipboard in each other terminal", () => {
@@ -38,21 +44,6 @@ describe('agentOf', () => {
     expect(agentOf({ ...vscodeLine }, {})).toEqual({ kind: 'command', line: vscodeLine, preset: null })
   })
 
-  // The user can write each value in `canvas.config.ts` (a full path at work),
-  // thus no test asserts the value itself: only that the tool takes it.
-  test('the value of the config gives the way of its form', () => {
-    const choice = choiceOf(config.agent)
-    const way = agentOf(choice, {})
-    if (typeof choice === 'object') expect(way).toEqual({ kind: 'command', line: choice, preset: null })
-    else expect(way).toEqual(choice === 'vscode' ? vscode : { kind: 'clipboard' })
-  })
-
-  test('the names of the presets', () => {
-    expect(isPreset('vscode')).toBe(true)
-    for (const value of ['auto', 'clipboard', 'toString', 'code', 3, null]) expect(isPreset(value)).toBe(false)
-    expect(inCodeTerminal({})).toBe(false)
-  })
-
   test('the texts of the way and of the setting', () => {
     expect(wayText({ kind: 'clipboard' })).toBe('the clipboard: Copy for the agent copies the sentence')
     expect(wayText(vscode)).toBe('the preset vscode, code chat --mode agent --reuse-window')
@@ -71,14 +62,14 @@ describe('failedReason', () => {
 
   test('with a preset, the reason names the preset and the next step', () => {
     expect(failedReason(vscode, notFound)).toBe(
-      "the preset vscode: the command \"code\" was not found, also not in the folder of VS Code; set `agent` in canvas.config.ts to `{ command, args }` with the full path of the command, or to 'clipboard'",
+      "the preset vscode: the command \"code\" was not found, also not in the folder of VS Code; set the option `agent` in the Vite config of the app to `{ command, args }` with the full path of the command, or to 'clipboard'",
     )
     expect(failedReason(vscode, 'the command "code" ended with the code 1')).toBe('the preset vscode: the command "code" ended with the code 1')
   })
 
   test('with a command of the user, the reason names no code editor', () => {
     const own = { kind: 'command', line: { command: 'code', args: [] }, preset: null } as const
-    expect(failedReason(own, notFound)).toBe('the command "code" was not found; write its full path as `command` of `agent` in canvas.config.ts')
+    expect(failedReason(own, notFound)).toBe('the command "code" was not found; write its full path as `command` of the option `agent` in the Vite config of the app')
     expect(failedReason(own, notFound)).not.toContain('VS Code')
     expect(failedReason(own, 'the command "code" was stopped')).toBe('the command "code" was stopped')
   })
@@ -111,10 +102,10 @@ describe('agentCommand', () => {
   test('the fixed sentence and the command of the preset pass on each platform', () => {
     const line = vscodeLine
     for (const platform of ['win32', 'darwin', 'linux']) {
-      const command = agentCommand(line, agentSentence(guidePath), platform)
+      const command = agentCommand(line, agentSentence(toolGuidePath), platform)
       expect(command.command).toBe(line.command)
       expect(command.args.slice(0, -1)).toEqual([...line.args])
-      expect(command.args.at(-1)).toContain(agentSentence(guidePath))
+      expect(command.args.at(-1)).toContain(agentSentence(toolGuidePath))
     }
   })
 

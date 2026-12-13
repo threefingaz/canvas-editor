@@ -11,12 +11,14 @@ export type LinkedScreen = {
   flow: string
   width: number
   links: readonly string[]
-  stateOf?: string
   optionOf?: string
   // A file that cannot be read, or a relation that breaks a rule: the screen
   // then only looks like a base screen.
   error?: string
   relationError?: string
+  // The address of a screen of an app with its own router: no file of it is
+  // read, thus `links` is empty and says nothing.
+  path?: string
 }
 
 export type LinkPair = { from: string; to: string }
@@ -35,19 +37,6 @@ export function linkPairs(screens: readonly LinkedScreen[]): LinkPair[] {
   return pairs
 }
 
-// The pairs that the canvas draws as arrows: each pair of `linkPairs`, but a
-// link of a state that its base has too. A state is a full copy of its
-// screen, thus it repeats each link of it; only a link that is different in
-// the state says something about the flow.
-export function flowPairs(screens: readonly LinkedScreen[]): LinkPair[] {
-  const linksOf = new Map(screens.map((screen) => [screen.id, new Set(screen.links)]))
-  const baseOf = new Map(screens.map((screen) => [screen.id, screen.stateOf]))
-  return linkPairs(screens).filter((pair) => {
-    const base = baseOf.get(pair.from)
-    return base === undefined || !linksOf.get(base)?.has(pair.to)
-  })
-}
-
 // The ids that a screen links to and that no screen has, in the order of the
 // code, each one time.
 export function unknownLinks(screen: LinkedScreen, ids: ReadonlySet<string>): string[] {
@@ -58,16 +47,15 @@ export function unknownLinks(screen: LinkedScreen, ids: ReadonlySet<string>): st
 // list. A flow starts at a screen that no link reaches, thus one such screen
 // is expected; with more, the list has each of them, because it does not say
 // which one is the start. The screens of one flow at a different width are a
-// flow of their own (`welcome` and `welcome-mobile`). A state is not in the
-// list: a picture of a screen has one link on a control, and it cannot lead
-// to each state.
+// flow of their own (`welcome` and `welcome-mobile`).
 export function unreached(screens: readonly LinkedScreen[]): string[] {
   const targets = new Set(linkPairs(screens).map((pair) => pair.to))
   const starts = new Map<string, string[]>()
   for (const screen of screens) {
-    if (screen.optionOf !== undefined || screen.stateOf !== undefined || targets.has(screen.id)) continue
-    // A broken file is no start of a flow: its links are not known.
-    if (screen.error !== undefined || screen.relationError !== undefined) continue
+    if (screen.optionOf !== undefined || targets.has(screen.id)) continue
+    // A broken file is no start of a flow: its links are not known. The ones of
+    // an app with its own router are not known either.
+    if (screen.error !== undefined || screen.relationError !== undefined || screen.path !== undefined) continue
     const key = `${screen.flow}\n${screen.width}`
     const list = starts.get(key)
     if (list) list.push(screen.id)

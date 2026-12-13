@@ -1,41 +1,39 @@
-// Development only: writes the token file again when the library changes.
+// Development only: writes the token file at the start and after a change of
+// the library, and gives it to the editor.
 //
-// The token file comes from the library pack (`build-tokens.ts`). The script
-// imports the library folder of the pack, thus a change there can change the
-// tokens. After each change of a code file there, the plugin runs the
-// command `canvas tokens` (`bin/canvas.js`) in a new Node process: a new
-// process imports the changed files, not the ones that it loaded before. The editor reads the token file through the
-// dev server (`src/editor/tokens/editor-tokens.ts`) and gets the new tokens
-// when the file is written; the script writes nothing when the tokens are the
-// same.
+// The tokens come from the token entry of the app (the option `tokens`,
+// `build-tokens.ts`). The plugin runs the command `canvas tokens`
+// (`bin/canvas.js`) in a new Node process: a new process imports the changed
+// files, not the ones that it loaded before. The script writes nothing when
+// the tokens are the same.
 //
-// The changes that start a run are code files of the library folder, not test
-// files (`token-writes.ts`). One run at a time: a change during a run starts
-// one more run after it (`run-queue.ts`). An error of the script shows in the
-// output of the dev server, and the server keeps running. When the server
-// closes (also for a restart), the run stops and no queued run starts.
+// The changes that start a run are code files and stylesheets in the folder of
+// the entry and in the folders of the library in the app, not test files
+// (`token-writes.ts`). One run at a time: a change during a run starts one more
+// run after it (`run-queue.ts`). An error of the script shows in the output of
+// the dev server, and the server keeps running. When the server closes (also
+// for a restart), the run stops and no queued run starts.
 //
-// The plugin also gives the editor the text of the token file of the project
-// as `virtual:canvas-tokens` (`screen-modules.ts`), and updates that module
-// when the file is written, added or removed: the module of the editor that
-// imports it (`src/editor/tokens/editor-tokens.ts`) takes the new text with no
-// reload. It runs in the editor server only.
+// The plugin gives the editor the text of the token file as
+// `virtual:canvas-tokens` and updates that module when the file is written,
+// added or removed: the module of the editor that imports it
+// (`src/editor/tokens/editor-tokens.ts`) takes the new text with no reload.
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { posix } from 'node:path'
+import type { Readable } from 'node:stream'
 import { normalizePath, type Logger, type Plugin } from 'vite'
-import { config } from '../canvas.config.ts'
-import type { Pack } from './pack.ts'
-import { diskCase, hostProblem, isInside, readText, toolRoot } from './project.ts'
+import { formatTokens } from '../src/tokens/format.ts'
+import type { CanvasContext } from './plugin.ts'
+import { diskCase, hostProblem, readText, tokensFile, toolRoot } from './project.ts'
 import { createRunQueue } from './run-queue.ts'
-import { tokensModuleCode, tokensModuleId } from './screen-modules.ts'
 import { watchedFolders } from './token-state.ts'
 import { writesTokens } from './token-writes.ts'
 import { fileEvent } from './watch.ts'
 
-const command = fileURLToPath(new URL('../bin/canvas.js', import.meta.url))
+const command = posix.join(toolRoot, 'bin/canvas.js')
+const tokensModuleId = 'virtual:canvas-tokens'
 const resolvedTokensId = `\0${tokensModuleId}`
 
 function lastLine(text: string): string {
@@ -46,22 +44,30 @@ function lastLine(text: string): string {
 // output.
 type RunResult = { error?: string; output: string }
 
-// `project` is the project root (`project.ts`): the command writes its token
-// file from its pack. `host` is the host root: a folder source of the pack is
-// relative to it.
-export function tokensPlugin(pack: Pack | null, project: string, host: string): Plugin {
-  const root = normalizePath(project)
-  const tokenFile = normalizePath(join(root, config.tokens))
+// The parts of a process that the plugin uses.
+type Run = Pick<ChildProcess, 'on' | 'kill'> & { stdout: Readable; stderr: Readable }
+export type StartProcess = (file: string, args: string[], options: { cwd: string }) => Run
+
+// `onTokens` runs after a change of the token file: the level of the library
+// depends on it (`levelOf`).
+export function tokensPlugin(
+  { root, settings }: CanvasContext,
+  onTokens: () => void = () => {},
+  startProcess: StartProcess = spawn,
+): Plugin {
+  const file = posix.join(root, tokensFile)
+  // With no entry the editor has an empty list, whatever an older file says.
+  const text = () => (settings.tokens === null ? formatTokens([]) : readText(file))
   let logger: Logger | null = null
   // A closed server (a restart, the end of the command) starts no run, stops
   // the one that runs, and reports nothing: the next server has its own.
   let closed = false
-  let current: ChildProcess | null = null
+  let current: Run | null = null
 
   const start = (finish: (result: RunResult) => void) => {
     if (closed) return finish({ output: '' })
     let output = ''
-    const child = spawn(process.execPath, [command, 'tokens', '--project', root], { cwd: root })
+    const child = startProcess(process.execPath, [command, 'tokens', '--project', root], { cwd: root })
     current = child
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
@@ -78,11 +84,8 @@ export function tokensPlugin(pack: Pack | null, project: string, host: string): 
 
   const report = ({ error, output }: RunResult) => {
     if (closed) return
-    if (error === undefined) {
-      logger?.info(`token file: ${lastLine(output)}`, { timestamp: true })
-    } else {
-      logger?.error(`token file: the script failed (${error})\n${output.trim()}`, { timestamp: true })
-    }
+    if (error === undefined) logger?.info(`canvas tokens: ${lastLine(output)}`, { timestamp: true })
+    else logger?.error(`canvas tokens: the script failed (${error})\n${output.trim()}`, { timestamp: true })
   }
 
   const run = createRunQueue(start, report)
@@ -94,14 +97,15 @@ export function tokensPlugin(pack: Pack | null, project: string, host: string): 
       if (id === tokensModuleId) return resolvedTokensId
     },
     load(id) {
-      if (id === resolvedTokensId) return tokensModuleCode(readText(tokenFile))
+      if (id === resolvedTokensId) return `export default ${JSON.stringify(text())}\n`
     },
     closeBundle() {
       closed = true
       current?.kill()
     },
-    hotUpdate({ file }) {
-      if (this.environment.name !== 'client' || normalizePath(file) !== tokenFile) return
+    hotUpdate({ file: changed }) {
+      if (this.environment.name !== 'client' || normalizePath(changed) !== file) return
+      onTokens()
       const module = this.environment.moduleGraph.getModuleById(resolvedTokensId)
       if (!module) return []
       this.environment.moduleGraph.invalidateModule(module)
@@ -109,23 +113,20 @@ export function tokensPlugin(pack: Pack | null, project: string, host: string): 
     },
     configureServer(server) {
       logger = server.config.logger
-      // The library folder of the pack (`packs/<name>/library`) and its
-      // folder sources in the host. With no pack there is no library to
-      // watch, and the plugin does nothing. A folder outside the project and
-      // the tool is added to the file watcher. In the case of the disk
-      // (`diskCase`), as the watcher gives each path: a folder source of the
-      // manifest can be written in a different case.
-      const folders = watchedFolders(pack, root, normalizePath(host)).map(diskCase)
-      if (folders.length === 0) return
-      // A folder that is the home folder or the root of the file system
+      if (settings.tokens === null) return
+      // In the case of the disk (`diskCase`), as the watcher gives each path:
+      // a folder of the option can be written in a different case. A folder
+      // that is the home folder or the root of the file system
       // (`hostProblem`) is not watched: the watcher would read each file there.
       const home = homedir()
-      for (const folder of folders) {
-        if (!isInside(folder, root) && !isInside(folder, toolRoot) && hostProblem(folder, home) === null) server.watcher.add(folder)
-      }
-      server.watcher.on('all', (event, file) => {
-        if (fileEvent(event) && writesTokens(normalizePath(file), folders)) run()
+      const folders = watchedFolders(settings, root)
+        .map(diskCase)
+        .filter((folder) => hostProblem(folder, home) === null)
+      server.watcher.add(folders)
+      server.watcher.on('all', (event, changed) => {
+        if (fileEvent(event) && writesTokens(normalizePath(changed), folders)) run()
       })
+      run()
     },
   }
 }

@@ -179,6 +179,8 @@ describe('commentsOf', () => {
 
   test('a new comment on an element lists the comments of its place that are not stale', () => {
     expect(commentsOf(fresh, items).map((item) => item.edit.id)).toEqual(['e1'])
+    // The place of one that waits for its frame can be old.
+    expect(commentsOf(fresh, [{ ...comment('e1', 12), waits: true }])).toEqual([])
   })
 
   test('a new comment on the screen lists the comments on the screen', () => {
@@ -194,6 +196,21 @@ describe('commentsOf', () => {
     expect(commentsOf(lost, items).map((item) => item.edit.id)).toEqual(['e3'])
   })
 
+  test('a comment whose text is open for a change stays in the list until the comment itself changes or goes', () => {
+    const open = comment('e1', 12).edit
+    const ids = (state: typeof fresh, item: Item) => commentsOf(state, [item], open).map(({ edit }) => edit.id)
+    // A different frame was read first: the comment moved, or waits, or is stale.
+    expect(ids(fresh, comment('e1', 18))).toEqual(['e1'])
+    expect(ids(fresh, { ...comment('e1', 12), waits: true })).toEqual(['e1'])
+    expect(ids(fresh, comment('e1', 12, true))).toEqual(['e1'])
+    // Then the bubble follows its element, or leaves the old place.
+    expect(ids(bubbleAfter(fresh, { type: 'moved', screenId: element.screenId, from: element.loc!, to: 'x.tsx:18:7' }) as typeof fresh, comment('e1', 12))).toEqual(['e1'])
+    expect(ids(bubbleAfter(fresh, { type: 'gone', screenId: element.screenId, loc: element.loc! }) as typeof fresh, comment('e1', 18))).toEqual(['e1'])
+    const changed = comment('e1', 18)
+    expect(ids(fresh, { ...changed, edit: { ...changed.edit, change: { kind: 'comment', text: 'New' } } })).toEqual([])
+    expect(ids(fresh, comment('e2', 18))).toEqual([])
+  })
+
   test('a detached bubble of a new comment lists none: a different element can be at its old place', () => {
     expect(commentsOf({ ...fresh, detached: true } as Bubble & { kind: 'new' }, items)).toEqual([])
     const detachedPin = { ...pin, detached: true } as Bubble & { kind: 'pin' }
@@ -204,6 +221,9 @@ describe('commentsOf', () => {
 describe('bubbleName', () => {
   test('the lost comments, the screen, then the tag of the site, of the first comment, or "Element"', () => {
     expect(bubbleName(lost, 'Card', [])).toBe('Not found in the code')
+    const waits: Item = { ...comment('e1', 12), waits: true }
+    expect(bubbleName(lost, null, [waits])).toBe('Place not known yet')
+    expect(bubbleName(lost, null, [waits, { ...comment('e2', 12), stale: true }])).toBe('Not found in the code')
     expect(bubbleName({ kind: 'new', target: screen }, 'Card', [])).toBe('Screen')
     expect(bubbleName(fresh, 'Stack', [comment('e1', 12)])).toBe('Stack')
     expect(bubbleName(pin, null, [comment('e1', 12)])).toBe('Card')

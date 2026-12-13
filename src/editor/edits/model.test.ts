@@ -445,6 +445,11 @@ describe('replaceComment', () => {
     expect(list[2]).toEqual({ edit: comment('c2', 'Add an empty state.', null) })
   })
 
+  test('a comment of a combination stays there', () => {
+    const controls = { list: 'empty' }
+    expect(replaceComment([{ edit: { ...comment('c1', 'A'), controls } }], 'c1', 'B')).toEqual([{ edit: { ...comment('c1', 'B'), controls } }])
+  })
+
   test('an empty text discards the comment', () => {
     expect(ids(replaceComment(list, 'c1', '   '))).toEqual(['e1', 'c2'])
   })

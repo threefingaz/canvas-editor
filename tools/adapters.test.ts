@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { adapterFiles, blockEnd, blockStart, hostBlock, isStub, rootedDescription, skillFolders, skillHead, stubOf, withBlock } from './adapters.ts'
+import { adapterFiles, blockEnd, blockStart, guideBlock, isStub, rootedDescription, skillFolders, skillHead, stubOf, withBlock } from './adapters.ts'
 import { diskOf } from './disk.ts'
 import { agentsPlan } from './init.ts'
 import { slashes } from './project.ts'
@@ -40,7 +40,7 @@ describe('stubOf', () => {
     expect(isStub(text)).toBe(true)
   })
 
-  test('links a guide in a sub folder of the host', () => {
+  test('links a guide in a sub folder of the app', () => {
     const text = stubOf({ name: 'canvas-x', description: 'D.' }, 'canvas/guide/skills/canvas-x/SKILL.md', '.github/skills/canvas-x/SKILL.md')
     expect(text).toContain('](../../../canvas/guide/skills/canvas-x/SKILL.md)')
   })
@@ -92,31 +92,26 @@ describe('adapterFiles', () => {
 })
 
 describe('rootedDescription', () => {
-  test('the paths of the project get the folder of the project in a host, and stay in the tool', () => {
-    const text = 'The guide `guide/requests.md`, the screens in `screens/`, and AGENTS.md.'
-    expect(rootedDescription(text, 'canvas')).toBe('The guide `canvas/guide/requests.md`, the screens in `canvas/screens/`, and AGENTS.md.')
-    expect(rootedDescription(text, '.')).toBe(text)
+  test('the paths of the guide get its folder in an app, and stay in the tool', () => {
+    const text = 'The guide `guide/requests.md`, the stories in `stories/`, and AGENTS.md.'
+    expect(rootedDescription(text, 'canvas/guide')).toBe('The guide `canvas/guide/requests.md`, the stories in `stories/`, and AGENTS.md.')
+    expect(rootedDescription(text, 'guide')).toBe(text)
   })
 
-  test('the path of the stories gets the folder of the project too', () => {
-    expect(rootedDescription('The stories in `stories/`.', 'canvas')).toBe('The stories in `canvas/stories/`.')
-  })
-
-  test('a stub in a host names the path from the host root', () => {
+  test('a stub in an app names the path from its root', () => {
     const skills = [{ folder: 'canvas-a', text: skill('canvas-a', 'Read `guide/requests.md`.') }]
     expect(adapterFiles(skills, ['.agents/skills'], 'canvas/guide')[0].text).toContain('description: Read `canvas/guide/requests.md`.')
   })
 })
 
-describe('hostBlock and withBlock', () => {
-  const block = hostBlock('canvas')
+describe('guideBlock and withBlock', () => {
+  const block = guideBlock('canvas/AGENTS.md')
 
   test('the block names the guide of the project between its two marker lines', () => {
     const lines = block.split('\n')
     expect(lines[0]).toBe(blockStart)
     expect(lines.at(-1)).toBe(blockEnd)
     expect(block).toContain('read `canvas/AGENTS.md` and follow it.')
-    expect(hostBlock('canvas/')).toBe(block)
   })
 
   test('a file that does not exist gets the block alone', () => {
@@ -125,30 +120,30 @@ describe('hostBlock and withBlock', () => {
   })
 
   test('a file with no block gets it at the end, after a blank line', () => {
-    expect(withBlock('# Host\n\nRules.\n', block)).toBe(`# Host\n\nRules.\n\n${block}\n`)
-    expect(withBlock('# Host', block)).toBe(`# Host\n\n${block}\n`)
+    expect(withBlock('# App\n\nRules.\n', block)).toBe(`# App\n\nRules.\n\n${block}\n`)
+    expect(withBlock('# App', block)).toBe(`# App\n\n${block}\n`)
   })
 
   test('a file with the block stays the same', () => {
-    const once = withBlock('# Host\n', block)
+    const once = withBlock('# App\n', block)
     expect(withBlock(once, block)).toBe(once)
   })
 
   test('an older block is replaced in its place', () => {
-    const older = `# Host\n\n${blockStart}\nRead old/AGENTS.md.\n${blockEnd}\n\n## More\n`
-    expect(withBlock(older, block)).toBe(`# Host\n\n${block}\n\n## More\n`)
+    const older = `# App\n\n${blockStart}\nRead old/AGENTS.md.\n${blockEnd}\n\n## More\n`
+    expect(withBlock(older, block)).toBe(`# App\n\n${block}\n\n## More\n`)
   })
 
   test('a start line with no end line is text of the user', () => {
-    const lost = `# Host\n\n${blockStart}\nMy rules.\n`
+    const lost = `# App\n\n${blockStart}\nMy rules.\n`
     const once = withBlock(lost, block)
     expect(once).toBe(`${lost}\n${block}\n`)
     expect(withBlock(once, block)).toBe(once)
-    expect(withBlock(once, hostBlock('app/canvas'))).toBe(`${lost}\n${hostBlock('app/canvas')}\n`)
+    expect(withBlock(once, guideBlock('docs/AGENTS.md'))).toBe(`${lost}\n${guideBlock('docs/AGENTS.md')}\n`)
   })
 
   test('a file with \\r\\n keeps it', () => {
-    expect(withBlock('# Host\r\n', block)).toBe(`# Host\r\n\r\n${block.replaceAll('\n', '\r\n')}\r\n`)
+    expect(withBlock('# App\r\n', block)).toBe(`# App\r\n\r\n${block.replaceAll('\n', '\r\n')}\r\n`)
   })
 })
 
@@ -168,7 +163,7 @@ describe('the stubs of this repository', () => {
 
   test('npm run agents (canvas agents) would write and remove nothing', () => {
     const tool = slashes(root)
-    const plan = agentsPlan({ disk: diskOf(), tool, host: tool, project: tool, library: null })
+    const plan = agentsPlan({ disk: diskOf(), tool, project: tool })
     expect(plan.writes.map((write) => write.path)).toEqual([])
     expect(plan.removes).toEqual([])
   })

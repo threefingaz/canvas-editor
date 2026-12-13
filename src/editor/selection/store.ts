@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { screenIdOf } from '../canvas/frame-id.ts'
 
 // The selected elements: one element, or more than one element, also of more
 // than one screen (a click with Shift, Ctrl or Cmd adds an element or takes
@@ -132,7 +133,7 @@ export function createSelectionStore(): SelectionStore {
       write(result)
     },
     dropScreens: (ids) => {
-      if (current.some((entry) => ids.has(entry.screenId))) write(current.filter((entry) => !ids.has(entry.screenId)))
+      if (current.some((entry) => ids.has(screenIdOf(entry.screenId)))) write(current.filter((entry) => !ids.has(screenIdOf(entry.screenId))))
     },
     clear: () => {
       if (current.length > 0) write(none)

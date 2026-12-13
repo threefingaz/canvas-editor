@@ -1,5 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import type { ScreenEntry } from 'virtual:canvas-screens'
+import { frameEntryOf } from '../canvas/frame-controls.ts'
+import { screenIdOf } from '../canvas/frame-id.ts'
 import { editBlock } from '../edits/keep.ts'
 import { edits } from '../edits/store.ts'
 import type { Site } from '../locate/fiber.ts'
@@ -55,11 +57,11 @@ function useGroupBlock(
 export function useGroup(selected: readonly Selected[], screens: readonly ScreenEntry[]): Group {
   const sites = useMemo(() => selectionSites(selected), [selected])
   const entries = useMemo(
-    () => selected.map((entry) => screens.find((screen) => screen.id === entry.screenId)),
+    () => selected.map((entry) => frameEntryOf(screens, entry.screenId)),
     [selected, screens],
   )
   const titles = useMemo(() => {
-    const byId = new Map(selected.map((entry, index) => [entry.screenId, entries[index]]))
+    const byId = new Map(selected.map((entry, index) => [screenIdOf(entry.screenId), entries[index]]))
     return [...byId].map(([screenId, screen]) => ({ screenId, title: screen?.title ?? screenId, listed: screen !== undefined }))
   }, [selected, entries])
   const screenIds = useMemo(() => titles.map((screen) => screen.screenId), [titles])
@@ -76,6 +78,7 @@ export function useGroup(selected: readonly Selected[], screens: readonly Screen
     off: groupOff({
       block: blocked,
       option: entries.some((screen) => screen?.optionOf !== undefined),
+      route: entries.some((screen) => screen?.path !== undefined),
       inComponent: own.includes(true),
     }),
     places: placeCount(selected.map((entry, index) => ({ screenId: entry.screenId, loc: entry.loc, own: own[index] }))),

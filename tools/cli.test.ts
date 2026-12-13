@@ -2,10 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { commandOf, commands, dispatchOf, openspecCommand, openspecProcess, scriptOf, usage, type Command, type DispatchDeps } from './cli.ts'
-import { serverOptions } from './dev.ts'
+import { commandOf, commands, dispatchOf, openspecCommand, openspecProcess, scripts, usage, type Command, type DispatchDeps } from './cli.ts'
 import { devRecordText } from './dev-record.ts'
 import { diskOf } from './disk.ts'
 import { canLock } from './disk-fixtures.ts'
@@ -15,7 +14,7 @@ import { slashes, toolRoot } from './project.ts'
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function command(name: Command['name'], fields: Partial<Command> = {}): ReturnType<typeof commandOf> {
-  return { kind: 'command', command: { name, project: null, port: null, library: null, yes: false, agents: [], args: [], ...fields } }
+  return { kind: 'command', command: { name, project: null, library: null, yes: false, agents: [], args: [], ...fields } }
 }
 
 describe('commandOf', () => {
@@ -33,15 +32,15 @@ describe('commandOf', () => {
   test('an unknown command is an error that lists the commands', () => {
     const parsed = commandOf(['serve'])
     expect(parsed.kind).toBe('error')
-    if (parsed.kind === 'error') expect(parsed.message).toContain('dev, build, preview, check, tokens, status, init, sync, agents, openspec, restart, export')
+    if (parsed.kind === 'error') expect(parsed.message).toContain('check, tokens, status, init, sync, agents, openspec, restart, export')
   })
 
   test('--project, as two arguments and with =', () => {
-    expect(commandOf(['dev', '--project', 'canvas'])).toEqual(command('dev', { project: 'canvas' }))
-    expect(commandOf(['check', '--project=../app/canvas', 'a/b'])).toEqual(command('check', { project: '../app/canvas', args: ['a/b'] }))
+    expect(commandOf(['tokens', '--project', 'web'])).toEqual(command('tokens', { project: 'web' }))
+    expect(commandOf(['check', '--project=../app', 'a/b'])).toEqual(command('check', { project: '../app', args: ['a/b'] }))
     expect(commandOf(['tokens', '--project']).kind).toBe('error')
     expect(commandOf(['tokens', '--project=']).kind).toBe('error')
-    for (const name of ['dev', 'build', 'preview', 'check', 'tokens', 'status', 'init', 'sync', 'agents', 'restart'] as const) {
+    for (const name of ['check', 'tokens', 'status', 'init', 'sync', 'agents', 'restart'] as const) {
       expect(commandOf([name, '--project', 'p'])).toEqual(command(name, { project: 'p' }))
     }
     // `export` works on the tool, not on a project.
@@ -62,13 +61,9 @@ describe('commandOf', () => {
     expect(commandOf(['sync', '--agent', 'claude']).kind).toBe('error')
   })
 
-  test('--port for dev and preview only, a number from 1 to 65535', () => {
-    expect(commandOf(['dev', '--port', '5181'])).toEqual(command('dev', { port: 5181 }))
-    expect(commandOf(['preview', '--port=4173'])).toEqual(command('preview', { port: 4173 }))
-    for (const value of ['0', '65536', 'abc', '51.8', '-1']) expect(commandOf(['dev', '--port', value]).kind).toBe('error')
-    expect(commandOf(['dev', '--port']).kind).toBe('error')
-    expect(commandOf(['build', '--port', '5181']).kind).toBe('error')
-    expect(commandOf(['check', '--port', '5181']).kind).toBe('error')
+  test('the commands and the option of a server are gone', () => {
+    for (const name of ['dev', 'build', 'preview']) expect(commandOf([name]).kind).toBe('error')
+    expect(commandOf(['status', '--port', '1']).kind).toBe('error')
   })
 
   test('the arguments after --, and the same arguments with no --', () => {
@@ -82,9 +77,8 @@ describe('commandOf', () => {
   })
 
   test('an unknown option, and arguments for a command that takes none, are errors', () => {
-    expect(commandOf(['dev', '--strictPort']).kind).toBe('error')
-    expect(commandOf(['dev', '--host']).kind).toBe('error')
-    expect(commandOf(['build', 'dist']).kind).toBe('error')
+    expect(commandOf(['status', '--strictPort']).kind).toBe('error')
+    expect(commandOf(['status', 'x']).kind).toBe('error')
     expect(commandOf(['tokens', '--', 'x']).kind).toBe('error')
     expect(commandOf(['agents', 'x']).kind).toBe('error')
     expect(commandOf(['restart', 'x']).kind).toBe('error')
@@ -131,10 +125,7 @@ describe('commandOf for openspec', () => {
 
 describe('the scripts of the commands', () => {
   test('each script of a command exists', () => {
-    for (const name of commands) {
-      const script = scriptOf(name)
-      if (script !== null) expect(existsSync(join(root, 'tools', script))).toBe(true)
-    }
+    for (const script of Object.values(scripts)) expect(existsSync(join(root, 'tools', script))).toBe(true)
   })
 
   test('the usage names each command', () => {
@@ -148,88 +139,82 @@ describe('dispatchOf', () => {
   const named = (name: Command['name'], fields: Partial<Command> = {}): Command => ({
     name,
     project: null,
-    port: null,
     library: null,
     agents: [],
     yes: false,
     args: [],
     ...fields,
   })
-  // A host `/w/app` with `canvas/` set up, and the home folder `/w`.
+  // An app `/w/app`, and the home folder `/w`.
   const deps = (fields: Partial<DispatchDeps> = {}): DispatchDeps => ({
     env: {},
-    cwd: '/w/app',
+    cwd: '/w/app/src',
     tool,
     home: '/w',
-    exists: (path) => ['/w/app/package.json', '/w/app/canvas/canvas.config.ts', '/w/.git'].includes(path),
-    isFolder: (path) => path === '/w/app/canvas',
+    exists: (path) => path === '/w/app/vite.config.ts',
+    isFolder: (path) => path === '/w/app',
     ...fields,
   })
+  const onProjects = commands.filter((name) => name !== 'export')
 
-  test('a command finds the project of the host', () => {
-    for (const name of ['dev', 'build', 'preview', 'check', 'tokens', 'status', 'sync', 'agents', 'openspec', 'restart'] as const) {
-      expect(dispatchOf(named(name), deps())).toEqual({ kind: 'run', project: '/w/app/canvas' })
-    }
+  test('a command finds the app', () => {
+    for (const name of onProjects) expect(dispatchOf(named(name), deps())).toEqual({ kind: 'run', project: '/w/app' })
   })
 
-  test('init takes canvas/ of the host, also before it exists', () => {
-    expect(dispatchOf(named('init'), deps({ exists: (path) => path === '/w/app/package.json' }))).toEqual({
-      kind: 'run',
-      project: '/w/app/canvas',
-    })
-  })
-
-  test('a lookup that found no project is a refusal, but not for export', () => {
+  test('a lookup that found no app is a refusal, but not for export', () => {
     const none = deps({ cwd: '/w/other', exists: () => false })
-    expect(dispatchOf(named('dev'), none)).toMatchObject({ kind: 'fail', message: expect.stringContaining('No canvas project was found') })
+    for (const name of onProjects) expect(dispatchOf(named(name), none), name).toMatchObject({ kind: 'fail', message: expect.stringContaining('No Vite app was found') })
     expect(dispatchOf(named('export'), none)).toEqual({ kind: 'run', project: tool })
-    // A clone run from a host before init finds no project there either.
-    expect(dispatchOf(named('status'), deps({ tool: clone, exists: () => false }))).toMatchObject({ kind: 'fail' })
-    // In the folder of the clone, the clone is the project.
-    expect(dispatchOf(named('status'), deps({ tool: clone, cwd: clone, exists: () => false }))).toEqual({ kind: 'run', project: clone })
   })
 
-  test('a folder that the user named must be a folder; the lookup is not checked then', () => {
-    expect(dispatchOf(named('dev', { project: 'canvas' }), deps())).toEqual({ kind: 'run', project: '/w/app/canvas' })
-    expect(dispatchOf(named('dev', { project: 'none' }), deps())).toMatchObject({
+  test('the folder of the tool is a project for agents only', () => {
+    const inClone = deps({ tool: clone, cwd: `${clone}/tools`, exists: () => false, isFolder: () => true })
+    expect(dispatchOf(named('agents'), inClone)).toEqual({ kind: 'run', project: clone })
+    expect(dispatchOf(named('status'), inClone)).toMatchObject({ kind: 'fail', message: expect.stringContaining('--project sample') })
+    expect(dispatchOf(named('check', { project: clone }), inClone)).toMatchObject({ kind: 'fail', message: expect.stringContaining('is the folder of the tool') })
+    expect(dispatchOf(named('check', { project: `${clone}/sample` }), inClone)).toEqual({ kind: 'run', project: `${clone}/sample` })
+    // An installed tool is no project either.
+    expect(dispatchOf(named('agents'), deps({ cwd: tool, exists: () => false }))).toMatchObject({ kind: 'fail' })
+  })
+
+  test('a folder that the user named must be a folder', () => {
+    expect(dispatchOf(named('status', { project: '../../app' }), deps())).toEqual({ kind: 'run', project: '/w/app' })
+    expect(dispatchOf(named('status', { project: 'none' }), deps())).toMatchObject({
       kind: 'fail',
-      message: 'The project folder /w/app/none does not exist or is not a folder.',
+      message: 'The project folder /w/app/src/none does not exist or is not a folder.',
     })
     expect(dispatchOf(named('tokens'), deps({ env: { CANVAS_PROJECT: '/w/x' } }))).toMatchObject({ kind: 'fail' })
-    // The variable names the tool: no lookup, thus no refusal of the lookup.
-    expect(dispatchOf(named('tokens'), deps({ tool: clone, env: { CANVAS_PROJECT: clone }, isFolder: () => true }))).toEqual({
-      kind: 'run',
-      project: clone,
-    })
   })
 
-  test('a command that writes into the host refuses a path that cannot go into a shell command', () => {
+  test('a command that writes into the root of the app refuses a path that cannot go into a shell command', () => {
     for (const path of ['$work', 'a`b', 'a"b', 'a\rb']) {
-      const at = deps({ isFolder: () => true, exists: (file) => file === '/w/app/package.json' })
-      expect(dispatchOf(named('sync', { project: `${path}/canvas` }), at)).toMatchObject({ kind: 'fail', message: expect.stringContaining(path) })
-      expect(dispatchOf(named('init'), deps({ tool: `/w/${path}/editor` }))).toMatchObject({ kind: 'fail', message: expect.stringContaining(path) })
-      expect(dispatchOf(named('dev', { project: `${path}/canvas` }), at)).toMatchObject({ kind: 'run' })
+      const at = deps({ tool: `/w/${path}/editor` })
+      expect(dispatchOf(named('init'), at)).toMatchObject({ kind: 'fail', message: expect.stringContaining(path) })
+      expect(dispatchOf(named('status'), at)).toMatchObject({ kind: 'run' })
     }
-    // A folder above the host is not in the command.
-    const above = deps({ cwd: '/w/$x/app', tool: '/w/$x/app/node_modules/canvas-editor', exists: (path) => path === '/w/$x/app/package.json' })
-    expect(dispatchOf(named('init'), above)).toEqual({ kind: 'run', project: '/w/$x/app/canvas' })
+    // A folder above the app is not in the command.
+    const above = deps({ cwd: '/w/$x/app', tool: '/w/$x/app/node_modules/canvas-editor', exists: (path) => path === '/w/$x/app/vite.config.ts', isFolder: () => true })
+    expect(dispatchOf(named('init'), above)).toEqual({ kind: 'run', project: '/w/$x/app' })
   })
 
-  test('init, sync, agents, openspec and restart refuse a host that is the home folder; dev does not write there', () => {
-    const home = deps({ cwd: '/w/loose', exists: (path) => ['/w/.git', '/w/loose/canvas/canvas.config.ts'].includes(path) })
+  test('init, sync, agents, openspec and restart refuse the home folder; check does not write there', () => {
+    const home = deps({ cwd: '/w', exists: (path) => path === '/w/vite.config.ts', isFolder: () => true })
     for (const name of ['init', 'sync', 'agents', 'openspec', 'restart'] as const) {
-      expect(dispatchOf(named(name), home)).toMatchObject({ kind: 'fail', message: expect.stringContaining('The host would be /w') })
+      expect(dispatchOf(named(name), home)).toMatchObject({ kind: 'fail', message: expect.stringContaining('The project would be /w') })
     }
-    expect(dispatchOf(named('dev'), home)).toEqual({ kind: 'run', project: '/w/loose/canvas' })
+    expect(dispatchOf(named('check'), home)).toEqual({ kind: 'run', project: '/w' })
   })
 })
 
 describe('the npm scripts and the bin', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-  test('each npm script of a command runs it through bin/canvas.js, with no flag for the types', () => {
+  test('each npm script of a command runs it through bin/canvas.js, for the sample app where it needs a project', () => {
     expect(pkg.bin).toEqual({ canvas: 'bin/canvas.js' })
-    for (const name of commands) expect(pkg.scripts[name]).toBe(`node bin/canvas.js ${name}`)
+    for (const name of commands) {
+      const tool = name === 'agents' || name === 'export'
+      expect(pkg.scripts[name]).toBe(`node bin/canvas.js ${name}${tool ? '' : ' --project sample'}`)
+    }
     expect(JSON.stringify(pkg.scripts)).not.toContain('strip-types')
   })
 
@@ -249,26 +234,26 @@ describe('the npm scripts and the bin', () => {
 })
 
 describe('openspecCommand', () => {
-  let host = ''
+  let app = ''
 
-  // A host whose tool has a package of OpenSpec.
+  // An app whose tool has a package of OpenSpec.
   beforeEach(() => {
-    host = slashes(mkdtempSync(join(tmpdir(), 'canvas-openspec-')))
-    const folder = join(host, 'node_modules', openspecName)
+    app = slashes(mkdtempSync(join(tmpdir(), 'canvas-openspec-')))
+    const folder = join(app, 'node_modules', openspecName)
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ bin: { openspec: 'bin/openspec.js' } }))
   })
   afterEach(() => {
     vi.restoreAllMocks()
-    rmSync(host, { recursive: true, force: true })
+    rmSync(app, { recursive: true, force: true })
   })
 
-  const place = () => ({ disk: diskOf(), env: {}, project: `${host}/canvas`, host, tool: `${host}/node_modules/canvas-editor` })
-  const skill = () => join(host, '.agents', 'skills', 'openspec', 'SKILL.md')
+  const place = () => ({ disk: diskOf(), env: {}, project: app, tool: `${app}/node_modules/canvas-editor` })
+  const skill = () => join(app, '.agents', 'skills', 'openspec', 'SKILL.md')
 
   // A process that writes a skill, as `init` does, and ends with a code.
   const ended = (code: number | null, mode = 0o644) => async () => {
-    mkdirSync(join(host, '.agents', 'skills', 'openspec'), { recursive: true })
+    mkdirSync(join(app, '.agents', 'skills', 'openspec'), { recursive: true })
     writeFileSync(skill(), '`openspec list`\n')
     chmodSync(skill(), mode)
     return code
@@ -286,7 +271,7 @@ describe('openspecCommand', () => {
   })
 
   test('each call writes the stubs in the folders of the other agents', async () => {
-    mkdirSync(join(host, '.bot', 'skills'), { recursive: true })
+    mkdirSync(join(app, '.bot', 'skills'), { recursive: true })
     const text = '---\nname: openspec\ndescription: D.\n---\n`openspec list`\n'
     expect(
       await openspecCommand(place(), ['init'], async () => {
@@ -295,51 +280,51 @@ describe('openspecCommand', () => {
         return 0
       }),
     ).toBe(0)
-    expect(readFileSync(join(host, '.bot/skills/openspec/SKILL.md'), 'utf8')).toContain('](../../../.agents/skills/openspec/SKILL.md)')
+    expect(readFileSync(join(app, '.bot/skills/openspec/SKILL.md'), 'utf8')).toContain('](../../../.agents/skills/openspec/SKILL.md)')
   })
 
   test('each call puts the command of the tool into the skills that the tool set up', async () => {
-    mkdirSync(join(host, 'openspec'))
-    writeFileSync(join(host, 'openspec', 'config.yaml'), `# ${configMark}\n`)
+    mkdirSync(join(app, 'openspec'))
+    writeFileSync(join(app, 'openspec', 'config.yaml'), `# ${configMark}\n`)
     for (const args of [['config', '--scope', 'global', 'profile'], ['list']]) {
       expect(await openspecCommand(place(), args, ended(0))).toBe(0)
       expect(readFileSync(skill(), 'utf8')).toBe('`npx canvas openspec list`\n')
     }
   })
 
-  // Skills that the host set up itself, written a while ago.
-  const hostSkills = ['openspec', 'openspec-propose'].map((name) => () => join(host, '.agents', 'skills', name, 'SKILL.md'))
-  function writeHostSkills() {
-    for (const path of hostSkills) {
+  // Skills that the user set up, written a while ago.
+  const userSkills = ['openspec', 'openspec-propose'].map((name) => () => join(app, '.agents', 'skills', name, 'SKILL.md'))
+  function writeUserSkills() {
+    for (const path of userSkills) {
       mkdirSync(join(path(), '..'), { recursive: true })
       writeFileSync(path(), '`openspec list`\n')
       utimesSync(path(), 1, 1)
     }
   }
 
-  test('a call that writes no skill leaves the skills that the host set up itself, whatever its arguments', async () => {
-    writeHostSkills()
+  test('a call that writes no skill leaves the skills that the user set up, whatever its arguments', async () => {
+    writeUserSkills()
     for (const args of [['list'], ['init', '../other'], ['update']]) {
       expect(await openspecCommand(place(), args, async () => 0)).toBe(0)
-      for (const path of hostSkills) expect(readFileSync(path(), 'utf8')).toBe('`openspec list`\n')
+      for (const path of userSkills) expect(readFileSync(path(), 'utf8')).toBe('`openspec list`\n')
     }
   })
 
-  test('a call that wrote a skill of the host, also with the same text, puts the command of the tool into that file only', async () => {
-    writeHostSkills()
+  test('a call that wrote a skill of the user, also with the same text, puts the command of the tool into that file only', async () => {
+    writeUserSkills()
     expect(await openspecCommand(place(), ['config', 'profile'], ended(0))).toBe(0)
     const texts = ['`npx canvas openspec list`\n', '`openspec list`\n']
-    expect(hostSkills.map((path) => readFileSync(path(), 'utf8'))).toEqual(texts)
+    expect(userSkills.map((path) => readFileSync(path(), 'utf8'))).toEqual(texts)
     // The file of the tool does not make the others files of the tool.
     expect(await openspecCommand(place(), ['list'], async () => 0)).toBe(0)
-    expect(hostSkills.map((path) => readFileSync(path(), 'utf8'))).toEqual(texts)
+    expect(userSkills.map((path) => readFileSync(path(), 'utf8'))).toEqual(texts)
   })
 
-  test.runIf(process.platform !== 'win32')('a new link to a skill of the host is not a write of it', async () => {
-    writeHostSkills()
+  test.runIf(process.platform !== 'win32')('a new link to a skill of the user is not a write of it', async () => {
+    writeUserSkills()
     const linked = async () => {
-      mkdirSync(join(host, '.claude', 'skills'), { recursive: true })
-      symlinkSync(join(host, '.agents', 'skills', 'openspec'), join(host, '.claude', 'skills', 'openspec'))
+      mkdirSync(join(app, '.claude', 'skills'), { recursive: true })
+      symlinkSync(join(app, '.agents', 'skills', 'openspec'), join(app, '.claude', 'skills', 'openspec'))
       return 0
     }
     expect(await openspecCommand(place(), ['update'], linked)).toBe(0)
@@ -348,7 +333,7 @@ describe('openspecCommand', () => {
 
   test('Ctrl+C does not end the command while OpenSpec runs', async () => {
     const before = process.listenerCount('SIGINT')
-    const run = openspecProcess({ kind: 'run', file: process.execPath, args: ['-e', 'process.exit(3)'], cwd: host, env: process.env })
+    const run = openspecProcess({ kind: 'run', file: process.execPath, args: ['-e', 'process.exit(3)'], cwd: app, env: process.env })
     expect(process.listenerCount('SIGINT')).toBe(before + 1)
     expect(await run).toBe(3)
     expect(process.listenerCount('SIGINT')).toBe(before)
@@ -425,14 +410,19 @@ describe.runIf(openspecPackage(diskOf(), toolRoot) !== null)('canvas openspec wi
 })
 
 describe('canvas restart', () => {
+  // The config of an app with the plugin, by the path of the module: the
+  // folder has no `node_modules`.
+  const viteConfig = `import canvas from '${pathToFileURL(join(root, 'vite-plugin.js')).href}'\nexport default { plugins: [canvas()] }\n`
+
   test('a dry run changes nothing; --yes moves the content; a refusal exits with 1', () => {
     const project = mkdtempSync(join(tmpdir(), 'canvas-restart-'))
-    const screen = join(project, 'screens', 'a', 'one.tsx')
+    const screen = join(project, 'src', 'screens', 'a', 'one.tsx')
     const run = (...args: string[]) =>
       spawnSync(process.execPath, [join(root, 'bin', 'canvas.js'), 'restart', '--project', project, ...args], { encoding: 'utf8', timeout: 60_000 })
     try {
       writeFileSync(join(project, 'package.json'), '{}')
-      mkdirSync(join(project, 'screens', 'a'), { recursive: true })
+      writeFileSync(join(project, 'vite.config.js'), viteConfig)
+      mkdirSync(join(project, 'src', 'screens', 'a'), { recursive: true })
       writeFileSync(screen, 'one')
 
       // A dev server that runs: this process.
@@ -447,7 +437,7 @@ describe('canvas restart', () => {
       const dry = run()
       expect(dry.status).toBe(0)
       expect(dry.stdout).toContain('run the command again with --yes')
-      expect(dry.stdout).toContain('would move screens/')
+      expect(dry.stdout).toContain('would move src/screens/')
       expect(existsSync(screen)).toBe(true)
       expect(existsSync(join(project, 'archive'))).toBe(false)
 
@@ -457,7 +447,7 @@ describe('canvas restart', () => {
       expect(existsSync(screen)).toBe(false)
       const [stamp] = readdirSync(join(project, 'archive'))
       const archive = join(project, 'archive', stamp)
-      expect(readFileSync(join(archive, 'screens', 'a', 'one.tsx'), 'utf8')).toBe('one')
+      expect(readFileSync(join(archive, 'src', 'screens', 'a', 'one.tsx'), 'utf8')).toBe('one')
       const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
       expect(readFileSync(join(archive, 'README.md'), 'utf8')).toContain(version)
 
@@ -470,11 +460,4 @@ describe('canvas restart', () => {
       rmSync(project, { recursive: true, force: true })
     }
   }, 60_000)
-})
-
-describe('serverOptions', () => {
-  test('a port is strict; no port leaves the default of Vite', () => {
-    expect(serverOptions({ port: 5181 })).toEqual({ port: 5181, strictPort: true })
-    expect(serverOptions({ port: null })).toEqual({})
-  })
 })

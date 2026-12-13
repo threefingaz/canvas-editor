@@ -7,7 +7,7 @@
 
 import { counted } from '../../words.ts'
 import { deviationCount, type Issue } from '../../requests/format.ts'
-import { screenGroups, type Related } from '../../related/groups.ts'
+import { screenGroups, type ScreenGroup } from '../../related/groups.ts'
 import { unknownLinks, unreached } from '../../related/links.ts'
 import { own } from '../../own.ts'
 
@@ -19,7 +19,6 @@ export type ProjectScreen = {
   title: string
   width: number
   links: readonly string[]
-  stateOf?: string
   optionOf?: string
   error?: string
 }
@@ -33,7 +32,6 @@ export type ProjectRow = {
   id: string
   title: string
   width: number
-  relation: 'base' | 'state'
   // The count of the options of the screen.
   options: number
   // The count of the deviations; null while the issues are not read yet (a
@@ -52,22 +50,19 @@ export type ProjectRow = {
   error: string | null
 }
 
-export type ProjectGroup = { base: ProjectRow; states: ProjectRow[] }
+export type ProjectFlow = { flow: string; rows: ProjectRow[] }
 
-export type ProjectFlow = { flow: string; groups: ProjectGroup[] }
-
-// The flows in the order of the list, each with its groups (`screenGroups`):
-// a base screen and its states.
+// The flows in the order of the list, each with one row for each base screen
+// (`screenGroups`).
 export function projectRows(screens: readonly ProjectScreen[], issues: ProjectIssues, edits: ProjectEdits): ProjectFlow[] {
   const ids = new Set(screens.map((screen) => screen.id))
   const alone = new Set(unreached(screens))
-  const row = ({ screen, options }: Related<ProjectScreen>, relation: ProjectRow['relation']): ProjectRow => {
+  const row = ({ screen, options }: ScreenGroup<ProjectScreen>): ProjectRow => {
     const list = own(issues, screen.id)
     return {
       id: screen.id,
       title: screen.title,
       width: screen.width,
-      relation,
       options: options.length,
       deviations: list === undefined ? null : deviationCount(list),
       changes: own(edits, screen.id)?.length ?? 0,
@@ -86,10 +81,7 @@ export function projectRows(screens: readonly ProjectScreen[], issues: ProjectIs
   }
   return [...flows].map(([flow, list]) => ({
     flow,
-    groups: screenGroups(list).map((group) => ({
-      base: row(group.base, 'base'),
-      states: group.states.map((state) => row(state, 'state')),
-    })),
+    rows: screenGroups(list).map(row),
   }))
 }
 

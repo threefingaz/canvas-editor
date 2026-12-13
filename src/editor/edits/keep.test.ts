@@ -9,6 +9,7 @@ import {
   openKeep,
   optionHasNoOptions,
   optionsBlock,
+  routeHasNoOptions,
   staleKeep,
 } from './keep.ts'
 import type { Item } from './model.ts'
@@ -156,18 +157,22 @@ describe('staleKeep', () => {
 
 describe('optionsBlock', () => {
   test('a found element or the screen of a base screen with no keep takes a request', () => {
-    expect(optionsBlock({ option: false, element: true, block: null })).toBeNull()
+    expect(optionsBlock({ screen: {}, element: true, block: null })).toBeNull()
   })
 
   test('an option says so first, also with a lost element and a block', () => {
-    expect(optionsBlock({ option: true, element: false, block: 'blocked' })).toBe(optionHasNoOptions)
+    expect(optionsBlock({ screen: { optionOf: 'a/one' }, element: false, block: 'blocked' })).toBe(optionHasNoOptions)
+  })
+
+  test('a screen of an app with its own router says so', () => {
+    expect(optionsBlock({ screen: { path: '/clients' }, element: true, block: null })).toBe(routeHasNoOptions)
   })
 
   test('a lost element comes before the block of an open keep', () => {
-    expect(optionsBlock({ option: false, element: false, block: 'blocked' })).toBe(noElementForOptions)
+    expect(optionsBlock({ screen: {}, element: false, block: 'blocked' })).toBe(noElementForOptions)
   })
 
   test('an open keep blocks a found element and the screen', () => {
-    expect(optionsBlock({ option: false, element: true, block: 'blocked' })).toBe('blocked')
+    expect(optionsBlock({ screen: {}, element: true, block: 'blocked' })).toBe('blocked')
   })
 })

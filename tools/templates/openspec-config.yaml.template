@@ -8,10 +8,11 @@ context: |
   product, and each one can be missing:
 
   - The context (the vocabulary, the roles, the limits): context.md, in the
-    root of the repository. Read it first, and take the words from it.
+    root of the app. Read it first, and take the words from it.
   - Stories (why, and what a person does in their work):
     {{stories}}/<flow>.md, one file for each flow.
-  - Screens (how it looks): {{screens}}/<flow>/<name>.tsx.
+  - Screens (how it looks): {{screens}}. A screen is working code:
+    its states are the values of its controls (useControl).
   - Specifications (what the system does, and why it was decided): openspec/.
 
   When a layer is there, use it. When context.md or a story file is not
@@ -22,7 +23,7 @@ context: |
   conditions, the states. A choice of a layout is no requirement.
 
   The command line of OpenSpec runs as `{{openspec}} <command>`, from the
-  root of the repository. There is no bare `openspec` command: where its
+  root of the app. There is no bare `openspec` command: where its
   output names one as the next step, run it in this form.
 
 rules:

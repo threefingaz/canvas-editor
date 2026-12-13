@@ -1,0 +1,17 @@
+import { useControl } from 'canvas-editor/runtime'
+
+export const meta = { title: 'Welcome', width: {{width}} }
+
+// The first screen of the canvas. `visit` is a control: the panel of the
+// prototype switches it, and the canvas shows a frame for each of its values.
+export default function Welcome() {
+  const visit = useControl('visit', ['first', 'later'])
+  const first = visit === 'first'
+  return (
+    <main>
+      <h1>{first ? 'Welcome' : 'Welcome back'}</h1>
+      <p>{first ? 'Create a project to start.' : 'Two projects changed since yesterday.'}</p>
+      <button type="button">{first ? 'Create a project' : 'Open the projects'}</button>
+    </main>
+  )
+}

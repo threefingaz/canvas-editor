@@ -2,7 +2,7 @@ import type { ScreenAction } from '../../requests/api.ts'
 import type { RelatedScreen } from '../../related/groups.ts'
 import { bubble } from '../comments/bubble-store.ts'
 import { edits } from '../edits/store.ts'
-import { issues } from '../issues/store.ts'
+import { screenIssues } from '../issues/store.ts'
 import { fileErrors } from '../requests/file-errors.ts'
 import { editorSync } from '../requests/sync.ts'
 import { screensClient, type ActionResult } from './client.ts'
@@ -16,7 +16,7 @@ export function runScreenAction(action: ScreenAction, list: readonly RelatedScre
     list,
     sync: editorSync(),
     edits,
-    issues,
+    issues: screenIssues,
     drafts: bubble,
     report: fileErrors.report,
   })

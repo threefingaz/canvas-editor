@@ -9,7 +9,7 @@ import { messageOf, parseTokens, type Token } from '../../tokens/format.ts'
 
 export type TokenFile = { tokens: Token[]; error: null } | { tokens: null; error: string }
 
-const writeAgain = 'Run `canvas tokens` (as AGENTS.md says) to write it from the library pack.'
+const writeAgain = 'Run `canvas tokens` (as AGENTS.md says) to write it from the token entry.'
 
 export function readTokenFile(text: string | undefined): TokenFile {
   if (text === undefined) return { tokens: null, error: `There is no tokens.json. ${writeAgain}` }

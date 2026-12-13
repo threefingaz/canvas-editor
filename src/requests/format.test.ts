@@ -554,3 +554,20 @@ describe('formatIssues', () => {
     expect(parseIssues(JSON.parse(formatIssues(issues)))).toEqual(issues)
   })
 })
+
+describe('the values of the controls of an edit and an issue', () => {
+  const controls = { invites: 'wrong email', theme: 'dark' }
+  const withControls = (value: unknown) => ({ ...request, edits: [{ ...edits[5], controls: value }] })
+
+  test('stay in the two directions', () => {
+    const file = { ...request, edits: [{ ...edits[5], controls }, edits[6]] }
+    expect(parseRequest(JSON.parse(formatRequest(file)))).toEqual(file)
+    const issues = { version: 1, screen: request.screen, file: request.file, issues: [{ kind: 'not-library', target, controls }] } as IssuesFile
+    expect(parseIssues(JSON.parse(formatIssues(issues)))).toEqual(issues)
+  })
+
+  test('are texts by name, one or more: the default combination has none', () => {
+    expect(() => parseRequest(withControls({}))).toThrow('the default combination has no "controls"')
+    for (const value of [null, 'x', ['x'], { invites: 1 }]) expect(() => parseRequest(withControls(value))).toThrow(/controls/)
+  })
+})

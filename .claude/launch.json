@@ -2,23 +2,16 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "canvas-editor",
+      "name": "sample",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
-      "port": 5173
+      "runtimeArgs": ["run", "dev", "--workspace", "sample", "--", "--port", "5191", "--strictPort"],
+      "port": 5191
     },
     {
-      "name": "canvas-editor-no-pack",
+      "name": "sample-built",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--port", "5174"],
-      "env": { "CANVAS_NO_PACK": "1" },
-      "port": 5174
-    },
-    {
-      "name": "canvas-site",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "preview", "--", "--port", "4173"],
-      "port": 4173
+      "runtimeArgs": ["run", "preview", "--workspace", "sample", "--", "--port", "4191", "--strictPort"],
+      "port": 4191
     }
   ]
 }

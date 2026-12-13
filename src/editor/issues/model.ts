@@ -30,8 +30,8 @@ import { sameLength } from '../tokens/normalize.ts'
 //   person must scroll to the side. Only the page shows it; an agent cannot
 //   see its screen, and reads it here.
 // - `render-error`: the screen cannot be rendered or read.
-// - `relation`: the relation of the screen in its `meta` (`stateOf`,
-//   `optionOf`) breaks a rule of the list, with the cause (`relationError` of
+// - `relation`: the relation of the screen in its `meta`
+//   (`optionOf`) breaks a rule of the list, with the cause (`relationError` of
 //   its entry). The screen then shows as a base screen.
 
 // A screen element: the target of its place in the code, the rows that the

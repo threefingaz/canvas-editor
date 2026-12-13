@@ -1,8 +1,10 @@
 // The place of each frame on the canvas, in world coordinates. One flow is one
-// row. A row is a sequence of groups (`screenGroups`): a base screen and its
-// states, left to right. The options of a frame are a column below it. The
-// groups, the states and the options keep the order of the list. The user
-// does not move frames.
+// row. A row is a sequence of groups (`screenGroups`): the main frame of a base
+// screen, with its options in a column below it, then each other frame of that
+// screen (a different combination of its controls, a pinned width) at its
+// right. A pinned frame of an option is in the column, below its option. The
+// groups, the options and the frames keep the order of the list. The user does
+// not move frames.
 //
 // An option with a part (`part.ts`) shows cropped to its block. Its box is
 // still the box of its iframe, thus the corner of the box is the corner of
@@ -12,11 +14,14 @@
 // whole frame would be (`shownRect`).
 
 import type { ScreenEntry } from 'virtual:canvas-screens'
-import { screenGroups, type Related } from '../../related/groups.ts'
+import { screenGroups, type ScreenGroup } from '../../related/groups.ts'
+import { groupBy } from '../lists.ts'
 import { cropOf } from './part.ts'
 import type { Rect } from './viewport.ts'
 
-export type LayoutScreen = Pick<ScreenEntry, 'id' | 'flow' | 'width' | 'error' | 'stateOf' | 'optionOf'>
+// A frame of a screen (`FrameEntry`): `id` is the id of the frame, and
+// `screenId` the one of the screen.
+export type LayoutScreen = Pick<ScreenEntry, 'id' | 'flow' | 'width' | 'error' | 'optionOf'> & { screenId: string }
 
 // The box of a frame keeps the entry of its screen. The box is the box of
 // the iframe, in world coordinates. `crop` is the part of the frame that
@@ -50,7 +55,7 @@ export function shownRect(box: Pick<FrameBox, 'x' | 'y' | 'width' | 'height' | '
 
 export type FrameLayout<S extends LayoutScreen = LayoutScreen> = { frames: FrameBox<S>[]; bounds: Rect }
 
-// The space between two frames of a group: a base and its states.
+// The space between two frames of a group: the combinations of one screen.
 export const frameGap = 80
 // The space between two groups of a row, wider than `frameGap`, thus a group
 // reads as one thing.
@@ -74,8 +79,8 @@ export const maxFrameHeight = 20000
 
 const noParts: ReadonlyMap<string, Rect> = new Map()
 
-// `heights` has the measured heights by screen id. `parts` has the rectangle
-// of the part of each screen that shows cropped (`croppedParts`), by screen
+// `heights` has the measured heights by frame id. `parts` has the rectangle
+// of the part of each frame that shows cropped (`croppedParts`), by frame
 // id, in the coordinates of its frame document; a screen with no entry shows
 // whole.
 export function layoutFrames<S extends LayoutScreen>(
@@ -84,12 +89,7 @@ export function layoutFrames<S extends LayoutScreen>(
   parts: ReadonlyMap<string, Rect> = noParts,
 ): FrameLayout<S> {
   // The rows in the order of the first screen of each flow.
-  const rows = new Map<string, S[]>()
-  for (const screen of screens) {
-    const row = rows.get(screen.flow)
-    if (row) row.push(screen)
-    else rows.set(screen.flow, [screen])
-  }
+  const rows = groupBy(screens, (screen) => screen.flow)
 
   const heightOf = (screen: S) => heights.get(screen.id) ?? (screen.error ? errorFrameHeight : defaultFrameHeight)
 
@@ -100,16 +100,29 @@ export function layoutFrames<S extends LayoutScreen>(
   for (const row of rows.values()) {
     let x = 0
     let rowHeight = 0
+    // The frames of each screen. The first one leads: the main frame, which has
+    // the id of its screen, else the first one in the list (the view of one
+    // frame has no main frame). The others stand next to it.
+    const leads: S[] = []
+    const others = new Map<string, S[]>()
+    for (const [screenId, items] of groupBy(row, (item) => item.screenId)) {
+      const lead = items.find((item) => item.id === screenId) ?? items[0]
+      leads.push(lead)
+      others.set(screenId, items.filter((item) => item !== lead))
+    }
     // A column: a frame and its options below it, as wide as its widest
     // frame. It gives the width of the column. A frame with a crop takes the
     // room of its crop, and its box starts before that room.
-    const column = ({ screen, options }: Related<S>): number => {
+    const column = ({ screen, options }: Pick<ScreenGroup<S>, 'screen' | 'options'>): number => {
       let columnY = y
       let columnWidth = 0
       const first = frames.length
       // The base of the column is at 0, thus the index of an option is its
-      // number.
-      for (const [number, item] of [screen, ...options].entries()) {
+      // number; a pinned frame of an option has the number of the option.
+      const items = [screen, ...options].flatMap((item, number) =>
+        number === 0 ? [{ item, number }] : [item, ...(others.get(item.screenId) ?? [])].map((frame) => ({ item: frame, number })),
+      )
+      for (const { item, number } of items) {
         const frameHeight = heightOf(item)
         const part = item.error ? undefined : parts.get(item.id)
         const crop = part && cropOf(part, { width: item.width, height: frameHeight })
@@ -131,12 +144,12 @@ export function layoutFrames<S extends LayoutScreen>(
       width = Math.max(width, x + columnWidth)
       return columnWidth
     }
-    screenGroups(row).forEach((group, index) => {
+    screenGroups(leads).forEach((group, index) => {
       if (index > 0) x += groupGap
-      x += column(group.base)
-      for (const state of group.states) {
+      x += column(group)
+      for (const frame of others.get(group.screen.screenId) ?? []) {
         x += frameGap
-        x += column(state)
+        x += column({ screen: frame, options: [] })
       }
     })
     height = y + rowHeight
@@ -148,8 +161,8 @@ export function layoutFrames<S extends LayoutScreen>(
 
 // The frame height for the measured height of a frame document: the content
 // height, but not less than the viewport height.
-export function frameHeight(measured: number): number {
-  return Math.min(maxFrameHeight, Math.max(defaultFrameHeight, Math.ceil(measured)))
+export function frameHeight(measured: number, least = defaultFrameHeight): number {
+  return Math.min(maxFrameHeight, Math.max(least, Math.ceil(measured)))
 }
 
 // The parts of an iframe that the measure uses; a plain object in the tests.
@@ -191,16 +204,23 @@ const growRounds = 4
 // long page that scrolls by itself is not read) the measure asks
 // `scrollers` for the parts that hide content (`hidingParts`), and
 // `probedHeight` gives the height that shows all of their content.
-export function measureHeight(frame: MeasuredFrame, scrollers?: () => readonly Scroller[]): number | null {
+//
+// `leastHeight` is the least height: the one of the layout, or the height of
+// the window for the one frame that fills it.
+export function measureHeight(
+  frame: MeasuredFrame,
+  scrollers?: () => readonly Scroller[],
+  leastHeight = defaultFrameHeight,
+): number | null {
   const root = frame.contentDocument?.documentElement
   if (!root) return null
-  const least = `${defaultFrameHeight}px`
+  const least = `${leastHeight}px`
   if (frame.style.height !== least) frame.style.height = least
   // The height of the document at the least height: more than the least
   // height by the margins around a root as tall as the viewport.
-  const base = Math.max(defaultFrameHeight, root.scrollHeight)
-  const parts = scrollers && base <= defaultFrameHeight + probeHeight ? scrollers() : []
-  const height = frameHeight(parts.length > 0 ? probedHeight(frame, parts, base) : base)
+  const base = Math.max(leastHeight, root.scrollHeight)
+  const parts = scrollers && base <= leastHeight + probeHeight ? scrollers() : []
+  const height = frameHeight(parts.length > 0 ? probedHeight(frame, parts, base, leastHeight) : base, leastHeight)
   const result = `${height}px`
   if (frame.style.height !== result) frame.style.height = result
   return height
@@ -220,7 +240,7 @@ const hiddenOf = (part: Scroller) => part.scrollHeight - part.clientHeight
 // that scrolls) does not get taller, and a part whose content grows with it
 // hides the same at each height: these stay as they are. The function
 // leaves the frame at a height of a trial; the caller sets the result.
-function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: number): number {
+function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: number, leastHeight: number): number {
   const read = parts
     .map((part) => ({ part, client: part.clientHeight, hidden: hiddenOf(part) }))
     .filter((item) => item.hidden > 0)
@@ -233,7 +253,7 @@ function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: nu
     measured = Math.max(measured, base + item.hidden / follower.share)
   }
 
-  frame.style.height = `${defaultFrameHeight + probeHeight}px`
+  frame.style.height = `${leastHeight + probeHeight}px`
   // The parts that show all of their content at the probe stopped at their
   // content: the share that they got is not known yet.
   const stopped: typeof read = []
@@ -256,7 +276,7 @@ function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: nu
         shown = true
         continue
       }
-      const share = (item.part.clientHeight - item.client) / (trial - defaultFrameHeight)
+      const share = (item.part.clientHeight - item.client) / (trial - leastHeight)
       if (share >= leastShare) follow(item, share)
     }
     if (shown) measured = Math.max(measured, trial)
@@ -264,7 +284,7 @@ function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: nu
   // The content of a part can get taller with the frame (a child with a
   // height in `vh`): look again at the new height, a few times at most.
   for (let round = 0; round < growRounds && followers.length > 0 && measured < maxFrameHeight; round += 1) {
-    frame.style.height = `${frameHeight(measured)}px`
+    frame.style.height = `${frameHeight(measured, leastHeight)}px`
     const rest = Math.max(...followers.map((follower) => hiddenOf(follower.part) / follower.share))
     if (rest < 1) break
     measured += rest

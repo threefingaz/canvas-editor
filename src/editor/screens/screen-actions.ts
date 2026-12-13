@@ -1,5 +1,9 @@
 import type { IdChange, ScreenAction } from '../../requests/api.ts'
-import { relationOf } from '../../related/groups.ts'
+import { samePin, type FramePin } from '../../related/pins.ts'
+import type { ScreenEntry } from 'virtual:canvas-screens'
+import { framesOf, type FrameEntry, type KnownControls } from '../canvas/frame-controls.ts'
+import { screenIdOf } from '../canvas/frame-id.ts'
+import { isBase } from '../../related/groups.ts'
 import { flowProblem, idOf, memberName, nameProblem, renameClashes } from '../../related/names.ts'
 import { capitalized } from '../../words.ts'
 import { movedScreens } from './follow.ts'
@@ -16,11 +20,14 @@ export type ActionScreen = {
   flow: string
   name: string
   title: string
-  stateOf?: string
   optionOf?: string
   error?: string
   links: readonly string[]
+  path?: string
 }
+
+const leastPinWidth = 200
+const mostPinWidth = 4000
 
 export type MenuAction = 'rename' | 'title' | 'flow' | 'left' | 'right' | 'delete'
 
@@ -36,14 +43,9 @@ export const menuLabels: Record<MenuAction, string> = {
   delete: 'Delete…',
 }
 
-function isBase(screen: ActionScreen): boolean {
-  return relationOf(screen) === 'base'
-}
-
 // The place of a base screen among the base screens of its row, in the
 // sequence of the list (`flow.json`, then by name), at each width: the
-// position that `reorder` takes. Null for a state, an option and an unknown
-// id.
+// position that `reorder` takes. Null for an option and an unknown id.
 export function rowPlace(list: readonly ActionScreen[], id: string): { index: number; count: number } | null {
   const screen = list.find((item) => item.id === id)
   if (!screen || !isBase(screen)) return null
@@ -51,28 +53,55 @@ export function rowPlace(list: readonly ActionScreen[], id: string): { index: nu
   return { index: row.findIndex((item) => item.id === id), count: row.length }
 }
 
-// The items of the menu of a screen. A state and an option have the place of
-// their base in the row, thus no "Move left" and no "Move right"; they stay
-// in the flow of their base, thus "Move to flow…" is off. A file with an
+// The items of the menu of a screen. An option has the place of its base in
+// the row, thus no "Move left" and no "Move right"; it stays in the flow of
+// its base, thus "Move to flow…" is off. A file with an
 // error can only be deleted: the server reads the other actions from the
-// file.
+// file. A screen of an app with its own router (`path`) has only its move in
+// the row, which `flow.json` holds: it has no file that the tool can move.
 export function menuItems(list: readonly ActionScreen[], id: string): MenuItem[] {
   const screen = list.find((item) => item.id === id)
   if (!screen) return []
   const error = screen.error === undefined ? null : 'The screen file has an error: fix it first'
   const place = rowPlace(list, id)
   const item = (action: MenuAction, off: string | null): MenuItem => ({ action, label: menuLabels[action], off })
-  const items = [
-    item('rename', error),
-    item('title', error),
-    item('flow', error ?? (isBase(screen) ? null : 'A state or an option stays in the flow of its base')),
-  ]
+  const hasFile = screen.path === undefined
+  const items: MenuItem[] = []
+  if (hasFile) {
+    items.push(item('rename', error))
+    items.push(item('title', error))
+    items.push(item('flow', error ?? (isBase(screen) ? null : 'An option stays in the flow of its base')))
+  }
   if (place !== null) {
     items.push(item('left', error ?? (place.index === 0 ? 'The screen is the first of its row' : null)))
     items.push(item('right', error ?? (place.index === place.count - 1 ? 'The screen is the last of its row' : null)))
   }
-  items.push(item('delete', null))
+  if (hasFile) items.push(item('delete', null))
   return items
+}
+
+export type FrameAction = 'add-frame' | 'keep-frame' | 'remove-frame'
+
+// The items of the menu about the frames of the screen: a new frame at a
+// combination and a width, and for a frame that is on the canvas only for now
+// or that is pinned, to keep it or to take it out.
+export function frameItems({ kind, error }: Pick<FrameEntry, 'kind' | 'error'>): { action: FrameAction; label: string }[] {
+  if (error !== undefined) return []
+  const items: { action: FrameAction; label: string }[] = [{ action: 'add-frame', label: 'Add a frame…' }]
+  if (kind === 'visit') items.push({ action: 'keep-frame', label: 'Keep this frame' })
+  if (kind === 'pin') items.push({ action: 'remove-frame', label: 'Remove this frame' })
+  return items
+}
+
+// Why a frame cannot be added, or null: a width that is not a whole number of
+// pixels, or a frame that the canvas shows anyway.
+export function pinProblem(screen: ScreenEntry | undefined, pin: FramePin, known: KnownControls | undefined): string | null {
+  if (!screen) return 'The screen is no longer in the list'
+  if (!Number.isInteger(pin.width) || pin.width < leastPinWidth || pin.width > mostPinWidth) {
+    return `The width is a whole number from ${leastPinWidth} to ${mostPinWidth}`
+  }
+  const there = framesOf(screen, known).some((frame) => samePin(frame, pin))
+  return there ? 'The canvas has this frame already: choose a different value or width' : null
 }
 
 // The action of "Move left" (-1) and "Move right" (1), or null when the
@@ -85,7 +114,7 @@ export function moveAction(list: readonly ActionScreen[], id: string, step: -1 |
 }
 
 // What a rename to `to` changes, as the server plans it: the id of the
-// screen, and the ids of its states and options (a name that starts with the
+// screen, and the ids of its options (a name that starts with the
 // name of the screen and `-` follows the new name). `problem` is why the
 // server would refuse it, or null.
 export type RenamePreview = { id: string; changes: IdChange[]; problem: string | null }
@@ -101,7 +130,7 @@ export function renamePreview(
   if (!screen) return result([], `no screen has the id '${id}'`)
   const problem = (to.name === '' ? 'The name is empty' : null) ?? nameProblem(to.name) ?? flowProblem(to.flow)
   if (problem !== null) return result([], problem)
-  if (!isBase(screen) && to.flow !== screen.flow) return result([], 'A state or an option stays in the flow of its base')
+  if (!isBase(screen) && to.flow !== screen.flow) return result([], 'An option stays in the flow of its base')
   if (next === id) return result([], 'This is the id of the screen now')
   const members = movedScreens(list, { action: 'rename', screen: id, flow: to.flow, name: to.name }).slice(1)
   const byId = new Map(list.map((item) => [item.id, item]))
@@ -120,8 +149,8 @@ export function renamePreview(
   return result(changes, clash === undefined ? null : capitalized(clash))
 }
 
-// What a delete takes into the trash with the screen (its states, and the
-// options of the screen and of its states), and the screens that link to one
+// What a delete takes into the trash with the screen (its options),
+// and the screens that link to one
 // of these and keep a broken link.
 export type DeleteSummary = { members: ActionScreen[]; linkedBy: ActionScreen[] }
 
@@ -148,22 +177,47 @@ export function flowsOf(list: readonly ActionScreen[]): string[] {
   return [...new Set(list.map((item) => item.flow))]
 }
 
-// The editor after an applied action: the screen of the Changes tab follows
-// its new id, or is null when it was deleted; the selected elements and the
-// bubble of a screen whose id changed go, because its frame is a new one.
+// The ids that an action changed, each with its new one (null: deleted).
+function movedIds(changes: readonly IdChange[]): Map<string, string | null> {
+  return new Map(changes.flatMap((change) => (change.from === null ? [] : [[change.from, change.to] as const])))
+}
+
+// The id of a screen after an applied action; null when it was deleted.
+export function idAfter(changes: readonly IdChange[], id: string): string | null {
+  const moved = movedIds(changes)
+  return moved.has(id) ? moved.get(id)! : id
+}
+
+// The values by the id of a screen after an applied action, each under its new
+// id, and with no deleted screen.
+export function keysAfter<T>(changes: readonly IdChange[], values: ReadonlyMap<string, T>): ReadonlyMap<string, T> {
+  return new Map([...values].flatMap(([id, value]): [string, T][] => {
+    const next = idAfter(changes, id)
+    return next === null ? [] : [[next, value]]
+  }))
+}
+
+// The id of a frame after an applied action, with its combination and its
+// width; null when its screen was deleted.
+export function frameAfter(changes: readonly IdChange[], frameId: string): string | null {
+  const screenId = screenIdOf(frameId)
+  const next = idAfter(changes, screenId)
+  return next === null ? null : `${next}${frameId.slice(screenId.length)}`
+}
+
+// The editor after an applied action: the selected elements and the bubble of
+// a screen whose id changed go, because its frame is a new one.
 // `selected`: the screen of each selected element. `dropSelection`: the ids
 // of the screens whose elements leave the selection, each one time; the
 // elements of the other screens stay.
-export type ViewAfter = { listed: string | null; dropSelection: string[]; closeBubble: boolean }
+export type ViewAfter = { dropSelection: string[]; closeBubble: boolean }
 
 export function viewAfter(
   changes: readonly IdChange[],
-  view: { listed: string | null; selected: readonly string[]; bubble: string | null },
+  view: { selected: readonly string[]; bubble: string | null },
 ): ViewAfter {
-  const moved = new Map(changes.flatMap((change) => (change.from === null ? [] : [[change.from, change.to] as const])))
-  const follow = (id: string | null) => (id !== null && moved.has(id) ? moved.get(id)! : id)
+  const moved = movedIds(changes)
   return {
-    listed: follow(view.listed),
     dropSelection: [...new Set(view.selected)].filter((id) => moved.has(id)),
     closeBubble: view.bubble !== null && moved.has(view.bubble),
   }

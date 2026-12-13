@@ -1,3 +1,4 @@
+import { isBase, takesOptions } from '../../related/groups.ts'
 import type { Edit } from '../../requests/format.ts'
 import { isPlaced, type Item } from './model.ts'
 
@@ -73,14 +74,19 @@ export function staleKeep(edit: Edit, options: readonly string[]): boolean {
 
 // The reasons why the options panel takes no request, in this order.
 export const optionHasNoOptions = 'An option has no options.'
+export const routeHasNoOptions = 'An option is a screen file, and the screens of this app are routes of its own router.'
 export const noElementForOptions = 'The element is not found in the frame, thus it takes no request for options.'
 
 // The reason why the options panel takes no request, or null when it takes
-// one: the screen is an option, then the element of the panel is not found
+// one: the screen can have none (`takesOptions`), then the element of the panel is not found
 // (`element` false; true for the whole screen), then the reason why the
 // screen takes no edit (`block`, an open `keep`).
-export function optionsBlock(state: { option: boolean; element: boolean; block: string | null }): string | null {
-  if (state.option) return optionHasNoOptions
+export function optionsBlock(state: {
+  screen: { optionOf?: string; path?: string }
+  element: boolean
+  block: string | null
+}): string | null {
+  if (!takesOptions(state.screen)) return isBase(state.screen) ? routeHasNoOptions : optionHasNoOptions
   if (!state.element) return noElementForOptions
   return state.block
 }

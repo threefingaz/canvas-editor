@@ -1,28 +1,31 @@
 // `canvas status`: the state of a project as a list that a person and an
-// agent read. It is the proof of the setup that needs no page: the library and
-// its level, the provider, the tokens by group, the library skill, the
-// `AGENTS.md` of the pack, the input material, the context, the screens, the
-// stories, OpenSpec, the handoff, the findings of the check, the command of
-// the agent, and the version of the tool that wrote the copy of the guide.
+// agent read. It is the proof of the setup that needs no page: the plugin in
+// the Vite config, the library and its level, the tokens by group, the
+// guidance of the library, the input material, the context, the screens, the
+// stories, OpenSpec, the handoff, the findings of the check, the way to the
+// agent, the dev server, and the version of the tool that wrote the copy of
+// the guide.
 //
 // `readStatus` reads the project from the disk; `statusText` (pure) gives the
 // text.
 
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { posix } from 'node:path'
-import { config } from '../canvas.config.ts'
+import { guidePath } from '../src/editor/requests/agent-sentence.ts'
 import { counted } from '../src/words.ts'
-import { connectSentence, librarySetupSkill, tokensSentence } from '../src/frame/library-setup.ts'
+import { connectSentence, librarySetupSkill, tokensSentence } from '../src/library-setup.ts'
 import { isRecord, messageOf, parseTokens, tokenGroups, type TokenGroup } from '../src/tokens/format.ts'
-import { agentOf, settingText, wayText, type AgentChoice, type AgentWay } from './agent.ts'
-import { checkProject, readProjectScreens, type FindingKind } from './check.ts'
+import { agentOf, settingText, wayText, type AgentWay } from './agent.ts'
+import { noPluginText, readAppSettings, type AppSettings } from './app-config.ts'
+import { checkProject, type FindingKind } from './check.ts'
 import { devRecordName, readDevServer } from './dev-record.ts'
 import { contentOf, contextPresence, diskOf, filesBelow, handoffDocuments, type Disk } from './disk.ts'
-import { guideVersion, inputOf, openspecStubs, syncPlan, toolVersionOf } from './init.ts'
+import { guideVersion, hasCopy, inputOf, openspecStubs, syncPlan, toolVersionOf } from './init.ts'
+import { levelOf, type Level } from './library-info.ts'
 import { installStep, setupOf } from './openspec.ts'
-import { levelOf, librarySources, packErrorText, providerPath, readPackState, type Level } from './pack.ts'
-import { projectDefaults, readProjectSettings, type ProjectSettings } from './project-config.ts'
-import { contextFile, guideName, handoffDocument, handoffFolder, hostRoot, isInside, openspecFolder, projectConfigName, samePath, sourcesFolder, storiesFolder } from './project.ts'
+import { defaultSettings, type AgentSetting, type Settings } from './options.ts'
+import { contextFile, guideHome, guideName, handoffDocument, handoffFolder, openspecFolder, sourcesFolder, storiesFolder, tokensFile, workFolder } from './project.ts'
+import { readScreenList } from './screen-files.ts'
 
 export type TokenState =
   | { kind: 'missing' }
@@ -36,18 +39,18 @@ export type StoriesState =
   | { kind: 'ok'; drawn: string[]; undrawn: string[]; missing: string[] }
   | { kind: 'error'; message: string }
 
-// The input material in the host root: the count of its files.
+// The input material of the project: the count of its files.
 export type SourcesState = { kind: 'ok'; files: number } | { kind: 'error'; message: string }
 
-// The context of the project in the host root: there or not.
+// The context of the project: there or not.
 export type ContextState = { kind: 'ok'; exists: boolean } | { kind: 'error'; message: string }
 
-// The handoff documents in the host root: the name of the newest one, or null
+// The handoff documents of the project: the name of the newest one, or null
 // with none.
 export type HandoffState = { kind: 'ok'; newest: string | null } | { kind: 'error'; message: string }
 
-// OpenSpec: no package (with what installs it), installed and not set up in
-// the host, the same with an `openspec/` that the tool did not make (`own`:
+// OpenSpec: no package (with what installs it), installed and not set up
+// in the app, the same with an `openspec/` that the tool did not make (`own`:
 // `canvas init` does not set it up), or set up, with the count of the open
 // changes.
 export type OpenspecState =
@@ -59,20 +62,18 @@ export type OpenspecState =
 
 export type Status = {
   project: string
-  // The host root, or null in standalone.
-  host: string | null
-  // The pack, or null with none; an error of the pack state as its text.
-  library: { name: string; sources: string[]; folder: string } | null
-  packError: string | null
+  // The plugin in the Vite config of the app: there, not there, or a config
+  // that cannot be read.
+  plugin: Exclude<AppSettings['kind'], 'error'> | { error: string }
+  // The sources of the library (the option `library`) and its level.
+  library: readonly string[]
   level: Level
-  // The provider of the pack, relative to the project, and whether it exists.
-  provider: { path: string; exists: boolean } | null
+  // The token entry (the option `tokens`), or null, and the token file.
+  tokenEntry: string | null
   tokens: TokenState
-  // The library skill of the pack, relative to the project, or null with none.
-  skill: string | null
-  // The `AGENTS.md` of the pack, relative to the project, and whether it
-  // exists. Null with no pack.
-  packGuide: { path: string; exists: boolean } | null
+  // The skills of the library and its `AGENTS.md`, relative to the app.
+  skills: string[]
+  libraryGuide: string | null
   sources: SourcesState
   context: ContextState
   screens: { count: number; flows: number }
@@ -80,21 +81,22 @@ export type Status = {
   openspec: OpenspecState
   handoff: HandoffState
   check: { findings: number; kinds: Partial<Record<FindingKind, number>> }
-  // The setting `agent` and its way in the environment of this command.
-  agent: { setting: AgentChoice; way: AgentWay }
-  // The dev server of the project that runs (`dev-record.ts`), or null.
+  // The option `agent` and its way in the environment of this command.
+  agent: { setting: AgentSetting; way: AgentWay }
+  // The dev server of the app that runs (`dev-record.ts`), or null.
   dev: { url: string } | null
   tool: string
-  // The copy of the guide in a host: the version that wrote it (null when the
-  // copy has no version line), the count of files that `canvas sync` would
-  // write (null when it refuses: no project), and the error of that plan
-  // (a guide of the tool that is missing, a skill with a bad head). Null in
-  // standalone.
-  guide: { version: string | null; changes: number | null; error: string | null } | null
-  // The error of the `canvas.config.ts` of the project, or null. The status
-  // then reads the defaults.
-  settingsError: string | null
+  // The copy of the guide: the version that wrote it, the count of files that
+  // `canvas sync` would write, or the error of that plan (a guide of the tool
+  // that is missing, a skill with a bad head). Null with no copy.
+  guide: { version: string | null; changes: number; error: string | null } | null
 }
+
+// The folder of the guidance of a library in the app: its `AGENTS.md`, and its
+// skills in `skills/`.
+const libraryHome = posix.join(guideHome, 'library')
+const libraryGuidePath = posix.join(libraryHome, guideName)
+const librarySkillPath = posix.join(libraryHome, 'skills/canvas-library-<name>/SKILL.md')
 
 function count(values: readonly string[]): Record<string, number> {
   const counts: Record<string, number> = {}
@@ -113,9 +115,14 @@ function readTokenState(file: string, read: (path: string) => string | null): To
   }
 }
 
-// The library skill of a pack, relative to the project.
-function skillPath(pack: { name: string; folder: string }): string {
-  return posix.join(pack.folder, 'skills', `canvas-library-${pack.name}`, 'SKILL.md')
+// The skills of the library, relative to the app.
+function librarySkills(disk: Disk, project: string): string[] {
+  const folder = posix.join(libraryHome, 'skills')
+  return (disk.entries(posix.join(project, folder)) ?? [])
+    .filter((name) => name.startsWith('canvas-library-'))
+    .map((name) => posix.join(folder, name, 'SKILL.md'))
+    .filter((path) => disk.read(posix.join(project, path)) !== null)
+    .sort()
 }
 
 // The disk with the errors of a folder: a folder that is there and cannot be
@@ -160,13 +167,10 @@ export function storiesState(disk: Disk, project: string, flows: readonly string
   }
 }
 
-// The input material of a host (or of the project, standalone). A folder of
-// that name with the project in it (`project`) is of the application
-// (`sources/app/canvas/`), not the input material.
-export function sourcesState(disk: Disk, host: string, project?: string): SourcesState {
+// The input material of a project.
+export function sourcesState(disk: Disk, project: string): SourcesState {
   try {
-    const folder = posix.join(host, sourcesFolder)
-    if (project !== undefined && isInside(project, folder)) return { kind: 'ok', files: 0 }
+    const folder = posix.join(project, sourcesFolder)
     refuseFile(disk, folder)
     return { kind: 'ok', files: contentOf(disk, folder).length }
   } catch (error) {
@@ -174,11 +178,11 @@ export function sourcesState(disk: Disk, host: string, project?: string): Source
   }
 }
 
-// The context of a host (`contextPresence`).
-export function contextState(disk: Disk, host: string): ContextState {
+// The context of a project (`contextPresence`).
+export function contextState(disk: Disk, project: string): ContextState {
   try {
-    const file = posix.join(host, contextFile)
-    const presence = contextPresence(disk, host)
+    const file = posix.join(project, contextFile)
+    const presence = contextPresence(disk, project)
     if (presence === 'folder') return { kind: 'error', message: `${file} is a folder` }
     if (presence === 'unreadable') return { kind: 'error', message: `${file} cannot be read` }
     return { kind: 'ok', exists: presence === 'present' }
@@ -187,13 +191,11 @@ export function contextState(disk: Disk, host: string): ContextState {
   }
 }
 
-// The newest handoff document of a host (`handoffDocuments`), by its day and
-// its number. A folder of that name with the project in it is of the
-// application, as for `sourcesState`.
-export function handoffState(disk: Disk, host: string, project?: string): HandoffState {
+// The newest handoff document of a project (`handoffDocuments`), by its day and
+// its number.
+export function handoffState(disk: Disk, project: string): HandoffState {
   try {
-    const folder = posix.join(host, handoffFolder)
-    if (project !== undefined && isInside(project, folder)) return { kind: 'ok', newest: null }
+    const folder = posix.join(project, handoffFolder)
     refuseFile(disk, folder)
     // Each name is a handoff document: `handoffDocument` gives no null here.
     const later = (a: string, b: string) => {
@@ -207,16 +209,16 @@ export function handoffState(disk: Disk, host: string, project?: string): Handof
   }
 }
 
-// OpenSpec in a host: an open change is a folder of `openspec/changes/`, as
+// OpenSpec in a project: an open change is a folder of `openspec/changes/`, as
 // OpenSpec counts it.
-export function openspecState(disk: Disk, tool: string, host: string): OpenspecState {
+export function openspecState(disk: Disk, tool: string, project: string): OpenspecState {
   try {
-    const setup = setupOf(disk, tool, host)
+    const setup = setupOf(disk, tool, project)
     if (setup.kind === 'missing') return { kind: 'missing', install: installStep(tool) }
     const { packageJson } = setup.installed
     const version = isRecord(packageJson) && typeof packageJson.version === 'string' ? packageJson.version : null
     if (setup.kind !== 'ready') return { kind: setup.kind === 'own' ? 'own' : 'installed', version }
-    const folder = posix.join(host, openspecFolder, 'changes')
+    const folder = posix.join(project, openspecFolder, 'changes')
     const changes = (disk.entries(folder) ?? []).filter(
       (name) => name !== 'archive' && !name.startsWith('.') && disk.entries(posix.join(folder, name)) !== null,
     )
@@ -226,88 +228,71 @@ export function openspecState(disk: Disk, tool: string, host: string): OpenspecS
   }
 }
 
-// The state of the project. `tool` is the folder of the tool; the project is
-// standalone when it is that folder.
+// The state of the project. `tool` is the folder of the tool. With no plugin
+// and with a config that cannot be read, the screens are the ones of the
+// default folder.
 export async function readStatus(project: string, tool: string): Promise<Status> {
   const disk = diskOf()
-  const standalone = samePath(project, tool)
-  const host = standalone ? null : hostRoot(project, existsSync)
-  const state = readPackState(project)
-  const pack = state.kind === 'one' ? state.pack : null
-  const packError = state.kind === 'error' ? packErrorText(state.message) : null
-  const tokens = readTokenState(posix.join(project, config.tokens), disk.read)
-  const level = packError !== null ? 'none' : levelOf(pack, tokens.kind === 'ok' ? tokens.count : null)
-  let settings: ProjectSettings = projectDefaults
-  let settingsError: string | null = null
-  try {
-    settings = await readProjectSettings(project)
-  } catch (error) {
-    settingsError = messageOf(error)
-  }
-  const screens = readProjectScreens(project, config.screens, settings.widths)
-  const entries = screens.entries
-  const result = checkProject(project, screens, {
-    library: pack === null ? null : librarySources(pack, project, host ?? project),
-    scaleKeys: pack?.scaleKeys ?? null,
-    widths: settings.widths,
-  })
-  const skill = pack === null ? null : skillPath(pack)
-  const packGuide = pack === null ? null : posix.join(pack.folder, guideName)
+  const app = await readAppSettings(project)
+  const settings: Settings = app.kind === 'ok' ? app.settings : defaultSettings
+  const tokens = readTokenState(posix.join(project, tokensFile), disk.read)
+  const list = readScreenList(project, settings)
+  const result = checkProject(project, list, settings)
+  const libraryGuide = disk.read(posix.join(project, libraryGuidePath)) === null ? null : libraryGuidePath
   const dev = readDevServer(project)
-  const flows = entries.map((entry) => entry.flow)
+  const flows = list.screens.map((entry) => entry.flow)
   const strict = strictDisk()
+  const input = inputOf(tool, project)
   let guide: Status['guide'] = null
-  if (host !== null) {
-    const version = guideVersion(disk.read(posix.join(project, guideName)))
+  if (hasCopy(input)) {
+    const version = guideVersion(disk.read(posix.join(project, guidePath)))
     try {
-      const input = inputOf(tool, project, null, project)
-      const plan = syncPlan(input)
-      const parts = plan.refusals.length > 0 ? null : [plan, openspecStubs(input)]
-      guide = { version, changes: parts?.reduce((sum, { writes, removes }) => sum + writes.length + removes.length, 0) ?? null, error: null }
+      const parts = [syncPlan(input), openspecStubs(input)]
+      guide = { version, changes: parts.reduce((sum, { writes, removes }) => sum + writes.length + removes.length, 0), error: null }
     } catch (error) {
-      guide = { version, changes: null, error: messageOf(error) }
+      guide = { version, changes: 0, error: messageOf(error) }
     }
   }
   return {
     project,
-    host,
-    library: pack === null ? null : { name: pack.name, sources: pack.sources, folder: pack.folder },
-    packError,
-    level,
-    provider: pack === null ? null : { path: posix.relative(project, providerPath(pack, project)), exists: existsSync(providerPath(pack, project)) },
+    plugin: app.kind === 'error' ? { error: app.message } : app.kind,
+    library: settings.library,
+    level: levelOf(settings, tokens.kind === 'ok' ? tokens.count : null),
+    tokenEntry: settings.tokens,
     tokens,
-    skill: skill !== null && existsSync(posix.join(project, skill)) ? skill : null,
-    packGuide: packGuide === null ? null : { path: packGuide, exists: existsSync(posix.join(project, packGuide)) },
-    sources: sourcesState(strict, host ?? project, project),
-    context: contextState(strict, host ?? project),
-    screens: { count: entries.length, flows: new Set(flows).size },
+    skills: librarySkills(disk, project),
+    libraryGuide,
+    sources: sourcesState(strict, project),
+    context: contextState(strict, project),
+    screens: { count: list.screens.length, flows: new Set(flows).size },
     stories: storiesState(strict, project, flows),
-    openspec: openspecState(strict, tool, host ?? project),
-    handoff: handoffState(strict, host ?? project, project),
+    openspec: openspecState(strict, tool, project),
+    handoff: handoffState(strict, project),
     check: { findings: result.findings.length, kinds: count(result.findings.map((finding) => finding.kind)) },
     agent: { setting: settings.agent, way: agentOf(settings.agent, process.env) },
     dev: dev === null ? null : { url: dev.url },
     tool: toolVersionOf(disk.read(posix.join(tool, 'package.json'))),
     guide,
-    settingsError,
   }
 }
 
-// The line of the next step of the setup, or null when the setup is done.
-// The level `ready` is not the end of level 2: the setup is done when the
-// library skill and the `AGENTS.md` of the pack are there too.
+// The line of the next step of the setup, or null when the setup is done. The
+// level `ready` is not the end of level 2: the setup is done when the library
+// skill and the `AGENTS.md` of the library are there too.
 export function nextStep(status: Status): string | null {
-  if (status.packError !== null) return 'Fix the pack: the dev server, the build and the check stop on this error.'
-  if (status.settingsError !== null) return `Fix ${projectConfigName}: the dev server and the build stop on this error.`
-  if (status.level === 'none') return `Connect a library: canvas init --library <package>, or give the agent: ${connectSentence}`
-  if (status.provider !== null && !status.provider.exists) return `Write the provider ${status.provider.path}: the screens cannot render without it.`
-  if (status.tokens.kind !== 'ok') return 'Write the token file: canvas tokens.'
-  if (status.level === 'connected') return `Set up the tokens (level 2): give the agent: ${tokensSentence} You can create screens meanwhile.`
-  if (status.library !== null && status.skill === null) {
-    return `Write the library skill ${skillPath(status.library)} (level 2, step 5 of the skill ${librarySetupSkill}). The tokens are set up; the agent has no library skill yet.`
+  if (typeof status.plugin === 'object') return 'Fix the Vite config of the app: the dev server and the build stop on this error.'
+  if (status.plugin === 'no-plugin') return "Add the plugin to the Vite config of the app: canvas() from 'canvas-editor/vite' in `plugins` (canvas init says the line)."
+  if (status.guide === null) return `Write the guide for the agent into ${guideHome}/: canvas init.`
+  if (status.level === 'none') return `Connect a library (the option \`library\` of the plugin), or give the agent: ${connectSentence}`
+  if (status.level === 'connected' && (status.tokenEntry === null || status.tokens.kind === 'ok')) {
+    return `Set up the tokens (level 2): give the agent: ${tokensSentence} You can create screens meanwhile.`
   }
-  if (status.packGuide !== null && !status.packGuide.exists) {
-    return `Write ${status.packGuide.path} (level 2, step 6 of the skill ${librarySetupSkill}): the instructions of the library for the agent, with the link to the library skill.`
+  if (status.tokens.kind !== 'ok') return 'Write the token file: canvas tokens (the dev server writes it too).'
+  if (status.skills.length === 0) {
+    return `Write the library skill ${librarySkillPath} (level 2 of the skill ${librarySetupSkill}). The tokens are set up; the agent has no library skill yet.`
+  }
+  if (status.libraryGuide === null) {
+    return `Write ${libraryGuidePath} (level 2 of the skill ${librarySetupSkill}): the instructions of the library for the agent, with the link to the library skill.`
   }
   return null
 }
@@ -350,22 +335,23 @@ function openspecText(openspec: OpenspecState): string {
 // Pure: the text of a status.
 export function statusText(status: Status): string {
   const lines: string[] = []
-  lines.push(`Project: ${status.project}${status.host === null ? ' (standalone)' : `, in the host ${status.host}`}`)
-  if (status.settingsError !== null) lines.push(`Config: ${projectConfigName} is not valid: ${status.settingsError}`)
-  if (status.packError !== null) lines.push(`Library: the pack is not valid: ${status.packError}`)
-  else if (status.library === null) lines.push('Library: none is connected (level none)')
-  else lines.push(`Library: ${status.library.sources.join(', ')}, the pack ${status.library.folder} (level ${status.level})`)
-  if (status.provider !== null) lines.push(`Provider: ${status.provider.path}${status.provider.exists ? '' : ' is missing'}`)
+  lines.push(`Project: ${status.project}`)
+  if (typeof status.plugin === 'object') lines.push(`Plugin: the Vite config of the app cannot be read: ${status.plugin.error}`)
+  else lines.push(`Plugin: ${status.plugin === 'ok' ? 'canvas() is in the Vite config' : noPluginText}`)
+  if (status.library.length === 0) lines.push('Library: none is connected (level none)')
+  else lines.push(`Library: ${status.library.join(', ')} (level ${status.level})`)
   const tokens = status.tokens
-  if (tokens.kind === 'missing') lines.push(`Tokens: no ${config.tokens}`)
-  else if (tokens.kind === 'error') lines.push(`Tokens: ${config.tokens} is not valid: ${tokens.message}`)
+  if (tokens.kind === 'missing') lines.push(`Tokens: no ${tokensFile}${status.tokenEntry === null ? ' (the plugin has no option `tokens`)' : ''}`)
+  else if (tokens.kind === 'error') lines.push(`Tokens: ${tokensFile} is not valid: ${tokens.message}`)
   else if (tokens.count === 0) lines.push('Tokens: none yet; the editor has no token controls and counts no value as a deviation')
   else {
     const groups = tokenGroups.map((group) => `${group} ${tokens.groups[group] ?? 0}`).join(', ')
     lines.push(`Tokens: ${tokens.count} (${groups})`)
   }
-  if (status.library !== null) lines.push(`Library skill: ${status.skill ?? 'none yet'}`)
-  if (status.packGuide !== null) lines.push(`Pack guide: ${status.packGuide.exists ? status.packGuide.path : `none yet (${status.packGuide.path})`}`)
+  if (status.library.length > 0) {
+    lines.push(`Library skill: ${status.skills.length === 0 ? 'none yet' : status.skills.join(', ')}`)
+    lines.push(`Library guide: ${status.libraryGuide ?? `none yet (${libraryGuidePath})`}`)
+  }
   lines.push(`Input material: ${sourcesText(status.sources)}`)
   lines.push(`Context: ${contextText(status.context)}`)
   lines.push(`Screens: ${counted(status.screens.count, 'screen')} in ${counted(status.screens.flows, 'flow')}`)
@@ -380,17 +366,15 @@ export function statusText(status: Status): string {
   // different one.
   const auto = status.agent.setting === 'auto' ? ', in this terminal; the dev server decides it in its own' : ''
   lines.push(`Agent: ${wayText(status.agent.way)} (agent ${settingText(status.agent.setting)}${auto})`)
-  lines.push(`Dev server: ${status.dev === null ? `no record of a running one (${posix.join(config.work, devRecordName)})` : `${status.dev.url} (running)`}`)
-  if (status.guide === null) lines.push(`Guide: the guide of the tool, canvas-editor ${status.tool}`)
+  lines.push(`Dev server: ${status.dev === null ? `no record of a running one (${posix.join(workFolder, devRecordName)})` : `${status.dev.url} (running)`}`)
+  if (status.guide === null) lines.push('Guide: no copy: run canvas init')
   else {
-    const written = status.guide.version === null ? 'the copy has no version line' : `written by canvas-editor ${status.guide.version}`
-    const { changes, error } = status.guide
+    const { version, changes, error } = status.guide
     let state: string
     if (error !== null) state = `canvas sync cannot run: ${error}`
-    else if (changes === null) state = 'no copy: run canvas init'
     else if (changes === 0) state = 'up to date'
     else state = `canvas sync writes ${counted(changes, 'file')} (the tool is canvas-editor ${status.tool})`
-    lines.push(`Guide: ${written}; ${state}`)
+    lines.push(`Guide: ${guidePath}, written by canvas-editor ${version}; ${state}`)
   }
   const next = nextStep(status)
   lines.push(next === null ? 'Next: the setup is done.' : `Next: ${next}`)

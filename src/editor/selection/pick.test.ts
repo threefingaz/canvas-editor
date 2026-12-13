@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { loc, record } from '../locate/fiber-fixtures.ts'
 import { fiberOf, sameComponent, screenElement, type Fiber } from '../locate/fiber.ts'
+import { markedPage } from '../../runtime/marks-fixtures.ts'
 import {
   clickSelection,
   findAgain,
@@ -80,11 +81,18 @@ function rows() {
   return { nodes, items }
 }
 
-function frameDocument(nodes: Element[], atPoint: Element | null, rendered = true): FrameDocument {
+// `root`: the root element, with the marks of the runtime (`markedPage`).
+function frameDocument(
+  nodes: Element[],
+  atPoint: Element | null,
+  rendered = true,
+  root: FrameDocument['documentElement'] = { hasAttribute: () => false },
+): FrameDocument {
   return {
     elementFromPoint: () => atPoint,
-    body: { getElementsByTagName: () => nodes },
-    getElementById: () => ({ hasChildNodes: () => rendered }),
+    documentElement: root,
+    // Before the app mounts, the page has only the nodes of its HTML file.
+    body: { getElementsByTagName: () => (rendered ? nodes : [{} as Element]) },
   }
 }
 
@@ -525,7 +533,7 @@ function refindIn(
   document: Parameters<typeof refind>[1],
   placeOf: (loc: string) => string | null = (loc) => loc,
 ) {
-  return refind(selected, document, placeOf, (loc, index) => findAgain(document, loc, index))
+  return refind(selected, document, placeOf, (loc, index) => findAgain(document, loc, index), () => true)
 }
 
 describe('refind', () => {
@@ -637,6 +645,8 @@ describe('refindAll', () => {
     let walks = 0
     const counted = (document: FrameDocument): FrameDocument => ({
       ...document,
+      // The marks of `<Prototype />` say that the screen is there.
+      documentElement: { hasAttribute: () => true },
       body: {
         getElementsByTagName: () => {
           walks++
@@ -658,12 +668,47 @@ describe('refindAll', () => {
   })
 })
 
-describe('screenRendered', () => {
-  test('is true when the root of the frame has content', () => {
-    expect(screenRendered(frameDocument([], null, true))).toBe(true)
+describe('an element after a reload of the frame', () => {
+  const gone = (loc: string) => ({ node: { ownerDocument: {}, isConnected: true }, loc, index: 0 })
+  const actions = (document: FrameDocument, loc: string) => refindAll([gone(loc)], document).map((result) => result.action)
+
+  test('`<Prototype />` says when the screen is there: until then the element waits, next to the nodes of the shell', () => {
+    const page = markedPage()
+    page.prototype()
+    const shell = frameDocument(rows().nodes, null, true, page.root)
+    expect(screenRendered(shell)).toBe(false)
+    expect(actions(shell, chipLoc)).toEqual(['wait'])
+    page.ready('a')
+    expect(actions(frameDocument(screen().nodes, null, true, page.root), chipLoc)).toEqual(['select'])
+    // The screen is there, and no element of its file: it is gone.
+    expect(actions(shell, chipLoc)).toEqual(['clear'])
   })
 
-  test('is false while the screen is not rendered yet', () => {
+  test('a screen that failed is there too', () => {
+    const page = markedPage()
+    page.prototype()
+    page.error('Boom')
+    const document = frameDocument([], null, true, page.root)
+    expect(screenRendered(document)).toBe(true)
+    expect(actions(document, chipLoc)).toEqual(['clear'])
+  })
+
+  test('in an app with its own router it waits for an element of its file', () => {
+    expect(actions(frameDocument(rows().nodes, null), chipLoc)).toEqual(['wait'])
+    const { nodes } = screen()
+    expect(actions(frameDocument(nodes, null), chipLoc)).toEqual(['select'])
+    expect(actions(frameDocument(nodes, null), 'screens/a.tsx:99:1')).toEqual(['clear'])
+  })
+})
+
+describe('screenRendered', () => {
+  test('in an app with its own router, the first node of React says it, also next to nodes of the HTML file', () => {
+    const { nodes } = screen()
+    expect(screenRendered(frameDocument([{} as Element, ...nodes], null))).toBe(true)
+  })
+
+  test('is false while the page has no node of React', () => {
+    expect(screenRendered(frameDocument([], null))).toBe(false)
     expect(screenRendered(frameDocument([], null, false))).toBe(false)
   })
 })

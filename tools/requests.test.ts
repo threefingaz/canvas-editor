@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest'
-import { config } from '../canvas.config.ts'
 import { formatIssues, formatRequest, type IssuesFile, type RequestFile } from '../src/requests/format.ts'
 import {
   acceptBody,
@@ -13,6 +12,7 @@ import {
   screensRouteOf,
   workPath,
 } from './requests.ts'
+import { defaultSettings, type Settings } from './options.ts'
 
 const ids = ['onboarding/welcome', 'settings']
 const root = '/work/app'
@@ -20,12 +20,12 @@ const root = '/work/app'
 const request: RequestFile = {
   version: 1,
   screen: 'onboarding/welcome',
-  file: 'screens/onboarding/welcome.tsx',
+  file: 'src/screens/onboarding/welcome.tsx',
   edits: [
     {
       id: 'e1',
       target: {
-        file: 'screens/onboarding/welcome.tsx',
+        file: 'src/screens/onboarding/welcome.tsx',
         line: 12,
         column: 7,
         tag: 'Button',
@@ -43,7 +43,7 @@ const request: RequestFile = {
 const issues: IssuesFile = {
   version: 1,
   screen: 'onboarding/welcome',
-  file: 'screens/onboarding/welcome.tsx',
+  file: 'src/screens/onboarding/welcome.tsx',
   issues: [{ kind: 'render-error', text: 'Boom' }],
 }
 
@@ -56,11 +56,7 @@ describe('workPath', () => {
     expect(workPath('issues', 'settings', ids, '/work/app/')).toBe('/work/app/.canvas/issues/settings.json')
   })
 
-  test('uses the work folder of the config', () => {
-    // The guide in `guide/requests.md`, the skill `canvas-apply` and the older
-    // fixed sentence (`src/editor/requests/agent-sentence.ts`) name the folder
-    // too (`tools/guide.test.ts` checks them). Change them with it.
-    expect(config.work).toBe('.canvas')
+  test('uses the work folder that is given', () => {
     expect(workPath('requests', 'settings', ids, root, 'tmp/work')).toBe('/work/app/tmp/work/requests/settings.json')
   })
 
@@ -146,46 +142,86 @@ describe('sameOrigin', () => {
 
 describe('acceptBody', () => {
   test('gives the formatted text of valid content', () => {
-    expect(acceptBody('requests', JSON.stringify(request), 'onboarding/welcome')).toEqual({
+    expect(acceptBody('requests', JSON.stringify(request), 'onboarding/welcome', defaultSettings, '/app')).toEqual({
       file: request,
       text: formatRequest(request),
     })
-    expect(acceptBody('issues', JSON.stringify(issues), 'onboarding/welcome')).toEqual({
+    expect(acceptBody('issues', JSON.stringify(issues), 'onboarding/welcome', defaultSettings, '/app')).toEqual({
       file: issues,
       text: formatIssues(issues),
     })
   })
 
   test('gives an error for content that is not JSON', () => {
-    expect(acceptBody('requests', '{ edits', 'onboarding/welcome')).toEqual({
+    expect(acceptBody('requests', '{ edits', 'onboarding/welcome', defaultSettings, '/app')).toEqual({
       error: expect.stringMatching(/not JSON/),
     })
   })
 
   test('gives the error of the format check', () => {
-    const result = acceptBody('requests', JSON.stringify({ ...request, version: 2 }), 'onboarding/welcome')
+    const result = acceptBody('requests', JSON.stringify({ ...request, version: 2 }), 'onboarding/welcome', defaultSettings, '/app')
     expect(result).toEqual({ error: expect.stringMatching(/^request file: .*version/) })
-    const bad = acceptBody('issues', JSON.stringify({ ...issues, issues: [{ kind: 'x' }] }), 'onboarding/welcome')
+    const bad = acceptBody('issues', JSON.stringify({ ...issues, issues: [{ kind: 'x' }] }), 'onboarding/welcome', defaultSettings, '/app')
     expect(bad).toEqual({ error: expect.stringMatching(/^issues file: issue 1/) })
-    expect(acceptBody('issues', JSON.stringify(request), 'onboarding/welcome')).toHaveProperty('error')
+    expect(acceptBody('issues', JSON.stringify(request), 'onboarding/welcome', defaultSettings, '/app')).toHaveProperty('error')
   })
 
   test('gives an error for a screen that is not the screen of the address', () => {
-    expect(acceptBody('requests', JSON.stringify(request), 'settings')).toEqual({
+    expect(acceptBody('requests', JSON.stringify(request), 'settings', defaultSettings, '/app')).toEqual({
       error: expect.stringMatching(/screen "onboarding\/welcome".*"settings"/),
     })
   })
 
-  test('gives an error for a file that is not the file of the screen, and for a target outside the screens and the components', () => {
-    expect(acceptBody('requests', JSON.stringify({ ...request, file: '../../x.tsx' }), 'onboarding/welcome')).toEqual({
-      error: 'the file of the screen "onboarding/welcome" is screens/onboarding/welcome.tsx, not ../../x.tsx',
+  test('gives an error for a file that is not the file of the screen', () => {
+    expect(acceptBody('requests', JSON.stringify({ ...request, file: '../../x.tsx' }), 'onboarding/welcome', defaultSettings, '/app')).toEqual({
+      error: 'the file of the screen "onboarding/welcome" is src/screens/onboarding/welcome.tsx, not ../../x.tsx',
     })
-    expect(acceptBody('issues', JSON.stringify({ ...issues, file: 'screens/other.tsx' }), 'onboarding/welcome')).toHaveProperty('error')
-    const moved = (file: string) => ({ ...request, edits: request.edits.map((edit) => ({ ...edit, target: edit.target && { ...edit.target, file } })) })
-    for (const file of ['../../x.tsx', 'src/editor/App.tsx', 'screens/../tools/cli.ts', 'components/../../x.tsx']) {
-      expect(acceptBody('requests', JSON.stringify(moved(file)), 'onboarding/welcome'), file).toHaveProperty('error')
+    expect(acceptBody('issues', JSON.stringify({ ...issues, file: 'src/screens/other.tsx' }), 'onboarding/welcome', defaultSettings, '/app')).toHaveProperty('error')
+  })
+
+  const moved = (file: string) => JSON.stringify({ ...request, edits: request.edits.map((edit) => ({ ...edit, target: edit.target && { ...edit.target, file } })) })
+
+  test('takes a target in each file with JSX of the app, not only in the screens folder', () => {
+    for (const file of ['src/screens/onboarding/workspace.tsx', 'src/components/Ring.tsx', 'src/Shell.tsx', 'app/layout.jsx']) {
+      expect(acceptBody('requests', moved(file), 'onboarding/welcome', defaultSettings, '/app'), file).toHaveProperty('file')
     }
-    expect(acceptBody('requests', JSON.stringify(moved('components/Ring.tsx')), 'onboarding/welcome')).toHaveProperty('file')
+  })
+
+  test('refuses a target out of the app, in a package, in the work files, in the library of the app, and in a file with no JSX', () => {
+    const settings: Settings = { ...defaultSettings, library: ['@lib/core', './src/ui'] }
+    const files = [
+      '../../x.tsx',
+      '/etc/x.tsx',
+      'src/screens/../../../x.tsx',
+      'node_modules/@lib/core/Button.tsx',
+      '.canvas/tmp/x.tsx',
+      'canvas/x.tsx',
+      'src/ui/Button.tsx',
+      'src/data.ts',
+      'package.json',
+    ]
+    for (const file of files) {
+      expect(acceptBody('requests', moved(file), 'onboarding/welcome', settings, '/app'), file).toEqual({
+        error: `a target is in ${file}: a target is a file with JSX of the app`,
+      })
+    }
+    // The folder of the library by its absolute path.
+    const absolute: Settings = { ...defaultSettings, library: ['/app/src/ui'] }
+    expect(acceptBody('requests', moved('src/ui/Button.tsx'), 'onboarding/welcome', absolute, '/app')).toHaveProperty('error')
+    expect(acceptBody('requests', moved('src/Shell.tsx'), 'onboarding/welcome', absolute, '/app')).toHaveProperty('file')
+    const issue = { kind: 'not-library', target: { ...request.edits[0].target!, file: '../x.tsx' } }
+    expect(acceptBody('issues', JSON.stringify({ ...issues, issues: [issue] }), 'onboarding/welcome', defaultSettings, '/app')).toHaveProperty('error')
+  })
+
+  test('an app with its own router: the file of a screen is its address, and a target is a file of the app', () => {
+    const settings: Settings = {
+      ...defaultSettings,
+      screens: { kind: 'list', list: [{ id: 'clients/card', title: 'Card', path: '/clients/42', width: 1440 }] },
+    }
+    const target = { ...request.edits[0].target!, file: 'src/pages/Client.tsx' }
+    const own = { ...request, screen: 'clients/card', file: '/clients/42', edits: [{ ...request.edits[0], target }] }
+    expect(acceptBody('requests', JSON.stringify(own), 'clients/card', settings, '/app')).toHaveProperty('file')
+    expect(JSON.parse(emptyRequest('clients/card', settings)).file).toBe('/clients/42')
   })
 })
 
@@ -204,11 +240,11 @@ describe('hashOf and baseMatches', () => {
   })
 
   test('no file on the disk matches the hash of the empty request', () => {
-    const empty = emptyRequest('onboarding/welcome')
+    const empty = emptyRequest('onboarding/welcome', defaultSettings)
     expect(JSON.parse(empty)).toEqual({
       version: 1,
       screen: 'onboarding/welcome',
-      file: 'screens/onboarding/welcome.tsx',
+      file: 'src/screens/onboarding/welcome.tsx',
       edits: [],
     })
     expect(empty).toBe(formatRequest(JSON.parse(empty)))
@@ -272,7 +308,7 @@ describe('parseScreenAction', () => {
   test('gives an error for a body that is not an action', () => {
     expect(parseScreenAction('{')).toHaveProperty('error')
     expect(parse([])).toEqual({ error: 'the content must be an object' })
-    expect(parse({ action: 'move', screen: 'a' })).toEqual({ error: '`action` must be reorder, title, rename, delete or restore' })
+    expect(parse({ action: 'move', screen: 'a' })).toEqual({ error: '`action` must be reorder, title, rename, delete, restore, pin or unpin' })
     expect(parse({ action: 'delete' })).toEqual({ error: '`screen` must be a text' })
     expect(parse({ action: 'delete', screen: '' })).toEqual({ error: '`screen` is empty' })
     expect(parse({ action: 'reorder', screen: 'a', to: 1.5 })).toEqual({ error: '`to` must be a whole number from 0' })
@@ -285,5 +321,13 @@ describe('parseScreenAction', () => {
     expect(parse({ action: 'title', screen: 'a', title: 3 })).toEqual({ error: '`title` must be a text' })
     expect(parse({ action: 'rename', screen: 'a', flow: '', name: null })).toEqual({ error: '`name` must be a text' })
     expect(parse({ action: 'delete', screen: 7 })).toEqual({ error: '`screen` must be a text' })
+  })
+  test('a pin and an unpin have the values of the controls and a width', () => {
+    const state = { invites: 'empty' }
+    expect(parse({ action: 'pin', screen: 'a/b', state, width: 390, extra: 1 })).toEqual({ action: 'pin', screen: 'a/b', state, width: 390 })
+    expect(parse({ action: 'unpin', screen: 'a/b', width: 1440 })).toEqual({ action: 'unpin', screen: 'a/b', state: {}, width: 1440 })
+    for (const bad of [[], 'x', null, { a: 1 }]) expect(parse({ action: 'pin', screen: 'a', state: bad, width: 390 }), JSON.stringify(bad)).toHaveProperty('error')
+    for (const bad of [0, -1, 1.5, '390', undefined]) expect(parse({ action: 'pin', screen: 'a', state, width: bad }), String(bad)).toHaveProperty('error')
+    expect(parse({ action: 'pin', state, width: 390 })).toEqual({ error: '`screen` must be a text' })
   })
 })

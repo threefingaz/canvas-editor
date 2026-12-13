@@ -4,7 +4,7 @@
 // `canvas init --agent <name, folder or file>`, and the tool also finds the
 // folders that are there.
 //
-// The choice is in `agents.json` of the project, with the paths from the host
+// The choice is in `agents.json` of the project, with the paths from its
 // root, thus `canvas sync` and the other people of the project have it too.
 // The tool has no list of agents of its own: a name goes to the list of
 // OpenSpec (`agentFolders`), and a folder or a file needs no list.
@@ -21,7 +21,7 @@ import { isInnerPath } from './project.ts'
 
 export const agentsFile = 'agents.json'
 
-// Folders of skills and instruction files, relative to the host root.
+// Folders of skills and instruction files, relative to the root of the project.
 export type AgentPlaces = { skills: string[]; instructions: string[] }
 
 export const noAgents: AgentPlaces = { skills: [], instructions: [] }
@@ -39,7 +39,7 @@ export const isInstructionFile = (path: string): boolean => /\.md$/i.test(path)
 // What is wrong with a path of `agents.json` or of the option, or null.
 function pathProblem(path: string): string | null {
   const parts = path.split('/')
-  if (!isInnerPath(path) || /[\\:*?"<>|`$\n\r]/.test(path) || parts.some((part) => part === '' || part === '.')) return `${path} is no path below the host root (with / between its parts)`
+  if (!isInnerPath(path) || /[\\:*?"<>|`$\n\r]/.test(path) || parts.some((part) => part === '' || part === '.')) return `${path} is no path below the root of the project (with / between its parts)`
   if (parts.some((part) => ['.git', 'node_modules'].includes(part.toLowerCase()))) return `${path} is in a folder that is not for an agent`
   return null
 }
@@ -56,7 +56,7 @@ function placesOf(value: string, list: () => AgentFolders | null): AgentPlaces |
   if (/\.(?:mdc|txt|json|ya?ml|toml)$/i.test(path)) return { problem: `${value} is a file that the tool does not write: an instruction file is a Markdown file (.md).` }
   if (/[\\/]/.test(value) || value.startsWith('.')) {
     const folder = posix.basename(path) === 'skills' ? path : `${path}/skills`
-    const problem = path === '' ? `${value} is the host root: name the folder of the agent` : pathProblem(folder)
+    const problem = path === '' ? `${value} is the root of the project: name the folder of the agent` : pathProblem(folder)
     return problem === null ? { skills: [folder], instructions: [] } : { problem: `${problem}.` }
   }
   const name = value.toLowerCase()
@@ -115,13 +115,13 @@ export function agentsText(places: AgentPlaces): string {
   return `${JSON.stringify(places, null, 2)}\n`
 }
 
-// The folders of skills in a host: the shared one, the known ones whose
+// The folders of skills in a project: the shared one, the known ones whose
 // parent folder is there, `skills/` of each other folder of the root whose
 // name starts with a dot, and the chosen ones.
-export function skillFoldersOf(disk: Disk, host: string, chosen: AgentPlaces): string[] {
-  const at = (path: string) => posix.join(host, path)
+export function skillFoldersOf(disk: Disk, project: string, chosen: AgentPlaces): string[] {
+  const at = (path: string) => posix.join(project, path)
   const known = skillFolders.filter((folder, index) => index === 0 || disk.entries(at(posix.dirname(folder))) !== null)
-  const found = (disk.entries(host) ?? [])
+  const found = (disk.entries(project) ?? [])
     .filter((name) => name.startsWith('.') && name !== '.git')
     .sort()
     .map((name) => `${name}/skills`)
@@ -131,8 +131,8 @@ export function skillFoldersOf(disk: Disk, host: string, chosen: AgentPlaces): s
 
 // The instruction files that get the block: `AGENTS.md` and the chosen ones
 // (made when they are not there), and the known ones that are there.
-export function instructionFilesOf(disk: Disk, host: string, chosen: AgentPlaces): string[] {
-  const there = instructionFiles.filter((name, index) => index === 0 || disk.read(posix.join(host, name)) !== null)
+export function instructionFilesOf(disk: Disk, project: string, chosen: AgentPlaces): string[] {
+  const there = instructionFiles.filter((name, index) => index === 0 || disk.read(posix.join(project, name)) !== null)
   return [...new Set([...there, ...chosen.instructions])]
 }
 

@@ -2,6 +2,7 @@ import type { Edit, Target } from '../../requests/format.ts'
 import { counted } from '../../words.ts'
 import { isLive, sameTarget, type Item } from '../edits/model.ts'
 import type { EditChange } from '../edits/store.ts'
+import { screenIdOf } from '../canvas/frame-id.ts'
 import { cached } from '../lists.ts'
 
 // The edits of a group: a selection of more than one element. An edit of the
@@ -25,9 +26,10 @@ export type GroupPlace = { screenId: string; loc: string; own: boolean }
 
 // The key of a place. A place in the file of its screen is a place of that
 // screen. A place in a different file (an own component) is the same place in
-// each screen that imports the component, thus its key has no screen.
+// each screen that imports the component, thus its key has no screen. Two
+// frames of one screen show one place.
 function placeKey(place: GroupPlace): string {
-  return JSON.stringify(place.own ? [place.loc] : [place.screenId, place.loc])
+  return JSON.stringify(place.own ? [place.loc] : [screenIdOf(place.screenId), place.loc])
 }
 
 // The count of the places of a group in the code: the most changes that
@@ -85,7 +87,8 @@ export function groupChanges(members: readonly Member[], build: GroupBuild, open
   members.forEach((member, index) => {
     if (member.target.file === member.screenFile) return
     const list = cached(screensOf, keys[index], () => [])
-    if (!list.includes(member.screenId)) list.push(member.screenId)
+    const screenId = screenIdOf(member.screenId)
+    if (!list.includes(screenId)) list.push(screenId)
   })
   const seen = new Set<string>()
   const changes: EditChange[] = []
@@ -95,7 +98,7 @@ export function groupChanges(members: readonly Member[], build: GroupBuild, open
     const edit = build(index, member.target, member.width)
     if (edit === null) return
     const home = (screensOf.get(key) ?? []).find((screenId) => open(screenId, edit))
-    if (home !== undefined && home !== member.screenId) return
+    if (home !== undefined && home !== screenIdOf(member.screenId)) return
     seen.add(key)
     changes.push({ screenId: member.screenId, edit })
   })

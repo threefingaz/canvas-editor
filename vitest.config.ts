@@ -1,16 +1,14 @@
 import { defineConfig } from 'vitest/config'
 import { toolRoot } from './tools/project.ts'
-import { toolAliases } from './tools/react-resolve.ts'
+import { tokensAlias } from './tools/tool-aliases.ts'
 
-// The tests of a pack import the token module of the tool by its name,
-// `canvas-editor/tokens` (`toolAliases`), from the folder of the tool with
-// `/` between the parts.
-const root = toolRoot
+// The tests of the sample app import the token module of the tool by its name,
+// `canvas-editor/tokens` (`tokensAlias`).
 
 export default defineConfig({
-  resolve: { alias: toolAliases(root) },
+  resolve: { alias: [tokensAlias(toolRoot)] },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts', 'tools/**/*.test.ts', 'packs/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'tools/**/*.test.ts', 'sample/src/**/*.test.ts'],
   },
 })

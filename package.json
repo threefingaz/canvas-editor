@@ -1,7 +1,7 @@
 {
   "name": "canvas-editor",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "engines": {
     "node": ">=22.20"
@@ -10,7 +10,18 @@
     "canvas": "bin/canvas.js"
   },
   "exports": {
-    "./tokens": "./src/tokens/index.ts",
+    "./vite": {
+      "types": "./vite-plugin.d.ts",
+      "default": "./vite-plugin.js"
+    },
+    "./runtime": {
+      "types": "./runtime.d.ts",
+      "default": "./src/runtime/index.ts"
+    },
+    "./tokens": {
+      "types": "./tokens.d.ts",
+      "default": "./src/tokens/index.ts"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -20,10 +31,10 @@
     "guide",
     "public",
     "index.html",
-    "frame.html",
-    "site.html",
-    "vite.config.ts",
-    "canvas.config.ts",
+    "vite-plugin.js",
+    "vite-plugin.d.ts",
+    "runtime.d.ts",
+    "tokens.d.ts",
     "tsconfig.json",
     "tsconfig.app.json",
     "tsconfig.node.json",
@@ -32,23 +43,23 @@
     "!**/*-fixtures.ts"
   ],
   "workspaces": [
-    "packs/*"
+    "sample"
   ],
   "scripts": {
-    "dev": "node bin/canvas.js dev",
-    "build": "node bin/canvas.js build",
+    "dev": "npm run dev --workspace sample --",
+    "build": "tsc -b && npm run build --workspace sample --",
+    "preview": "npm run preview --workspace sample --",
     "lint": "oxlint",
-    "preview": "node bin/canvas.js preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tokens": "node bin/canvas.js tokens",
-    "check": "node bin/canvas.js check",
-    "status": "node bin/canvas.js status",
-    "init": "node bin/canvas.js init",
-    "sync": "node bin/canvas.js sync",
+    "tokens": "node bin/canvas.js tokens --project sample",
+    "check": "node bin/canvas.js check --project sample",
+    "status": "node bin/canvas.js status --project sample",
+    "init": "node bin/canvas.js init --project sample",
+    "sync": "node bin/canvas.js sync --project sample",
+    "openspec": "node bin/canvas.js openspec --project sample",
+    "restart": "node bin/canvas.js restart --project sample",
     "agents": "node bin/canvas.js agents",
-    "openspec": "node bin/canvas.js openspec",
-    "restart": "node bin/canvas.js restart",
     "export": "node bin/canvas.js export"
   },
   "dependencies": {

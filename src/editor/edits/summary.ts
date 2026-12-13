@@ -106,3 +106,7 @@ export function summaryOf(edit: Edit): string {
       return `Keep option: ${change.option}`
   }
 }
+
+// The note of an item that waits for a frame of its combination and its width
+// (`waits` of `Item`).
+export const waitsText = 'The code changed. The place of this item is checked when a frame of its state and its width shows.'

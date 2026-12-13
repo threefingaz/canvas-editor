@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { config } from '../../../canvas.config.ts'
+import { basename } from 'node:path'
+import { tokensFile } from '../../../tools/project.ts'
 import { readTokenFile } from './token-file.ts'
 
 const token = { id: 'spacing.2', group: 'spacing', name: 'spacing.2', value: '16px', code: 2 }
@@ -14,7 +15,7 @@ describe('readTokenFile', () => {
     expect(file.tokens).toBeNull()
     expect(file.error).toContain('There is no tokens.json')
     expect(file.error).toContain('canvas tokens')
-    expect(file.error).toContain('library pack')
+    expect(file.error).toContain('token entry')
   })
 
   test('a file that is not JSON gives a message', () => {
@@ -34,8 +35,8 @@ describe('readTokenFile', () => {
 
 describe('the token file name', () => {
   // The guide and the messages of the editor name the file. Change them with
-  // the config.
-  test('is the file of the config', () => {
-    expect(config.tokens).toBe('tokens.json')
+  // `tokensFile`.
+  test('is the file that the tool writes', () => {
+    expect(basename(tokensFile)).toBe('tokens.json')
   })
 })

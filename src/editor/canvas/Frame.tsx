@@ -10,12 +10,11 @@ import {
   WarningCircleIcon,
 } from '@phosphor-icons/react'
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
-import type { ScreenEntry } from 'virtual:canvas-screens'
-import { frameAddress, frameBase } from '../../frame/screen-id.ts'
-import { screenHash } from '../../frame/screen-link.ts'
+import { takesOptions } from '../../related/groups.ts'
+import { frameMark, readyAttribute } from '../../runtime/marks.ts'
+import { addressOf } from '../../runtime/route.ts'
 import { deviationCount } from '../../requests/format.ts'
-import { relationOf } from '../../related/groups.ts'
-import { siteEntry } from '../../site/entry.ts'
+import { counted } from '../../words.ts'
 import { bubble, openPin } from '../comments/bubble-store.ts'
 import { PinButton } from '../comments/Pins.tsx'
 import { pinsSourceOf, useFramePins, type PinsSource } from '../comments/use-pins.ts'
@@ -24,6 +23,7 @@ import { optionsAsked } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { addsToSelection } from '../focus.ts'
 import { frameWindowOf } from '../frame-window.ts'
+import { useStableCallback } from '../hooks.ts'
 import { keepEdit } from '../inspector/edit.ts'
 import type { TabEvent } from '../inspector/tabs.ts'
 import { useIssues } from '../issues/collect.ts'
@@ -33,35 +33,46 @@ import { ScreenMenu } from '../screens/ScreenMenu.tsx'
 import { toFramePoint } from '../selection/geometry.ts'
 import { cn } from '../ui/lib/utils.ts'
 import { frameShadow } from './edge.ts'
-import { defaultFrameHeight, hidingParts, measureHeight, partsSelector, shownRect, type FrameBox } from './layout.ts'
+import type { FrameEntry } from './frame-controls.ts'
+import { framePartsOf } from './frame-id.ts'
+import { enterFrame, freeHome, holdHome, leftHome, loadAddress } from './frame-place.ts'
+import { onFrameReload } from './frame-reload.ts'
+import { framePages, screenControls } from './frame-stores.ts'
+import { shownRect, type FrameBox } from './layout.ts'
 import { cropClip, partLoc, partSwitch, wholeShown } from './part.ts'
-import { markText, markWidth, pinsWidth, presentParts, titleParts } from './title.ts'
+import { frameTitle, markText, markWidth, pinsWidth, presentParts, titleParts } from './title.ts'
 import { useMeasureRects } from './use-screen-rects.ts'
 import type { Point } from './viewport.ts'
+import { watchControls, watchPage } from './watch-controls.ts'
+import { watchHeight, type LeastHeight } from './watch-height.ts'
 
-// One screen on the canvas: its title above, and an iframe with
-// `/__frame/frame.html?screen=<id>` (`frameAddress`, served by the frame
-// server of `canvas dev`) at the width of the screen. The height follows the
-// content of the frame document: it is measured at the least height of the
-// layout (`measureHeight` in `layout.ts`) on load, on a size change of the
-// root, and on a change of the frame document.
+// One frame of a screen on the canvas: its title above, and an iframe with the
+// app at the address of the screen, in the combination of the frame
+// (`addressOf`, with the mark of a frame: the app then shows no panel). It
+// loads again after a change of a file of the app (`onFrameReload`). Each
+// frame reports the controls that the screen declares in its combination
+// (`watchControls`). The height follows the content of the frame document
+// (`watchHeight`): it is measured at the least height of the layout on load, on
+// a size change of the root, and on a change of the frame document.
 //
 // A transparent layer covers the iframe, thus the canvas gets the pointer and
 // the wheel, and a click does not operate the screen: a link does not
 // navigate. The layer gives the pointer position in frame coordinates, for
-// the selection, and with the Preview switch on (`operate.ts`) for the links.
+// the selection. With the Preview switch on (`operate.ts`) the pointer goes
+// through the layer, and the app works in the frame; when the switch turns
+// off, a frame that went to a different address loads its own again.
 // The frame keeps the preview of the edits of its screen in its document
 // (`usePreview`), and reads the Issues list of the screen from it
 // (`useIssues`).
 //
 // The edge and the rings: a thin edge around the frame keeps one width on
-// the screen, and the marks (a kept option, the target of the last link, the
-// screen that the Changes tab shows) are rings at a distance from it
-// (`frameShadow`). A link of a different frame that goes to this screen
-// marks the frame for a short time.
+// the screen, and the marks (a kept option, a frame that the editor moved the
+// view to, the frame that the Changes tab shows) are rings at a distance from
+// it (`frameShadow`).
 //
-// The title row: the title of a state has the mark "State" before it, and
-// the title of an option the mark "Option"; a frame with options says how
+// The title row: the main frame has the title of the screen, and a frame of a
+// different combination has that combination (`frameTitle`). Only an option
+// has a mark before its title ("Option 1"); a frame with options says how
 // many it has. A relation that breaks a rule of the list (`relationError`)
 // has a mark with its cause, and so has a marker of a part that breaks a
 // rule (`partError`). The count of issues is next to the title. A
@@ -82,13 +93,14 @@ import type { Point } from './viewport.ts'
 // The actions: the button "Comment on the screen" opens the bubble for a new
 // comment on the screen, and the button "Ask for options" (not in the title
 // of an option) opens the options panel of the screen; neither is there with
-// the Preview switch on. A button opens the screen as a full page of the
-// prototype site, in a new tab. The title of an option has the button "Keep
+// the Preview switch on. A link opens the screen in the prototype, at the
+// combination of the frame, in a new tab. The title of an option has the button "Keep
 // this option" (`keepBase`), off with the reason of `keepState`; while the
 // base has an open `keep` of the option, the button says so and the frame
 // has a mark. The last part of the row is the menu of the screen actions
-// (`ScreenMenu`: rename, title, flow, move in the row, delete); it is the
-// last action to go out, and there is none with the Preview switch on.
+// (`ScreenMenu`: the frames of the screen, rename, title, flow, move in the
+// row, delete); it is the last action to go out, and there is none with the
+// Preview switch on.
 //
 // The part: an option of one element (`part` of its entry) shows cropped to
 // its block (`part.ts`). The box of the frame is still the box of its
@@ -103,10 +115,14 @@ import type { Point } from './viewport.ts'
 //
 // The measure: a child that renders nothing measures the targets of the
 // edits of the screen for the pins and the marks of the canvas
-// (`useMeasureRects`), and the block of a part. The frame reads the edits only in these children, and
-// the frame of an option reads the edits of its base, thus an edit renders
-// only the children of its screen and the frames of the options of that
-// screen again.
+// (`useMeasureRects`), and the block of a part. The frame reads the edits only
+// in these children, and the frame of an option reads the edits of its base,
+// thus an edit renders only the children of its screen and the frames of the
+// options of that screen again.
+
+// The room at each side of the title row in the view of one frame, in px on the
+// screen.
+const oneInset = 8
 
 // The button "Keep this option": its state (`keepState`) and the action that
 // adds the `keep` item to the edits of the base.
@@ -117,9 +133,25 @@ type KeepControl = { state: KeepState; onKeep: () => void }
 export type KeepBase = { id: string; width: number }
 
 type FrameProps = {
-  box: FrameBox<ScreenEntry>
+  box: FrameBox<FrameEntry>
+  // What the title row names: the entry of the frame (`box.screen`), or in the
+  // view of one frame with Preview on the screen and the combination where the
+  // app in it is now.
+  shown: FrameEntry
+  // The base of the app, for the addresses.
+  base: string
+  // The least height of the frame.
+  leastHeight: number
+  // The frame keeps its least height and scrolls by itself: the one
+  // frame of the view of one frame, with Preview on.
+  fixed: boolean
   // The ids of the list of screens: the Issues list reads the links with them.
   screenIds: readonly string[]
+  // Tells for an address of a frame which places of the app are a different
+  // screen (`elsewhereOf`). The list comes from `App.tsx`: a module that
+  // imports it is refreshed at each change of it, and the effects here own the
+  // readings of the frame.
+  elsewhereAt: (address: string) => (place: Pick<Location, 'pathname' | 'search' | 'hash'>) => boolean
   // The scale of the canvas; the title keeps its size on the screen.
   scale: number
   onHeight: (id: string, height: number) => void
@@ -136,10 +168,7 @@ type FrameProps = {
   onTitle: (id: string, event: Exclude<TabEvent, 'pick'>) => void
   // A double click on the title: the view fits the frame with its title.
   onTitleFit: (id: string) => void
-  // The pointer is above a link, with the Preview switch on: the cursor of a
-  // link.
-  overLink: boolean
-  // The frame is the target of the last link: a mark around it.
+  // The editor moved the view to the frame: a mark around it.
   marked: boolean
   // The Changes tab of the inspector shows this screen: a ring around it.
   listed: boolean
@@ -162,7 +191,12 @@ export const Frame = memo(FrameView)
 
 function FrameView({
   box,
+  shown,
+  base,
+  leastHeight,
+  fixed,
   screenIds,
+  elsewhereAt,
   scale,
   onHeight,
   onLoad,
@@ -170,7 +204,6 @@ function FrameView({
   onPick,
   onTitle,
   onTitleFit,
-  overLink,
   marked,
   listed,
   optionCount,
@@ -179,13 +212,15 @@ function FrameView({
   markers,
 }: FrameProps) {
   const { screen } = box
+  const address = addressOf({ id: screen.screenId, path: screen.path }, { base, state: screen.state, frame: true })
+  const iframeRef = useRef<HTMLIFrameElement>(null)
   // The edits of the base of an option; a screen that is not an option reads
   // no list.
   const baseEdits = useScreenEdits(keepBase?.id ?? null)
-  const { state: keepNow, kept } = keepView(screen.id, keepBase ? baseEdits : null, operating)
+  const { state: keepNow, kept } = keepView(screen.screenId, keepBase ? baseEdits : null, operating)
   const keep: KeepControl | null =
     keepBase && keepNow
-      ? { state: keepNow, onKeep: () => edits.apply(keepBase.id, keepEdit(keepBase.width, screen.id)) }
+      ? { state: keepNow, onKeep: () => edits.apply(keepBase.id, keepEdit(keepBase.width, screen.screenId)) }
       : null
   // Stops the watch of the current frame document.
   const stop = useRef<(() => void) | null>(null)
@@ -203,9 +238,78 @@ function FrameView({
   // The watch of the frame lives longer than one render; it calls the latest
   // `onHeight`.
   const heightCallback = useRef(onHeight)
+  const least = useRef<LeastHeight>({ leastHeight, fixed })
+  // Measures the current document again.
+  const remeasure = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
     heightCallback.current = onHeight
+    least.current = { leastHeight, fixed }
   })
+  useEffect(() => remeasure.current?.(), [leastHeight, fixed])
+
+  // True while the frame loads its own address: from the first load, and after
+  // `loadOwn`.
+  const asked = useRef(true)
+  const loadOwn = () => {
+    const frameWindow = iframeRef.current?.contentWindow
+    if (!frameWindow) return
+    asked.current = true
+    loadAddress(frameWindow.location, address)
+  }
+  // After a change of the code. With Preview on the person works in the app:
+  // the page loads again where it is, also at a different screen. A page of a
+  // different origin has no code of the app.
+  const onChanged = useStableCallback(() => {
+    if (!operating || asked.current) loadOwn()
+    else iframeRef.current?.contentDocument?.location.reload()
+  })
+  useEffect(
+    () =>
+      onFrameReload({
+        screenId: screen.screenId,
+        shown: () => iframeRef.current?.contentDocument?.documentElement.getAttribute(readyAttribute) ?? null,
+        reload: onChanged,
+      }),
+    [screen.screenId, onChanged],
+  )
+
+  // With Preview off the frame shows its screen: one that the person took to a
+  // different address goes back. In the view of one frame the editor follows
+  // the address (`App.tsx`).
+  const { kind } = screen
+  useEffect(() => {
+    if (!liveDocument) return
+    if (operating) {
+      holdHome(liveDocument)
+      return
+    }
+    // No document: the page of a different origin.
+    const shown = iframeRef.current?.contentDocument ?? null
+    if (kind !== 'one' && !asked.current && (shown === null || leftHome(shown))) loadOwn()
+    // The view of one frame loads a new frame for a page that left: until then
+    // the old one is not at home.
+    else if (!leftHome(liveDocument)) freeHome(liveDocument)
+    // Only a change of the switch.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [operating])
+
+  // What the page shows now, also with Preview on. A new document says it
+  // again.
+  const frameId = screen.id
+  useEffect(() => {
+    if (liveDocument === null) return
+    const stopPage = watchPage(liveDocument, framePartsOf(frameId).screenId, (page) => framePages.set(frameId, page))
+    return () => {
+      stopPage()
+      framePages.drop(frameId)
+    }
+  }, [liveDocument, frameId])
+
+  useEffect(() => {
+    if (liveDocument === null || operating) return
+    const { screenId, state } = framePartsOf(frameId)
+    return watchControls(liveDocument, screenId, (controls) => screenControls.report(screenId, state, controls))
+  }, [liveDocument, operating, frameId])
 
   // The layer has the size and the place of the iframe on the screen.
   const framePoint = (event: MouseEvent<HTMLDivElement>) =>
@@ -223,61 +327,23 @@ function FrameView({
     stop.current?.()
     stop.current = null
     const document = iframe.contentDocument
-    // The observers of the frame window: the nodes are in that document.
     const view = frameWindowOf(document)
     if (!document || !view) return
     loaded.current = true
+    // A hot update of this module attaches the same document again.
+    if (document !== frameDocument) {
+      enterFrame(document, { operating, asked: asked.current, last: frameDocument, elsewhere: elsewhereAt(address) })
+      asked.current = false
+    }
 
-    // The measure writes only the iframe in the editor document, never the
-    // frame document, thus it starts no mutation record. A result that is
-    // equal to the last one is not reported, and the root keeps its size, thus
-    // the size observer does not start a new measure either: the measure
-    // sets the iframe to the least height, to the probe and to trial heights
-    // in one task, and only the last height is there at the next paint.
-    let last: number | null = null
-    let pending = 0
-    const measure = () => {
-      pending = 0
-      // The iframe loads a new document (it gets its own watch), or this one
-      // lost its window.
-      if (iframe.contentDocument !== document || !frameWindowOf(document)) return
-      // The parts that scroll inside a root as tall as the viewport; the
-      // body can be that part itself (`partsSelector`). The measure calls
-      // this only for a document that does not scroll by itself.
-      const height = measureHeight(iframe, () =>
-        hidingParts(
-          document.querySelectorAll<HTMLElement>(partsSelector(view.getComputedStyle(document.documentElement).overflowY)),
-          (element) => view.getComputedStyle(element),
-        ),
-      )
-      if (height === null || height === last) return
-      last = height
-      heightCallback.current(screen.id, height)
-    }
-    // At most one measure for each animation frame.
-    const schedule = () => {
-      if (pending === 0) pending = requestAnimationFrame(measure)
-    }
-    // The size observer alone is not sufficient: when the content of a
-    // `100vh` screen gets smaller, the root keeps the height of the iframe.
-    const resize = new view.ResizeObserver(schedule)
-    resize.observe(document.documentElement)
-    const mutations = new view.MutationObserver(schedule)
-    mutations.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
-    // An image or a font that loads later makes a part that scrolls inside a
-    // root as tall as the viewport taller, and the root keeps its height.
-    document.addEventListener('load', schedule, true)
-    document.fonts?.addEventListener('loadingdone', schedule)
+    const height = watchHeight(iframe, document, view, () => least.current, (next) => heightCallback.current(screen.id, next))
+    remeasure.current = height.measure
     stop.current = () => {
-      resize.disconnect()
-      mutations.disconnect()
-      document.removeEventListener('load', schedule, true)
-      document.fonts?.removeEventListener('loadingdone', schedule)
-      if (pending !== 0) cancelAnimationFrame(pending)
-      pending = 0
+      remeasure.current = null
+      height.stop()
     }
 
-    measure()
+    height.measure()
     setFrameDocument(document)
     onLoad(screen.id, document)
   }
@@ -286,7 +352,6 @@ function FrameView({
   // runs the effects again with the iframe in place: the cleanup stops the
   // watch, and the iframe loads nothing new, thus the effect starts the
   // watch of its document again. The first mount waits for the load.
-  const iframeRef = useRef<HTMLIFrameElement>(null)
   const latestAttach = useRef(attach)
   useLayoutEffect(() => {
     latestAttach.current = attach
@@ -303,7 +368,8 @@ function FrameView({
   return (
     <Placed
       box={box}
-      title={screen.title}
+      entry={shown}
+      base={base}
       width={screen.width}
       scale={scale}
       marked={marked}
@@ -316,7 +382,7 @@ function FrameView({
       onTitle={(event) => onTitle(screen.id, event)}
       onTitleFit={() => onTitleFit(screen.id)}
     >
-      <FramePreview screenId={screen.id} document={liveDocument} />
+      <FramePreview frameId={screen.id} width={screen.width} document={liveDocument} />
       {screen.error ? (
         <div
           role="alert"
@@ -342,16 +408,17 @@ function FrameView({
           <iframe
             ref={iframeRef}
             className="block w-full border-0 bg-white"
-            style={{ height: defaultFrameHeight }}
+            style={{ height: leastHeight }}
             onLoad={(event) => attach(event.currentTarget)}
-            src={frameAddress(screen.id)}
-            tabIndex={-1}
+            src={address}
+            {...{ [frameMark]: '' }}
+            tabIndex={operating ? 0 : -1}
             title={screen.title}
           />
           <div
             className={cn(
               'absolute inset-0 data-[drag-cursor=grab]:cursor-grab data-[drag-cursor=grabbing]:cursor-grabbing',
-              overLink && 'cursor-pointer',
+              operating && 'pointer-events-none',
             )}
             data-frame-overlay={screen.id}
             onPointerMove={(event) => onHover(screen.id, framePoint(event))}
@@ -365,8 +432,10 @@ function FrameView({
 }
 
 type PlacedProps = {
-  box: FrameBox<ScreenEntry>
-  title: string
+  box: FrameBox<FrameEntry>
+  // What the title row names (`shown` of the frame).
+  entry: FrameEntry
+  base: string
   width: number
   scale: number
   marked: boolean
@@ -386,7 +455,8 @@ type PlacedProps = {
 // The box of a frame in world coordinates, with the title above it.
 function Placed({
   box,
-  title,
+  entry,
+  base,
   width,
   scale,
   marked,
@@ -400,10 +470,9 @@ function Placed({
   onTitleFit,
   children,
 }: PlacedProps) {
-  const relation = relationOf(box.screen)
   // The cause that the row shows: a broken relation, or a marker of a part
   // that breaks a rule. A screen has at most one of them.
-  const relationError = box.screen.relationError ?? box.screen.partError
+  const relationError = entry.relationError ?? entry.partError
   // The part of the frame that shows: its crop, or the whole box.
   const shownBox = shownRect(box)
   const { crop } = box
@@ -414,10 +483,10 @@ function Placed({
   // an answer changes.
   const [pinsRoom, setPinsRoom] = useState(0)
   const [hasAsked, setHasAsked] = useState(false)
-  const option = box.screen.optionOf !== undefined
+  const option = entry.optionOf !== undefined
   // The parts of the title row that fit the width of the frame on the screen.
   const present = presentParts({
-    related: relation !== 'base',
+    related: option,
     options: optionCount > 0,
     relationError: relationError !== undefined,
     pins: pinsRoom > 0,
@@ -428,10 +497,14 @@ function Placed({
   })
   // The room of the row on the screen: the width of the frame that shows,
   // and for a frame with a crop the width of its column.
-  const titleRoom = (box.titleWidth ?? shownBox.width) * scale
+  const rowWidth = (box.titleWidth ?? shownBox.width) * scale
+  // The one frame can start at the edge of the window: its title does not touch
+  // it.
+  const inset = box.screen.kind === 'one' ? oneInset : 0
+  const titleRoom = rowWidth - 2 * inset
   // The mark of an option has its number among the options of its frame,
   // from the layout; the row counts the width of that text.
-  const optionNumber = relation === 'option' ? box.optionNumber : undefined
+  const optionNumber = option ? box.optionNumber : undefined
   const shown = new Set(
     titleParts(titleRoom, present, { pins: pinsRoom, mark: markWidth(optionNumber) }, optionNumber === undefined ? [] : ['mark']),
   )
@@ -460,15 +533,15 @@ function Placed({
           title text is cut last. */}
       <div
         className="absolute bottom-full left-0 flex origin-bottom-left gap-2 overflow-clip pb-1.5 text-xs whitespace-nowrap text-[color:var(--muted-foreground)]"
-        style={{ width: titleRoom, transform: `scale(${1 / scale})` }}
+        style={{ width: rowWidth, paddingInline: inset, transform: `scale(${1 / scale})` }}
       >
-        {shown.has('mark') && relation !== 'base' && (
+        {shown.has('mark') && option && (
           <span
             className="shrink-0 rounded-sm bg-[color:var(--muted)] px-1 font-medium text-[color:var(--foreground)]"
-            data-frame-relation={relation}
+            data-frame-relation="option"
             data-frame-option-number={optionNumber}
           >
-            {markText(relation, optionNumber, titleRoom)}
+            {markText(optionNumber, titleRoom)}
           </span>
         )}
         <button
@@ -479,11 +552,11 @@ function Placed({
           onDoubleClick={(event) => event.button === 0 && onTitleFit()}
           data-frame-title={box.screen.id}
         >
-          {title}
+          {frameTitle(entry)}
         </button>
         {shown.has('options') && optionCount > 0 && (
           <span className="shrink-0" data-frame-options={optionCount}>
-            {optionCount === 1 ? '1 option' : `${optionCount} options`}
+            {counted(optionCount, 'option')}
           </span>
         )}
         {shown.has('width') && <span className="shrink-0 tabular-nums">{width}</span>}
@@ -498,7 +571,7 @@ function Placed({
             <span className={shown.has('relation') ? 'truncate' : 'sr-only'}>{relationError}</span>
           </span>
         )}
-        {shown.has('issues') && <IssueCount screenId={box.screen.id} onClick={() => onTitle('issues')} />}
+        {shown.has('issues') && <IssueCount screenId={entry.id} onClick={() => onTitle('issues')} />}
         <TitlePins
           screenId={box.screen.id}
           source={pinsSource}
@@ -525,7 +598,7 @@ function Placed({
             <ChatCircleTextIcon className="size-3.5" aria-hidden />
           </TitleAction>
         )}
-        {shown.has('actions') && !operating && !option && (
+        {shown.has('actions') && !operating && takesOptions(box.screen) && (
           <TitleAction
             label="Ask for options of the screen"
             onClick={() => bubble.send({ type: 'open-options', target: { screenId: box.screen.id, loc: null } })}
@@ -537,17 +610,17 @@ function Placed({
         {shown.has('actions') && (
           <a
             className="flex shrink-0 items-center text-inherit hover:text-[color:var(--foreground)]"
-            href={`${frameBase}${siteEntry}${screenHash(box.screen.id)}`}
+            href={addressOf({ id: entry.screenId, path: entry.path }, { base, state: entry.state })}
             target="_blank"
             rel="noreferrer"
-            title="Open as a full page"
-            aria-label="Open as a full page"
+            title="Open in the prototype"
+            aria-label="Open in the prototype"
             data-frame-open={box.screen.id}
           >
             <ArrowSquareOutIcon className="size-3.5" aria-hidden />
           </a>
         )}
-        {shown.has('menu') && <ScreenMenu screenId={box.screen.id} />}
+        {shown.has('menu') && <ScreenMenu frame={box.screen} />}
       </div>
       {/* The box of the iframe, from the corner of the part that shows. With
           a crop it is clipped to the crop, and takes the pointer only there. */}
@@ -665,8 +738,8 @@ function IssueCount({ screenId, onClick }: { screenId: string; onClick: () => vo
         'flex shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 tabular-nums hover:underline',
         count > 0 ? 'text-[color:var(--attention)]' : 'text-inherit',
       )}
-      title={`${count === 1 ? '1 deviation' : `${count} deviations`} from the design system: show the Issues list of this screen`}
-      aria-label={count === 1 ? '1 deviation' : `${count} deviations`}
+      title={`${counted(count, 'deviation')} from the design system: show the Issues list of this screen`}
+      aria-label={counted(count, 'deviation')}
       onClick={(event) => event.button === 0 && onClick()}
       data-frame-issues={count}
     >
@@ -677,11 +750,10 @@ function IssueCount({ screenId, onClick }: { screenId: string; onClick: () => vo
 }
 
 // The preview of the edits of the screen (`usePreview`), in a child that
-// renders nothing, thus an edit does not render the frame again. It stays
-// mounted while the screen file has an error: the reading of the last file
-// stays for the check of the edits after the fix.
-function FramePreview({ screenId, document }: { screenId: string; document: Document | null }) {
-  usePreview(screenId, document)
+// renders nothing, thus an edit does not render the frame again. `width` is the
+// width that an edit made in the frame gets.
+function FramePreview({ frameId, width, document }: { frameId: string; width: number; document: Document | null }) {
+  usePreview(frameId, width, document)
   return null
 }
 
@@ -784,7 +856,7 @@ function AskedMark({
   const present = asked !== null
   useEffect(() => onPresent(present), [present, onPresent])
   if (!visible || !asked) return null
-  const requests = asked.requests === 1 ? '1 open request' : `${asked.requests} open requests`
+  const requests = counted(asked.requests, 'open request')
   return (
     <button
       type="button"

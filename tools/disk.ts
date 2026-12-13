@@ -3,17 +3,17 @@
 
 import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
-import { contextFile, foldsCase, handoffDocument, parentOf, readText } from './project.ts'
+import { contextFile, foldsCase, handoffDocument, isFolder, parentOf, readText } from './project.ts'
 
 // The disk as the plans read it. Each path is absolute, with `/` between the
 // parts. `read` gives the text of a file, or null (no file, or a folder);
 // `entries` gives the names in a folder, or null when it is no folder or
-// cannot be read. `folder` (optional) says whether a path is a folder, also
-// one that cannot be read; with no `folder`, a folder is what `entries` reads.
+// cannot be read. `folder` says whether a path is a folder, also one that
+// cannot be read.
 export type Disk = {
   read(path: string): string | null
   entries(path: string): string[] | null
-  folder?(path: string): boolean
+  folder(path: string): boolean
 }
 
 // A file that a plan writes: its absolute path and its text.
@@ -29,25 +29,14 @@ export function diskOf(): Disk {
         return null
       }
     },
-    folder(path) {
-      try {
-        return statSync(path).isDirectory()
-      } catch {
-        return false
-      }
-    },
+    folder: isFolder,
   }
-}
-
-// True when a path is a folder, also one that cannot be read (`Disk.folder`).
-export function isFolderOn(disk: Disk, path: string): boolean {
-  return disk.folder?.(path) ?? disk.entries(path) !== null
 }
 
 // True when a path is a folder that cannot be read (no permission): it is
 // not an empty folder.
 export function unreadableFolder(disk: Disk, path: string): boolean {
-  return disk.entries(path) === null && isFolderOn(disk, path)
+  return disk.entries(path) === null && disk.folder(path)
 }
 
 // The files below a folder, also in its sub folders, as paths relative to it,
@@ -77,22 +66,22 @@ export function listed(names: readonly string[], name: string, fold: boolean = f
   return fold ? names.some((item) => item.toLowerCase() === name.toLowerCase()) : names.includes(name)
 }
 
-// The context of a host (`contextFile`). The disk decides it, not a list of
+// The context of a project (`contextFile`). The disk decides it, not a list of
 // names: where a name has no case, `CONTEXT.md` is the same file. A file that
 // its folder lists and that gives no text (no permission, a broken link) is
 // `unreadable`.
-export function contextPresence(disk: Disk, host: string): 'present' | 'absent' | 'folder' | 'unreadable' {
-  const file = posix.join(host, contextFile)
-  if (isFolderOn(disk, file)) return 'folder'
+export function contextPresence(disk: Disk, project: string): 'present' | 'absent' | 'folder' | 'unreadable' {
+  const file = posix.join(project, contextFile)
+  if (disk.folder(file)) return 'folder'
   if (disk.read(file) !== null) return 'present'
-  return listed(disk.entries(host) ?? [], contextFile) ? 'unreadable' : 'absent'
+  return listed(disk.entries(project) ?? [], contextFile) ? 'unreadable' : 'absent'
 }
 
 // The handoff documents of a folder (`handoffDocument`): the files at its top
 // with such a name, sorted. A different file, a folder, and a file in a sub
 // folder is not one.
 export function handoffDocuments(disk: Disk, folder: string): string[] {
-  return (disk.entries(folder) ?? []).filter((name) => handoffDocument(name) !== null && !isFolderOn(disk, posix.join(folder, name))).sort()
+  return (disk.entries(folder) ?? []).filter((name) => handoffDocument(name) !== null && !disk.folder(posix.join(folder, name))).sort()
 }
 
 // Writes a file, and each missing folder above it.
@@ -111,7 +100,7 @@ export function parseJson(text: string | null): unknown {
   }
 }
 
-// A package that Node finds from a folder (the host): in `node_modules` of
+// A package that Node finds from a folder (the project): in `node_modules` of
 // that folder or of a folder above it, as when the packages of a repository
 // with workspaces are in its root. Its folder and its `package.json`, or null.
 export type Installed = { folder: string; packageJson: unknown }

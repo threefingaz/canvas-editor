@@ -15,7 +15,7 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
-    /* The token module of the tool by its name, for the token entry of a pack (`tools/react-resolve.ts`) */
+    /* The token module of the tool by its name, for the token entry of an app (`tools/tool-aliases.ts`) */
     "paths": { "canvas-editor/tokens": ["./src/tokens/index.ts"] },
 
     /* Linting */
@@ -24,5 +24,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "packs", "screens", "components", "canvas.config.ts"]
+  "include": ["src", "sample/src"]
 }

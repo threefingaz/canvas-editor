@@ -1,7 +1,7 @@
 import { cloneElement, createElement, type ReactElement } from 'react'
 import { describe, expect, test } from 'vitest'
 import { loc, record } from './fiber-fixtures.ts'
-import { breadcrumb, elementOf, elementsAt, fiberName, fiberOf, hostNode, locationPrefix, parseLoc, parseLocation, screenElement, siteOf, type Fiber } from './fiber.ts'
+import { breadcrumb, elementOf, elementsAt, fiberName, fiberOf, hostNode, isWithin, locationPrefix, parseLoc, parseLocation, screenElement, siteOf, type Fiber } from './fiber.ts'
 
 function Button() {}
 function Card() {
@@ -199,6 +199,25 @@ describe('screenElement', () => {
     const div = record('div', { ...loc('screens/a.tsx:9:5'), ...loc('screens/a.tsx:3:10') }, box)
     expect(screenElement(div)).toBe(box)
     expect(breadcrumb(div)).toEqual([row])
+  })
+})
+
+describe('isWithin', () => {
+  const screen = 'screens/a.tsx'
+  const shell = record(Stack, loc('src/shell.tsx:3:5'))
+  const page = record('div', loc(`${screen}:2:3`), shell)
+  const part = record(Card, loc('src/parts/card.tsx:4:5'), page)
+
+  test('an element of the file, and one of a component inside it', () => {
+    expect(isWithin(page, screen)).toBe(true)
+    expect(isWithin(part, screen)).toBe(true)
+    expect(isWithin(record('span', null, part), screen)).toBe(true)
+  })
+
+  test('not the shell around the screen, and not a record with no location', () => {
+    expect(isWithin(shell, screen)).toBe(false)
+    expect(isWithin(record('div'), screen)).toBe(false)
+    expect(isWithin(null, screen)).toBe(false)
   })
 })
 

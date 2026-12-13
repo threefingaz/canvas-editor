@@ -1,5 +1,6 @@
 import { useEffect, useReducer } from 'react'
 import type { Target } from '../../requests/format.ts'
+import type { FrameEntry } from '../canvas/frame-controls.ts'
 import type { FrameBox } from '../canvas/layout.ts'
 import type { View } from '../canvas/viewport.ts'
 import { editBlock, optionsBlock } from '../edits/keep.ts'
@@ -23,13 +24,13 @@ import { OptionsBox } from './OptionsBox.tsx'
 // button in the title row (`panelPlace`), and it stays in the free part of
 // the canvas. The item has the same target and width as an edit of the
 // Design tab of the inspector (`selectionTarget`, `optionsEdit`). An option
-// has no options, and while the screen has an open `keep` the box is off and
-// says why (`optionsBlock`). The panel closes when the item went to the
+// and a screen of an app with its own router have no options, and while the
+// screen has an open `keep` the box is off and says why (`optionsBlock`). The panel closes when the item went to the
 // store; the title row then shows the mark of the open request.
 
 // `live`: false for a detached panel (`liveTarget`), whose element the agent
 // took out of the screen file: it looks for no element at the old place.
-type OptionsPanelProps = { target: BubbleTarget; live: boolean; view: View; box: FrameBox; document: Document | null }
+type OptionsPanelProps = { target: BubbleTarget; live: boolean; view: View; box: FrameBox<FrameEntry>; document: Document | null }
 
 export function OptionsPanel({ target, live, view, box, document }: OptionsPanelProps) {
   const screenId = box.screen.id
@@ -53,7 +54,7 @@ export function OptionsPanel({ target, live, view, box, document }: OptionsPanel
   })
 
   const blocked = optionsBlock({
-    option: box.screen.optionOf !== undefined,
+    screen: box.screen,
     element: target.loc === null || site !== null,
     block: editBlock(items),
   })

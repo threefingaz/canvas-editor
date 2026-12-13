@@ -12,9 +12,8 @@ import { carriedEdits, followAction, heldScreens, idChanges, movedScreens, runAc
 const list = [
   { id: 'onboarding/welcome', flow: 'onboarding' },
   { id: 'onboarding/workspace', flow: 'onboarding' },
-  { id: 'onboarding/workspace-error', flow: 'onboarding', stateOf: 'onboarding/workspace' },
   { id: 'onboarding/workspace-option-1', flow: 'onboarding', optionOf: 'onboarding/workspace' },
-  { id: 'onboarding/workspace-error-option-1', flow: 'onboarding', optionOf: 'onboarding/workspace-error' },
+  { id: 'onboarding/workspace-option-2', flow: 'onboarding', optionOf: 'onboarding/workspace' },
   { id: 'onboarding/welcome-option-1', flow: 'onboarding', optionOf: 'onboarding/welcome' },
 ]
 
@@ -35,8 +34,8 @@ describe('idChanges', () => {
 })
 
 describe('movedScreens', () => {
-  test('a rename and a delete move the screen, its states and the options of these', () => {
-    const ids = ['onboarding/workspace', 'onboarding/workspace-error', 'onboarding/workspace-option-1', 'onboarding/workspace-error-option-1']
+  test('a rename and a delete move the screen and its options', () => {
+    const ids = ['onboarding/workspace', 'onboarding/workspace-option-1', 'onboarding/workspace-option-2']
     expect(movedScreens(list, { action: 'delete', screen: 'onboarding/workspace' })).toEqual(ids)
     expect(movedScreens(list, { action: 'rename', screen: 'onboarding/workspace', flow: 'onboarding', name: 'team' })).toEqual(ids)
     expect(movedScreens(list, { action: 'delete', screen: 'onboarding/workspace-option-1' })).toEqual(['onboarding/workspace-option-1'])
@@ -313,7 +312,7 @@ describe('runAction', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  const moved = 'onboarding/workspace,onboarding/workspace-error,onboarding/workspace-option-1,onboarding/workspace-error-option-1'
+  const moved = 'onboarding/workspace,onboarding/workspace-option-1,onboarding/workspace-option-2'
 
   test('holds the moved screens while the call runs, and releases them after each result', async () => {
     const results: ActionResult[] = [

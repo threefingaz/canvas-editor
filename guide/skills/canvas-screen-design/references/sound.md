@@ -2,7 +2,7 @@
 
 Sound in an interface draws attention and gives feedback. This file is about when a product makes a sound, what the sound is like, and what stands in its place. It also covers a spoken message and a touch signal (a vibration, a tap on the wrist).
 
-The rules hold for a screen that operates and for a screen that is a picture (see section 5 of `SKILL.md`): on a picture, name each sound in your report.
+The rules hold also when the prototype plays no sound: name each sound in your report (see section 5 of `SKILL.md`).
 
 ## Sound is the channel with the least detail
 

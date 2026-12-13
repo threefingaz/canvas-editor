@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { diskOf as realDisk } from './disk.ts'
 import { foldsCase, slashes } from './project.ts'
-import { contextPresence, handoffDocuments, isFolderOn, listed, unreadableFolder, type Disk } from './disk.ts'
+import { contextPresence, handoffDocuments, listed, unreadableFolder, type Disk } from './disk.ts'
 
 // A disk of plain objects: a file is its text (null for one that gives no
 // text), a folder is an array of its names.
@@ -18,6 +18,7 @@ function diskOf(entries: Record<string, string | null | string[]>): Disk {
       const value = entries[path]
       return Array.isArray(value) ? value : null
     },
+    folder: (path) => Array.isArray(entries[path]),
   }
 }
 
@@ -52,7 +53,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('diskO
     try {
       const disk = realDisk()
       expect(disk.entries(slashes(folder))).toBeNull()
-      expect(isFolderOn(disk, slashes(folder))).toBe(true)
+      expect(disk.folder(slashes(folder))).toBe(true)
       expect(unreadableFolder(disk, slashes(folder))).toBe(true)
       expect(unreadableFolder(disk, slashes(root))).toBe(false)
       expect(contextPresence(disk, slashes(root))).toBe('folder')

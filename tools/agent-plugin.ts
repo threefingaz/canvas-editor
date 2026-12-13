@@ -20,12 +20,13 @@
 import { spawn as spawnProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
-import { normalizePath, type Plugin } from 'vite'
-import { agentSentence } from '../src/editor/requests/agent-sentence.ts'
+import type { Plugin } from 'vite'
+import { agentSentence, guidePath } from '../src/editor/requests/agent-sentence.ts'
 import { agentAddress, type AgentAnswer, type AgentWayAnswer } from '../src/requests/api.ts'
 import { messageOf } from '../src/tokens/format.ts'
-import { agentCommand, agentCommands, agentOf, failedReason, noCommand, startFailure, startResult, type AgentLine, type AgentChoice, type AgentWay, type Env, type StartEvent } from './agent.ts'
+import { agentCommand, agentCommands, agentOf, failedReason, noCommand, startFailure, startResult, type AgentLine, type AgentWay, type Env, type StartEvent } from './agent.ts'
 import { guarded, sendText, type Handler } from './http.ts'
+import type { AgentSetting } from './options.ts'
 import { otherOriginText, sameOrigin } from './requests.ts'
 
 // How long the handler waits for an error code of the command, in ms. The
@@ -54,8 +55,8 @@ export type SpawnOptions = {
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => AgentProcess
 
 export type AgentDeps = {
-  // The host root: the folder in which the command starts, thus the code
-  // editor takes the window of the folder where the agent works.
+  // The root of the app: the folder in which the command starts, thus the
+  // code editor takes the window of the folder where the agent works.
   root: string
   // The way of the setting `agent`.
   agent: AgentWay
@@ -165,20 +166,18 @@ export function createAgentHandler(deps: AgentDeps): Handler {
   }
 }
 
-// The host root (`project.ts`), the folder where the agent works: the command
-// starts there, thus the code editor takes its window. `agent` is the setting
-// of the config of the project, and `guide` is the path of the guide of the
-// project relative to the host, which the sentence names.
-export type AgentOptions = { host: string; agent: AgentChoice; guide: string }
+// The root of the app, the folder where the agent works: the command starts
+// there, thus the code editor takes its window. `agent` is the option of the
+// plugin.
+export type AgentOptions = { root: string; agent: AgentSetting }
 
-export function agentPlugin({ host, agent, guide }: AgentOptions): Plugin {
-  const root = normalizePath(host)
+export function agentPlugin({ root, agent }: AgentOptions): Plugin {
   // The environment of the dev server decides `'auto'` one time.
   const way = agentOf(agent, process.env)
   const handle = createAgentHandler({
     root,
     agent: way,
-    sentence: agentSentence(guide),
+    sentence: agentSentence(guidePath),
     platform: process.platform,
     spawn: (command, args, options) => spawnProcess(command, args, options),
     env: process.env,

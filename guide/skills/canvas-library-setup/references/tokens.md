@@ -1,6 +1,6 @@
 # Finding the tokens
 
-The inspector, the edits and the Issues list all read `tokens.json`. With no tokens, the tool can show a screen and nothing more. This file is about how to find the tokens of a library and write them in the format of the tool.
+The inspector, the edits and the Issues list all read `.canvas/tokens.json`, which the tool writes from the token entry. With no tokens, the tool can show a screen and nothing more. This file is about how to find the tokens of a library and write them in the format of the tool.
 
 ## What a token is, for the tool
 
@@ -27,7 +27,7 @@ Look in this sequence, and stop at the first that exists. Name the source in you
 4. **A design tokens file of the company**, outside the library, when the user named one; it can be the real source.
 5. **The documentation**, as the last source, copied by hand.
 
-If the library has more than one theme or mode (light and dark, brands), take the one that the entry of the host application uses, else the default of the library, and name it in your report. The tool reads one set of values.
+If the library has more than one theme or mode (light and dark, brands), take the one that the entry of the app uses, else the default of the library, and name it in your report. The tool reads one set of values.
 
 **Values that change with the width.** A library can redefine a token variable in a media rule (a smaller gap below a breakpoint), or write its sizes in `rem` with a root font size that changes at a breakpoint. Then the value of a token in a narrow frame is not its value in a wide one. Write the value of the widest range in `value`, and the others in `media`: a list of `{ "query": "<media condition>", "value": … }`, in the sequence of the stylesheet. The editor takes, in each frame, the last entry whose condition holds there; a text style gives its five parts for each range. With no `media`, each value in a narrow frame shows as "no token". Read the conditions from the stylesheet as they are written (`(width < 767px)`). Two conditions can overlap: `(width < 767px)` holds only where `(width < 768px)` holds too. Then write the wider condition first, and compute the value of the narrower one with each declaration of the wider one. `tokensFromCss` and `variablesFromCss` do this for the conditions of the width.
 
@@ -38,9 +38,9 @@ Do not guess from the source. With a browser, open the sample screen (the proof 
 - the computed value of each property (the color, the padding, the radius, the shadow, the font);
 - the text of the declaration that set it, from the rule that wins: in the style rules of the element in the browser, or with a first token entry, in the inspector, which shows each value as linked, equal or with no token.
 
-With no browser, render one component of each kind to a text in Node, with the provider of the pack, and read the CSS that the library writes (for a library that writes its styles at run time, its server render gives them; for a stylesheet, read the rules of its classes; a component file that imports a stylesheet does not load in plain Node: then read its source and the stylesheet as text). Mark each answer "not seen on a page".
+With no browser, render one component of each kind to a text in Node, with the providers of the app, and read the CSS that the library writes (for a library that writes its styles at run time, its server render gives them; for a stylesheet, read the rules of its classes; a component file that imports a stylesheet does not load in plain Node: then read its source and the stylesheet as text). Mark each answer "not seen on a page".
 
-**First, make the library write variables.** Some libraries write fixed values until a switch is on (an option of the theme, a flag of the build, a second stylesheet). Look for it in the documentation of the library and turn it on in the wrapper: with no variable on the page, no value can be linked.
+**First, make the library write variables.** Some libraries write fixed values until a switch is on (an option of the theme, a flag of the build, a second stylesheet). Look for it in the documentation of the library and turn it on in the theme of the app: with no variable on the page, no value can be linked.
 
 Then sort what you find:
 
@@ -71,9 +71,9 @@ Find also the sequence for an edit: a prop that the component has for the change
 
 ## Write the token entry
 
-`packs/<name>/library/tokens.ts` exports `tokens()`, which gives the list of tokens; it may be `async`. `canvas tokens` imports it, checks the list with `parseTokens` and writes `tokens.json`; the dev server does it again after each change of a file in `library/`. Write it with a helper of the tool, imported by the name `canvas-editor/tokens`. Record what you found as a comment at the top: for each group, how the library writes it on the page and in code, and the date. The entry must **fail with a clear message** when the library writes a value in a form that it does not know: a silent wrong token is worse than an error.
+The token entry is the module that the option `tokens` of the plugin names (`src/library/tokens.ts`). It exports `tokens()`, which gives the list of tokens; it may be `async`. `canvas tokens` imports it, checks the list with `parseTokens` and writes `.canvas/tokens.json`; the dev server does it at its start and again after each change of a file in the folder of the entry. Write it with a helper of the tool, imported by the name `canvas-editor/tokens`. Record what you found as a comment at the top: for each group, how the library writes it on the page and in code, and the date. The entry must **fail with a clear message** when the library writes a value in a form that it does not know: a silent wrong token is worse than an error.
 
-**A theme object** (the theme that the provider gives): `tokensFromObject(theme, map)`. The map names, for each group, the paths of the theme whose values are tokens. A path is a text with dots or a list of keys, `*` stands for each key of one level, and a node that gives no value gives its children. `code` is how the token is written at the place of use, `css` the CSS text that the library writes for it (`var(--x)` or `calc(2 * var(--x))`, which gives the link), `valueAt(object, path)` reads a path. Colors, lengths and shadows have a default value; a text style needs a `value` function that gives its five parts, and a `selector` when the library marks its use with a class.
+**A theme object** (the theme that the providers of the app give): `tokensFromObject(theme, map)`. The map names, for each group, the paths of the theme whose values are tokens. A path is a text with dots or a list of keys, `*` stands for each key of one level, and a node that gives no value gives its children. `code` is how the token is written at the place of use, `css` the CSS text that the library writes for it (`var(--x)` or `calc(2 * var(--x))`, which gives the link), `valueAt(object, path)` reads a path. Colors, lengths and shadows have a default value; a text style needs a `value` function that gives its five parts, and a `selector` when the library marks its use with a class.
 
 ```ts
 import { tokensFromObject, valueAt, type Token } from 'canvas-editor/tokens'
@@ -96,7 +96,7 @@ export function tokens(): Token[] {
 
 When the theme gives a scale as a function (`theme.spacing(2)`), give the helper an object of the steps: `{ ...theme, spacing: Object.fromEntries(steps.map((step) => [String(step), theme.spacing(step)])) }`.
 
-**A stylesheet with custom properties**: `tokensFromCss(text, options)`. It reads the custom properties of the root rules (`:root`, `html`, `:host`), follows an alias to a different variable, gives the values of a media rule as `media` values, and turns `rem` into px. The group comes from the value (a color) and from the words of the name (`radius`, `gap`, `spacing`, `shadow`, `border-width`); `rules` adds name rules before these, and a rule with `group: null` leaves a variable out. The result is a plain list: when the library names its scales in code, filter the list by those names, thus a variable of one component is not a token. The `id` and the `name` of each token are the name of its variable with no `--` (`gap-xs` for `--gap-xs`, with the prefix of the library when the variable has one), not the form of the table above (`spacing.4`). This is correct: the id is unique, and it names the variable that a developer knows. Do not change them. `code` is `var(--name)` unless the option `code` gives a different form. Give it the form that a screen writes: for components that take a token as a prop value (`gap={4}` gives the class with `var(--ui-space-4)`), the `code` is that value (`4`); `var(--name)` only when a screen can write the variable itself. The entry runs in Node: read the file with `node:fs`. The type check of `canvas build` in a host leaves the token entry out (the `tsconfig.json` that `canvas init` writes), because a host can have no types of Node; keep the imports of Node in the token entry, not in a file that the provider or a screen imports.
+**A stylesheet with custom properties**: `tokensFromCss(text, options)`. It reads the custom properties of the root rules (`:root`, `html`, `:host`), follows an alias to a different variable, gives the values of a media rule as `media` values, and turns `rem` into px. The group comes from the value (a color) and from the words of the name (`radius`, `gap`, `spacing`, `shadow`, `border-width`); `rules` adds name rules before these, and a rule with `group: null` leaves a variable out. The result is a plain list: when the library names its scales in code, filter the list by those names, thus a variable of one component is not a token. The `id` and the `name` of each token are the name of its variable with no `--` (`gap-xs` for `--gap-xs`, with the prefix of the library when the variable has one), not the form of the table above (`spacing.4`). This is correct: the id is unique, and it names the variable that a developer knows. Do not change them. `code` is `var(--name)` unless the option `code` gives a different form. Give it the form that a screen writes: for components that take a token as a prop value (`gap={4}` gives the class with `var(--ui-space-4)`), the `code` is that value (`4`); `var(--name)` only when a screen can write the variable itself. The entry runs in Node: read the file with `node:fs`. Keep the imports of Node in the token entry, not in a file that the entry of the app or a screen imports. When the type check of the app has no types of Node, move the token entry out of its `include` (next to `vite.config.ts`) and name the new path in the option `tokens`.
 
 ```ts
 import { readFileSync } from 'node:fs'
@@ -113,7 +113,7 @@ export function tokens(): Token[] {
 }
 ```
 
-A stylesheet in a folder of the host: `new URL('<relative path>', import.meta.url)` in place of the `resolve`. Text styles come from the classes of the stylesheet, not from one variable: add them as tokens of the group `textStyle` with their five parts and their `selector`, after the list of the helper.
+A stylesheet in a folder of the app: `new URL('<relative path>', import.meta.url)` in place of the `resolve`. Text styles come from the classes of the stylesheet, not from one variable: add them as tokens of the group `textStyle` with their five parts and their `selector`, after the list of the helper.
 
 **The parts of a text style.** A class of a text style often writes its parts as variables that are not tokens (`font-size: var(--font-size-xl)`), in `rem` and with values that change with the width. Do not make tokens of them with a name rule, and do not compute them by hand: `variablesFromCss(text, options)` gives each custom property of the root rules by its name, with its resolved `value` (an alias followed, `rem` in px, a `calc()` of px computed) and its `media` values. The options are `rootFontSize` and `rootSelectors`. Its `media` list has one entry for each media condition of the root rules, in the same sequence for each variable, also where the value does not change. Thus you join the parts by the condition: the text style gets one `media` entry for each condition, with the five parts of that condition. A part that the class writes as a fixed value is the same in each entry.
 
@@ -139,7 +139,7 @@ const heading: Token = {
 
 A line height with no unit stays a number (`1.5`): multiply it with the size of the font for the px value that the format needs. When the class itself is in a media rule, read its parts for that condition by hand.
 
-**Both, or a part that no helper gives**: join the lists, and write a token by hand in the format above. **The documentation as the source**: write the list by hand, and say in your report that it does not follow the library by itself. Do not write `tokens.json` by hand.
+**Both, or a part that no helper gives**: join the lists, and write a token by hand in the format above. **The documentation as the source**: write the list by hand, and say in your report that it does not follow the library by itself. Do not write `.canvas/tokens.json` by hand.
 
 ## Check the result
 

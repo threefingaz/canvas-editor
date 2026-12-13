@@ -2,8 +2,8 @@
 // the screen and is divided by the scale, thus it keeps one size at each zoom.
 // The edge is a thin line at the frame, in each state, thus a light screen has
 // a border on a light canvas too. One mark at a distance from the frame shows
-// its state, with this priority: a kept option, then the target of the last
-// link, then the listed frame. The space between the edge and the mark has
+// its state, with this priority: a kept option, then a frame that the
+// editor moved the view to, then the listed frame. The space between the edge and the mark has
 // the color of the canvas.
 
 export type FrameMarks = { kept: boolean; marked: boolean; listed: boolean }

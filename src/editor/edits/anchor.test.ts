@@ -1,18 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import type { Change, Edit, Target } from '../../requests/format.ts'
-import {
-  anchor,
-  anchorScreen,
-  anchorWrites,
-  baseOf,
-  nextReading,
-  followPlace,
-  placeAfter,
-  type Reading,
-  type ScreenElement,
-} from './anchor.ts'
-import type { Item, PlacedEdit } from './model.ts'
-import { createEditsStore } from './store.ts'
+import type { Change, Target } from '../../requests/format.ts'
+import { followPlace, movedPlace, placeAfter, placeByLook, type ScreenElement } from './anchor.ts'
+import type { PlacedEdit } from './model.ts'
 
 const file = 'screens/onboarding/welcome.tsx'
 
@@ -41,83 +30,35 @@ const element = (line: number, column: number, tag: string, label: string, at = 
   label,
 })
 
-describe('anchor of a target from the request file (unknown)', () => {
-  const check = (value: PlacedEdit, elements: ScreenElement[]) => anchor(value, 'unknown', elements, [])
+describe('placeByLook', () => {
+  const look = (elements: ScreenElement[], at: Partial<Target> = {}) => placeByLook({ ...target, ...at }, elements)
 
-  test('the same tag and the same label at the target give ok', () => {
-    const elements = [element(10, 5, 'Stack', 'Welcome Start'), element(12, 7, 'Typography', 'Welcome')]
-    expect(check(edit('e1'), elements)).toEqual({ status: 'ok' })
+  test('the one place with the tag and the label, also with a new column; the copies of it are one', () => {
+    expect(look([element(12, 7, 'Button', 'Start'), element(14, 9, 'Typography', 'Welcome')])).toEqual({ line: 14, column: 9 })
+    expect(look([element(20, 7, 'Typography', 'Welcome'), element(20, 7, 'Typography', 'Welcome')])).toEqual({ line: 20, column: 7 })
   })
 
-  test('an empty label of the edit needs only the tag at the target', () => {
-    expect(check(edit('e1', { label: '' }), [element(12, 7, 'Typography', 'Hello')])).toEqual({ status: 'ok' })
+  test('no place with none, more than one, or one in a different file', () => {
+    expect(look([element(12, 7, 'Typography', 'Hello')])).toBeNull()
+    expect(look([element(13, 7, 'Typography', 'Welcome'), element(30, 7, 'Typography', 'Welcome')])).toBeNull()
+    expect(look([element(12, 7, 'Typography', 'Welcome', 'screens/other.tsx')])).toBeNull()
   })
 
-  test('one copy of the place with the label is sufficient', () => {
-    const elements = [element(12, 7, 'Typography', 'Tag'), element(12, 7, 'Typography', 'Welcome')]
-    expect(check(edit('e1'), elements)).toEqual({ status: 'ok' })
-  })
-
-  test('a different element at the target and one match in the document give moved', () => {
-    const elements = [element(12, 7, 'Button', 'Start'), element(13, 7, 'Typography', 'Welcome')]
-    expect(check(edit('e1'), elements)).toEqual({ status: 'moved', line: 13, column: 7 })
-  })
-
-  test('no element at the target and one match give moved, also with a new column', () => {
-    expect(check(edit('e1'), [element(14, 9, 'Typography', 'Welcome')])).toEqual({ status: 'moved', line: 14, column: 9 })
-  })
-
-  test('the copies of one place are one match', () => {
-    const elements = [element(20, 7, 'Typography', 'Welcome'), element(20, 7, 'Typography', 'Welcome')]
-    expect(check(edit('e1'), elements)).toEqual({ status: 'moved', line: 20, column: 7 })
-  })
-
-  test('no match gives stale', () => {
-    expect(check(edit('e1'), [element(12, 7, 'Typography', 'Hello')])).toEqual({ status: 'stale' })
-    expect(check(edit('e1'), [])).toEqual({ status: 'stale' })
-  })
-
-  test('more than one match gives stale', () => {
-    const elements = [element(13, 7, 'Typography', 'Welcome'), element(30, 7, 'Typography', 'Welcome')]
-    expect(check(edit('e1'), elements)).toEqual({ status: 'stale' })
-  })
-
-  test('a match in a different file does not count', () => {
-    expect(check(edit('e1'), [element(12, 7, 'Typography', 'Welcome', 'screens/other.tsx')])).toEqual({ status: 'stale' })
-  })
-
-  test('an edit with an empty label does not move by the tag alone', () => {
-    const elements = [element(30, 5, 'Box', ''), element(31, 5, 'Box', 'Text')]
-    expect(check(edit('e1', { tag: 'Box', label: '' }), elements)).toEqual({ status: 'stale' })
-  })
-
-  test('a remove edit does not move by the label: it could hide a different element that looks the same', () => {
-    const removal = edit('e1', {}, { kind: 'remove' })
-    expect(check(removal, [element(13, 7, 'Typography', 'Welcome')])).toEqual({ status: 'stale' })
-    expect(check(removal, [element(12, 7, 'Typography', 'Welcome')])).toEqual({ status: 'ok' })
+  test('no place with no label: the tag alone says nothing', () => {
+    expect(look([element(30, 5, 'Box', '')], { tag: 'Box', label: '' })).toBeNull()
   })
 })
 
-describe('anchor of a target of the current document', () => {
-  test('the element at the target gives ok', () => {
-    expect(anchor(edit('e1', { label: '' }), 'current', [element(12, 7, 'Typography', 'Hi')], [])).toEqual({ status: 'ok' })
-  })
+// Where the element of an edit is after a change; 'stale' when that is not
+// certain.
+function moved(value: PlacedEdit, elements: ScreenElement[], before: ScreenElement[]) {
+  const place = movedPlace(value.target, before, elements)
+  if (place === null) return { status: 'stale' }
+  const same = place.line === value.target.line && place.column === value.target.column
+  return same ? { status: 'ok' } : { status: 'moved', ...place }
+}
 
-  test('with no element at the target the edit is stale: in one document a place does not move', () => {
-    // The element left the page for a short time (a state update); the same
-    // look at a different place is a different element of the code.
-    const elements = [element(20, 7, 'Typography', 'Welcome')]
-    expect(anchor(edit('e1'), 'current', elements, [])).toEqual({ status: 'stale' })
-  })
-})
-
-describe('anchor of a target of an older document (lost)', () => {
-  test('stays stale, also with an element that looks the same at the target', () => {
-    expect(anchor(edit('e1'), 'lost', [element(12, 7, 'Typography', 'Welcome')], [])).toEqual({ status: 'stale' })
-  })
-})
-
-describe('anchor of a target of the document before', () => {
+describe('movedPlace', () => {
   // Before: a section with a heading, an icon button, a divider and a button.
   const previous = [
     element(10, 5, 'Stack', 'Welcome Start'),
@@ -131,7 +72,7 @@ describe('anchor of a target of the document before', () => {
   const shifted = previous.map((before) => ({ ...before, line: before.line - 1 }))
   const icon = edit('e1', { line: 14, tag: 'IconButton', element: 'button', label: '' })
   const removal = edit('e2', { line: 16, tag: 'Divider', element: 'hr', label: '' }, { kind: 'remove' })
-  const check = (value: PlacedEdit, elements: ScreenElement[], before = previous) => anchor(value, 'previous', elements, before)
+  const check = (value: PlacedEdit, elements: ScreenElement[], before = previous) => moved(value, elements, before)
 
   test('nothing changed: ok', () => {
     expect(check(icon, previous)).toEqual({ status: 'ok' })
@@ -168,9 +109,9 @@ describe('anchor of a target of the document before', () => {
       element(19, 7, 'Typography', 'Note'),
       element(20, 7, 'Button', 'Edit'),
     ]
-    const moved = twice.map((now) => ({ ...now, line: now.line - 2 }))
+    const twiceUp = twice.map((now) => ({ ...now, line: now.line - 2 }))
     const button = edit('e4', { line: 18, tag: 'Button', element: 'button', label: 'Edit' })
-    expect(check(button, moved, twice)).toEqual({ status: 'moved', line: 16, column: 7 })
+    expect(check(button, twiceUp, twice)).toEqual({ status: 'moved', line: 16, column: 7 })
   })
 
   test('two elements with the tag of the target between the landmarks give stale', () => {
@@ -461,295 +402,6 @@ describe('anchor of a target of the document before', () => {
     expect(check(icon, after, before)).toEqual({ status: 'moved', line: 13, column: 7 })
     // The heading itself moves with its neighbors.
     expect(check(edit('e6'), after, before)).toEqual({ status: 'moved', line: 11, column: 7 })
-  })
-})
-
-const reading = (overrides: Partial<Reading<object>>): Reading<object> => ({
-  document: {},
-  elements: [],
-  previous: [],
-  first: false,
-  current: new Set(),
-  carried: new Set(),
-  seen: new Set(),
-  ...overrides,
-})
-
-describe('nextReading and baseOf', () => {
-  const first = { id: 'first' }
-  const second = { id: 'second' }
-  const a = [element(12, 7, 'Typography', 'Welcome')]
-  const b = [element(11, 7, 'Typography', 'Welcome')]
-
-  test('the first reading has no elements before, and a target there is unknown', () => {
-    const value = nextReading(undefined, first, a)
-    expect(value).toMatchObject({ document: first, elements: a, previous: [], first: true })
-    expect(baseOf(value, edit('e1'))).toBe('unknown')
-  })
-
-  test('a new document keeps the elements and the current targets of the last one', () => {
-    const last = anchorWrites([{ edit: edit('e1') }], nextReading(undefined, first, a)).reading
-    expect(baseOf(last, edit('e1'))).toBe('current')
-    const value = nextReading(last, second, b)
-    expect(value).toMatchObject({ document: second, elements: b, previous: a, first: false })
-    expect(baseOf(value, edit('e1'))).toBe('previous')
-  })
-
-  test('a target that a check saw and that is not current or carried is lost after the first document', () => {
-    const last = anchorWrites([{ edit: edit('e1', { label: 'Gone' }) }], nextReading(undefined, first, a)).reading
-    expect(baseOf(last, edit('e1', { label: 'Gone' }))).toBe('unknown')
-    expect(baseOf(nextReading(last, second, b), edit('e1'))).toBe('lost')
-    // A target that no check saw is unknown.
-    expect(baseOf(nextReading(last, second, b), edit('e2'))).toBe('unknown')
-  })
-
-  test('an unknown target that a reloaded document renders later is found on the next read of that document', () => {
-    const last = anchorWrites([{ edit: edit('e0') }], nextReading(undefined, first, a)).reading
-    // The request file gets e2 from outside; its element is in a lazy part.
-    const target = edit('e2', { line: 20, column: 5, tag: 'Button', label: 'Start' })
-    const before = anchorWrites([{ edit: target }], nextReading(last, second, b))
-    expect(before.writes).toEqual([{ id: 'e2', stale: true }])
-    const later = nextReading(before.reading, second, [...b, element(20, 5, 'Button', 'Start')])
-    expect(baseOf(later, target)).toBe('unknown')
-    expect(anchorWrites([{ edit: target, stale: true }], later).writes).toEqual([{ id: 'e2', stale: false }])
-    // A new document after it counts the target as seen.
-    expect(baseOf(nextReading(before.reading, { id: 'third' }, b), target)).toBe('lost')
-  })
-
-  test('a second read of the same document keeps the bases', () => {
-    const more = [...b, element(20, 5, 'Button', 'Start')]
-    const last = reading({ document: second, elements: b, previous: a, carried: new Set(['x']) })
-    const value = nextReading(last, second, more)
-    expect(value.previous).toBe(a)
-    expect(value.carried).toBe(last.carried)
-    expect(value.elements).toHaveLength(2)
-  })
-})
-
-describe('anchorWrites', () => {
-  const elements = [element(13, 7, 'Typography', 'Welcome'), element(20, 5, 'Button', 'Start')]
-  const fresh = nextReading(undefined, {}, elements)
-
-  test('gives a move for a moved edit and nothing for an edit at its place', () => {
-    const items: Item[] = [{ edit: edit('e1') }, { edit: edit('e2', { line: 20, column: 5, tag: 'Button', label: 'Start' }) }]
-    const { writes, reading: after } = anchorWrites(items, fresh)
-    expect(writes).toEqual([{ id: 'e1', stale: false, line: 13, column: 7 }])
-    // Both places are places of this document now.
-    expect(baseOf(after, edit('e1', { line: 13 }))).toBe('current')
-    expect(baseOf(after, edit('e2', { line: 20, column: 5, tag: 'Button', label: 'Start' }))).toBe('current')
-  })
-
-  test('marks an edit with no match as stale, once', () => {
-    const gone = edit('e1', { label: 'Gone' })
-    expect(anchorWrites([{ edit: gone }], fresh).writes).toEqual([{ id: 'e1', stale: true }])
-    expect(anchorWrites([{ edit: gone, stale: true }], fresh).writes).toEqual([])
-  })
-
-  test('clears the stale mark of an edit that matches again', () => {
-    const items: Item[] = [{ edit: edit('e1', { line: 13 }), stale: true }, { edit: edit('e2'), stale: true }]
-    expect(anchorWrites(items, fresh).writes).toEqual([
-      { id: 'e1', stale: false },
-      { id: 'e2', stale: false, line: 13, column: 7 },
-    ])
-  })
-
-  test('a comment on an element moves with its element and goes stale as the other edits', () => {
-    const comment: Change = { kind: 'comment', text: 'Make this a table.' }
-    const moved = edit('c1', {}, comment)
-    expect(anchorWrites([{ edit: moved }], fresh).writes).toEqual([{ id: 'c1', stale: false, line: 13, column: 7 }])
-    const gone = edit('c2', { label: 'Gone' }, comment)
-    expect(anchorWrites([{ edit: gone }], fresh).writes).toEqual([{ id: 'c2', stale: true }])
-  })
-
-  test('a comment on the screen gives no write and stays out of the reading', () => {
-    const screenComment: Item = {
-      edit: { id: 'c1', target: null, width: 390, change: { kind: 'comment', text: 'Add an empty state.' } },
-    }
-    const result = anchorWrites([screenComment], fresh)
-    expect(result.writes).toEqual([])
-    expect(result.reading.seen.size).toBe(0)
-    expect(result.reading.current.size).toBe(0)
-    // Also with no screen elements of the file at all, and with an item that
-    // is marked stale: the check does not touch it.
-    const empty = nextReading(undefined, {}, [element(1, 1, 'Box', '', 'screens/other.tsx')])
-    expect(anchorWrites([{ ...screenComment, stale: true }], empty).writes).toEqual([])
-  })
-
-  test('marks a lost edit stale again after its mark was dropped', () => {
-    const lost = edit('e1', { line: 13 })
-    const value = reading({ elements, seen: new Set([`e1\n${file}:13:7`]) })
-    expect(anchorWrites([{ edit: lost }], value).writes).toEqual([{ id: 'e1', stale: true }])
-  })
-})
-
-describe('anchorScreen', () => {
-  const screen = 'onboarding/welcome'
-  const elements = [element(13, 7, 'Typography', 'Welcome'), element(20, 5, 'Button', 'Start')]
-  const lines = (store: ReturnType<typeof createEditsStore>) =>
-    store.get(screen).map((item) => [item.edit.id, item.edit.target?.line, item.stale])
-
-  test('items at their place: nothing is written, and the preview can be applied', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1', { line: 13 }))
-    const items = store.get(screen)
-    expect(anchorScreen(store, screen, items, undefined, {}, elements).ready).toBe(true)
-    expect(store.get(screen)).toBe(items)
-  })
-
-  test('a moved and a stale item are written, and the preview waits for the new list', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1'))
-    store.apply(screen, edit('e2', { line: 30, label: 'Gone' }))
-    const document = {}
-    const first = anchorScreen(store, screen, store.get(screen), undefined, document, elements)
-    expect(first.ready).toBe(false)
-    expect(lines(store)).toEqual([
-      ['e1', 13, undefined],
-      ['e2', 30, true],
-    ])
-    // The new list is in agreement with the elements.
-    expect(anchorScreen(store, screen, store.get(screen), first.reading, document, elements).ready).toBe(true)
-  })
-
-  test('a comment on the screen next to a moved item stays as it is and is never stale', () => {
-    const store = createEditsStore()
-    const comment: Edit = { id: 'c1', target: null, width: 390, change: { kind: 'comment', text: 'Add an empty state.' } }
-    store.apply(screen, comment)
-    store.apply(screen, edit('e1'))
-    store.apply(screen, edit('e2', { line: 30, label: 'Gone' }))
-    const document = {}
-    const first = anchorScreen(store, screen, store.get(screen), undefined, document, elements)
-    expect(first.ready).toBe(false)
-    expect(lines(store)).toEqual([
-      ['c1', undefined, undefined],
-      ['e1', 13, undefined],
-      ['e2', 30, true],
-    ])
-    expect(store.get(screen)[0]).toEqual({ edit: comment })
-    // The check of the new list keeps it as it is too.
-    const again = anchorScreen(store, screen, store.get(screen), first.reading, document, elements)
-    expect(again.ready).toBe(true)
-    expect(store.get(screen)[0]).toEqual({ edit: comment })
-  })
-
-  test('a stale item that moves gets the new place and loses the stale mark', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1'))
-    store.mark(screen, 'e1', true)
-    expect(anchorScreen(store, screen, store.get(screen), undefined, {}, elements).ready).toBe(false)
-    expect(store.get(screen)).toEqual([{ edit: edit('e1', { line: 13 }) }])
-  })
-
-  // The documents of one screen: an icon button and two dividers with a note
-  // between them, between two labeled elements.
-  const documentA = [
-    element(10, 5, 'Stack', 'Welcome Start'),
-    element(14, 7, 'IconButton', ''),
-    element(16, 7, 'Divider', ''),
-    element(17, 7, 'Typography', 'Note'),
-    element(18, 7, 'Divider', ''),
-    element(20, 7, 'Button', 'Start'),
-  ]
-  const up = (list: ScreenElement[], count: number) => list.map((now) => ({ ...now, line: now.line - count }))
-
-  test('a remove edit and an edit with an empty label move with their neighbors, once', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1', { line: 14, tag: 'IconButton', label: '' }))
-    store.apply(screen, edit('e2', { line: 16, tag: 'Divider', label: '' }, { kind: 'remove' }))
-    const a = {}
-    const b = {}
-    const inA = anchorScreen(store, screen, store.get(screen), undefined, a, documentA)
-    expect(inA.ready).toBe(true)
-    // Two lines above the section are removed: the second divider is at the
-    // old place of the first one now.
-    const documentB = up(documentA, 2)
-    const inB = anchorScreen(store, screen, store.get(screen), inA.reading, b, documentB)
-    expect(inB.ready).toBe(false)
-    expect(lines(store)).toEqual([
-      ['e1', 12, undefined],
-      ['e2', 14, undefined],
-    ])
-    // The check of the new list in the same document does not move them again.
-    const again = anchorScreen(store, screen, store.get(screen), inB.reading, b, documentB)
-    expect(again.ready).toBe(true)
-  })
-
-  test('an item retargeted in a document is not moved again when its element leaves the page for a short time', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e2', { line: 18, tag: 'Divider', label: '' }, { kind: 'remove' }))
-    const a = {}
-    const b = {}
-    const inA = anchorScreen(store, screen, store.get(screen), undefined, a, documentA)
-    const documentB = up(documentA, 2)
-    const inB = anchorScreen(store, screen, store.get(screen), inA.reading, b, documentB)
-    const moved = anchorScreen(store, screen, store.get(screen), inB.reading, b, documentB)
-    expect(lines(store)).toEqual([['e2', 16, undefined]])
-    // A state update hides the second divider (line 16) for a short time; the
-    // first divider is at line 14, two lines above it.
-    const hidden = documentB.filter((now) => now.line !== 16)
-    const later = anchorScreen(store, screen, store.get(screen), moved.reading, b, hidden)
-    expect(lines(store)).toEqual([['e2', 16, true]])
-    // It comes back: the item is at its place again.
-    anchorScreen(store, screen, store.get(screen), later.reading, b, documentB)
-    expect(lines(store)).toEqual([['e2', 16, undefined]])
-  })
-
-  test('a stale item from an older document stays stale after a second change of the file', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e2', { line: 16, tag: 'Divider', label: '' }, { kind: 'remove' }))
-    const a = {}
-    const b = {}
-    const c = {}
-    const inA = anchorScreen(store, screen, store.get(screen), undefined, a, documentA)
-    // Document B: the agent removed the first divider (two lines): the second
-    // one is at line 16 now. The item is stale.
-    const documentB = [
-      documentA[0],
-      documentA[1],
-      element(15, 7, 'Typography', 'Note'),
-      element(16, 7, 'Divider', ''),
-      element(18, 7, 'Button', 'Start'),
-    ]
-    const inB = anchorScreen(store, screen, store.get(screen), inA.reading, b, documentB)
-    const marked = anchorScreen(store, screen, store.get(screen), inB.reading, b, documentB)
-    expect(lines(store)).toEqual([['e2', 16, true]])
-    // Document C: two lines above the section are added. The shift from B to
-    // C would bring the old place (line 16 of A) to line 18, where the second
-    // divider is now; the item stays stale.
-    const documentC = documentB.map((now) => ({ ...now, line: now.line + 2 }))
-    const inC = anchorScreen(store, screen, store.get(screen), marked.reading, c, documentC)
-    expect(lines(store)).toEqual([['e2', 16, true]])
-    // Also after its stale mark was dropped (a new load of the request file).
-    const items = store.get(screen).map((item) => item.edit)
-    store.replace(screen, items)
-    expect(lines(store)).toEqual([['e2', 16, undefined]])
-    anchorScreen(store, screen, store.get(screen), inC.reading, c, documentC)
-    expect(lines(store)).toEqual([['e2', 16, true]])
-  })
-
-  test('an item whose element renders later in the new document still moves from the document before', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1', { line: 14, tag: 'IconButton', label: '' }))
-    const a = {}
-    const b = {}
-    const inA = anchorScreen(store, screen, store.get(screen), undefined, a, documentA)
-    const documentB = up(documentA, 1)
-    // The icon button is in a lazy part: not there at the first read.
-    const partial = documentB.filter((now) => now.tag !== 'IconButton')
-    const early = anchorScreen(store, screen, store.get(screen), inA.reading, b, partial)
-    expect(lines(store)).toEqual([['e1', 14, true]])
-    anchorScreen(store, screen, store.get(screen), early.reading, b, documentB)
-    expect(lines(store)).toEqual([['e1', 13, undefined]])
-  })
-
-  test('a screen with no elements changes nothing and keeps the last reading', () => {
-    const store = createEditsStore()
-    store.apply(screen, edit('e1', { label: 'Gone' }))
-    const items = store.get(screen)
-    const last = nextReading(undefined, {}, elements)
-    const result = anchorScreen(store, screen, items, last, {}, [])
-    expect(result).toEqual({ ready: true, reading: last })
-    expect(store.get(screen)).toBe(items)
   })
 })
 

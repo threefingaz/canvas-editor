@@ -18,7 +18,7 @@ To find a place for each thing on the screen is the work of the designer. Two ea
   - the arrangement of the real desk, when the screen stands for a known set of devices.
 - **Give ready configurations, not free arrangement**, when the work has different phases: one press makes the track list large and the players small, a different one gives the reverse. Two or three presets that fit the usual situations are better than panels that move freely.
 - **If people do need a second window** (to see two chats next to each other), keep one window as the default and permit to open an item in its own window as an extra.
-- A detail panel, an open group or a preset is a state. On a screen that operates, a press opens it; on a picture, draw it as its own screen file.
+- A detail panel, an open group or a preset is a state. A press opens it, and it is a value of a control when it is worth a look by itself.
 
 ## Distance says what belongs to what
 
@@ -80,7 +80,7 @@ To press a thing, a hand must hit it. The farther the target, the longer the aim
   - the main menu gets a different design for a narrow width (see [Navigation](./navigation.md)).
 - **No one point where "desktop" becomes "mobile".** Each block changes at the width where it no longer fits. A phone that is held sideways, or a window of 1024 px, keeps the blocks that still fit in their wide form; do not give a window of that width the phone layout.
 - **Nothing is left out on a narrow screen**: the same content and the same functions.
-- On the canvas a screen file has one width. To show how a screen adapts, draw it as a second screen file with a different `width` from `canvas.config.ts`, with the same content. Each of the two files has its whole markup. Content that the two share (the names, the values of the rows) can be in one plain data file with no markup in the folder of the flow.
+- One screen file works at each width, with the breakpoints of the library. The canvas shows it at the width of its `meta`, and a pinned frame shows it at a different one: look at the narrow one too. Write a second file for a phone only when the phone has a different screen: other steps or other functions, not the same content in one column.
 
 ## What to draw
 

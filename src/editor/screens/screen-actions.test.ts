@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'vitest'
+import { knownControls } from '../canvas/frame-controls.ts'
 import {
   deleteSummary,
   flowsOf,
+  frameAfter,
+  frameItems,
+  idAfter,
+  keysAfter,
   menuItems,
   moveAction,
+  pinProblem,
   renamePreview,
   rowPlace,
   titleProblem,
@@ -16,17 +22,15 @@ const screen = (id: string, fields: Partial<ActionScreen> = {}): ActionScreen =>
   return { id, flow: slash === -1 ? '' : id.slice(0, slash), name: id.slice(slash + 1), title: id, links: [], ...fields }
 }
 
-// The list in the sequence of the canvas: a state and an option after their
+// The list in the sequence of the canvas: an option after its
 // base.
 const list: ActionScreen[] = [
   screen('onboarding/welcome', { links: ['onboarding/workspace'] }),
   screen('onboarding/welcome-option-1', { optionOf: 'onboarding/welcome', links: ['onboarding/workspace'] }),
   screen('onboarding/welcome-mobile'),
   screen('onboarding/workspace'),
-  screen('onboarding/workspace-email-error', { stateOf: 'onboarding/workspace', links: ['onboarding/workspace'] }),
-  screen('onboarding/workspace-option-1', { optionOf: 'onboarding/workspace' }),
-  screen('onboarding/workspace-email-error-option-1', { optionOf: 'onboarding/workspace-email-error' }),
-  screen('onboarding/done', { links: ['onboarding/workspace-email-error'] }),
+  screen('onboarding/workspace-option-1', { optionOf: 'onboarding/workspace', links: ['onboarding/workspace'] }),
+  screen('onboarding/done', { links: ['onboarding/workspace-option-1'] }),
   screen('billing/plans', { error: 'Unexpected token' }),
 ]
 
@@ -40,8 +44,7 @@ describe('rowPlace', () => {
     expect(rowPlace(list, 'billing/plans')).toEqual({ index: 0, count: 1 })
   })
 
-  test('a state, an option and an unknown id have no place', () => {
-    expect(rowPlace(list, 'onboarding/workspace-email-error')).toBeNull()
+  test('an option and an unknown id have no place', () => {
     expect(rowPlace(list, 'onboarding/welcome-option-1')).toBeNull()
     expect(rowPlace(list, 'onboarding/nothing')).toBeNull()
   })
@@ -68,15 +71,22 @@ describe('menuItems', () => {
     ])
   })
 
-  test('a state and an option have no move in the row and stay in their flow', () => {
-    for (const id of ['onboarding/workspace-email-error', 'onboarding/workspace-option-1']) {
-      expect(labels(menuItems(list, id))).toEqual([
-        ['rename', null],
-        ['title', null],
-        ['flow', 'A state or an option stays in the flow of its base'],
-        ['delete', null],
-      ])
-    }
+  // The tool has no file to move there, and the server refuses the others.
+  test('a screen of an app with its own router has only its move in the row', () => {
+    const own = list.map((item) => ({ ...item, path: `/${item.id}` }))
+    expect(labels(menuItems(own, 'onboarding/welcome'))).toEqual([
+      ['left', 'The screen is the first of its row'],
+      ['right', null],
+    ])
+  })
+
+  test('an option has no move in the row and stays in its flow', () => {
+    expect(labels(menuItems(list, 'onboarding/workspace-option-1'))).toEqual([
+      ['rename', null],
+      ['title', null],
+      ['flow', 'An option stays in the flow of its base'],
+      ['delete', null],
+    ])
   })
 
   test('a file with an error can only be deleted', () => {
@@ -96,22 +106,20 @@ describe('moveAction', () => {
     expect(moveAction(list, 'onboarding/workspace', 1)).toEqual({ action: 'reorder', screen: 'onboarding/workspace', to: 3 })
   })
 
-  test('none at the end of the row, and none for a state', () => {
+  test('none at the end of the row, and none for an option', () => {
     expect(moveAction(list, 'onboarding/welcome', -1)).toBeNull()
     expect(moveAction(list, 'onboarding/done', 1)).toBeNull()
-    expect(moveAction(list, 'onboarding/workspace-email-error', 1)).toBeNull()
+    expect(moveAction(list, 'onboarding/workspace-option-1', 1)).toBeNull()
   })
 })
 
 describe('renamePreview', () => {
-  test('the states and the options follow the new name', () => {
+  test('the options follow the new name', () => {
     expect(renamePreview(list, 'onboarding/workspace', { flow: 'onboarding', name: 'team' })).toEqual({
       id: 'onboarding/team',
       changes: [
         { from: 'onboarding/workspace', to: 'onboarding/team' },
-        { from: 'onboarding/workspace-email-error', to: 'onboarding/team-email-error' },
         { from: 'onboarding/workspace-option-1', to: 'onboarding/team-option-1' },
-        { from: 'onboarding/workspace-email-error-option-1', to: 'onboarding/team-email-error-option-1' },
       ],
       problem: null,
     })
@@ -146,15 +154,15 @@ describe('renamePreview', () => {
     expect(renamePreview(list, 'onboarding/welcome', { flow: 'onboarding', name: 'Welcome' }).problem).toBeNull()
   })
 
-  test('refuses a name or a flow that is not valid, the same id, and a state in a different flow', () => {
+  test('refuses a name or a flow that is not valid, the same id, and an option in a different flow', () => {
     expect(renamePreview(list, 'onboarding/welcome', { flow: 'onboarding', name: '' }).problem).toBe('The name is empty')
     expect(renamePreview(list, 'onboarding/welcome', { flow: 'onboarding', name: 'a b' }).problem).toMatch(/is not a valid name/)
     expect(renamePreview(list, 'onboarding/welcome', { flow: 'a//b', name: 'welcome' }).problem).toMatch(/is not a valid flow/)
     expect(renamePreview(list, 'onboarding/welcome', { flow: 'onboarding', name: 'welcome' }).problem).toBe(
       'This is the id of the screen now',
     )
-    expect(renamePreview(list, 'onboarding/workspace-email-error', { flow: 'other', name: 'x' }).problem).toBe(
-      'A state or an option stays in the flow of its base',
+    expect(renamePreview(list, 'onboarding/workspace-option-1', { flow: 'other', name: 'x' }).problem).toBe(
+      'An option stays in the flow of its base',
     )
   })
 
@@ -164,14 +172,10 @@ describe('renamePreview', () => {
 })
 
 describe('deleteSummary', () => {
-  test('names the states and the options that go with the screen, and the screens that link to them', () => {
+  test('names the options that go with the screen, and the screens that link to them', () => {
     const summary = deleteSummary(list, 'onboarding/workspace')
-    expect(summary.members.map((item) => item.id)).toEqual([
-      'onboarding/workspace-email-error',
-      'onboarding/workspace-option-1',
-      'onboarding/workspace-email-error-option-1',
-    ])
-    // The state links to its base, but goes with it.
+    expect(summary.members.map((item) => item.id)).toEqual(['onboarding/workspace-option-1'])
+    // The option links to its base, but goes with it.
     expect(summary.linkedBy.map((item) => item.id)).toEqual(['onboarding/welcome', 'onboarding/welcome-option-1', 'onboarding/done'])
   })
 
@@ -201,21 +205,26 @@ describe('viewAfter', () => {
     { from: null, to: 'a/back' },
   ]
 
-  test('the listed screen follows its new id, or clears when it was deleted', () => {
-    expect(viewAfter(changes, { listed: 'a/one', selected: [], bubble: null }).listed).toBe('a/two')
-    expect(viewAfter(changes, { listed: 'a/gone', selected: [], bubble: null }).listed).toBeNull()
-    expect(viewAfter(changes, { listed: 'a/other', selected: [], bubble: null }).listed).toBe('a/other')
-    expect(viewAfter(changes, { listed: null, selected: [], bubble: null }).listed).toBeNull()
+  test('the listed frame follows the new id of its screen with its combination and its width, or clears when it was deleted', () => {
+    expect(frameAfter(changes, 'a/one')).toBe('a/two')
+    expect(frameAfter(changes, 'a/one?w=390&state=people%3Anone')).toBe('a/two?w=390&state=people%3Anone')
+    expect(frameAfter(changes, 'a/gone?w=390')).toBeNull()
+    // An action that moves no id (a new title, a new frame) keeps the frame.
+    expect(frameAfter(changes, 'a/other?state=people%3Anone')).toBe('a/other?state=people%3Anone')
+  })
+
+  test('the view of one frame and the frames for now follow the new id; a deleted one goes', () => {
+    expect(['a/one', 'a/gone', 'a/other'].map((id) => idAfter(changes, id))).toEqual(['a/two', null, 'a/other'])
+    const visits = new Map([['a/one', 1], ['a/gone', 2], ['a/other', 3]])
+    expect([...keysAfter(changes, visits)]).toEqual([['a/two', 1], ['a/other', 3]])
   })
 
   test('the selection and the bubble of a moved or deleted screen clear', () => {
-    expect(viewAfter(changes, { listed: null, selected: ['a/one'], bubble: 'a/gone' })).toEqual({
-      listed: null,
+    expect(viewAfter(changes, { selected: ['a/one'], bubble: 'a/gone' })).toEqual({
       dropSelection: ['a/one'],
       closeBubble: true,
     })
-    expect(viewAfter(changes, { listed: null, selected: ['a/other'], bubble: 'a/other' })).toEqual({
-      listed: null,
+    expect(viewAfter(changes, { selected: ['a/other'], bubble: 'a/other' })).toEqual({
       dropSelection: [],
       closeBubble: false,
     })
@@ -223,8 +232,55 @@ describe('viewAfter', () => {
 
   test('of a group of more than one screen, only the elements of the moved screens go', () => {
     const selected = ['a/one', 'a/other', 'a/one', 'a/gone', 'a/back']
-    expect(viewAfter(changes, { listed: null, selected, bubble: null }).dropSelection).toEqual(['a/one', 'a/gone'])
-    expect(viewAfter(changes, { listed: null, selected: ['a/other', 'a/back'], bubble: null }).dropSelection).toEqual([])
-    expect(viewAfter(changes, { listed: null, selected: [], bubble: null }).dropSelection).toEqual([])
+    expect(viewAfter(changes, { selected, bubble: null }).dropSelection).toEqual(['a/one', 'a/gone'])
+    expect(viewAfter(changes, { selected: ['a/other', 'a/back'], bubble: null }).dropSelection).toEqual([])
+    expect(viewAfter(changes, { selected: [], bubble: null }).dropSelection).toEqual([])
+  })
+})
+
+describe('frameItems', () => {
+  const actions = (kind: 'main' | 'value' | 'visit' | 'pin', error?: string) => frameItems({ kind, error }).map((item) => item.action)
+
+  test('each frame can make a new one; a pinned one goes away, and one that is there only for now can stay', () => {
+    expect(actions('main')).toEqual(['add-frame'])
+    expect(actions('value')).toEqual(['add-frame'])
+    expect(actions('visit')).toEqual(['add-frame', 'keep-frame'])
+    expect(actions('pin')).toEqual(['add-frame', 'remove-frame'])
+  })
+
+  test('a file with an error has none', () => {
+    expect(actions('main', 'no meta')).toEqual([])
+  })
+})
+
+describe('pinProblem', () => {
+  const entry = { id: 'a/one', flow: 'a', name: 'one', title: 'One', width: 1440, file: 'src/screens/a/one.tsx', links: [], pins: [{ state: {}, width: 390 }] }
+  const controls = knownControls([
+    {
+      state: {},
+      controls: [
+        { name: 'list', values: ['full', 'empty'] },
+        { name: 'theme', values: ['light', 'dark'] },
+      ],
+    },
+  ])
+
+  test('a new combination or a new width is fine', () => {
+    expect(pinProblem(entry, { state: { list: 'empty', theme: 'dark' }, width: 1440 }, controls)).toBeNull()
+    expect(pinProblem(entry, { state: {}, width: 1024 }, controls)).toBeNull()
+  })
+
+  test('a frame that the canvas has already', () => {
+    const there = 'The canvas has this frame already: choose a different value or width'
+    expect(pinProblem(entry, { state: {}, width: 1440 }, controls)).toBe(there)
+    expect(pinProblem(entry, { state: { list: 'empty' }, width: 1440 }, controls)).toBe(there)
+    expect(pinProblem(entry, { state: {}, width: 390 }, controls)).toBe(there)
+  })
+
+  test('a width that is no width, and a screen that is gone', () => {
+    for (const width of [0, 199, 4001, 390.5, Number.NaN]) {
+      expect(pinProblem(entry, { state: {}, width }, controls)).toBe('The width is a whole number from 200 to 4000')
+    }
+    expect(pinProblem(undefined, { state: {}, width: 390 }, controls)).toBe('The screen is no longer in the list')
   })
 })

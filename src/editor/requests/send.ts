@@ -112,7 +112,7 @@ export function sendLabel(state: SendState, copy: CopyState, sentence: string, p
       ? `${start} Cannot copy to the clipboard. Give the agent: ${sentence}`
       : `${start} The sentence is copied: paste it into the chat of the agent.`
   }
-  const by = preset === null ? 'the command of canvas.config.ts' : `the preset ${preset}`
+  const by = preset === null ? 'the command of the option `agent`' : `the preset ${preset}`
   return `Open the chat of the agent with the sentence for the agent, by ${by}`
 }
 

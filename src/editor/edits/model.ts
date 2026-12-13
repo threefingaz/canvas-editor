@@ -5,7 +5,10 @@ import { isTask, type Change, type Edit, type EditValue, type TaskChange, type T
 // `stale`: the element at the target is no longer the element of the edit, and
 // no other element matches. It is not in the request file: the editor finds it
 // again at each load of a frame.
-export type Item = { edit: Edit; stale?: true }
+// `waits`: the file changed, and no frame of the edit (its combination at its
+// width) is read: its place can be old until one is (`preview/edit-check.ts`).
+// Not in the file either.
+export type Item = { edit: Edit; stale?: true; waits?: true }
 
 // An edit on an element: each edit but a comment on the screen.
 export type PlacedEdit = Edit & { target: Target }
@@ -37,7 +40,12 @@ export function locOf(place: Place): string {
   return `${place.file}:${place.line}:${place.column}`
 }
 
-// The items that have a preview: no reply of the agent, not stale, and not a
+// True when the place of the item is the one of its element in the code now.
+export function atPlace(item: Item): boolean {
+  return !item.stale && !item.waits
+}
+
+// The items that have a preview: no reply of the agent, at their place, not a
 // task (a comment, an `options` or a `keep` edit). Each part of the preview
 // reads the items through this filter, thus it never sees a task or the
 // target null.
@@ -47,7 +55,7 @@ export function liveItems(items: readonly Item[]): PreviewItem[] {
 
 // One item of `liveItems`.
 export function isLive(item: Item): item is PreviewItem {
-  return !item.stale && !item.edit.reply && !isTask(item.edit.change)
+  return atPlace(item) && !item.edit.reply && !isTask(item.edit.change)
 }
 
 // An item that the agent did not apply: it has a reply of the agent.
@@ -126,8 +134,8 @@ function unchanged(edit: Edit): boolean {
 // - A `keep` edit takes each earlier `keep` edit out (a screen has at most
 //   one), and is then a new item. It keeps no `before`: it has none.
 // - An edit whose `after` is equal to its `before` goes out.
-// - A stale item is not an earlier edit of the target: the element at its
-//   place in the code is a different element. It stays as it is.
+// - An item that is not at its place (`atPlace`) is not an earlier edit of the
+//   target: the element there is, or can be, a different one. It stays as it is.
 export function addEdit(list: Item[], edit: Edit): Item[] {
   const change = edit.change
   if (change.kind === 'comment') return unchanged(edit) ? list : [...list, { edit }]
@@ -146,7 +154,7 @@ export function addEdit(list: Item[], edit: Edit): Item[] {
       const earlier = item.edit.change
       return (
         earlier.kind === 'style' &&
-        !item.stale &&
+        atPlace(item) &&
         sameTarget(item.edit.target, edit.target) &&
         earlier.properties.some((property) => taken.has(property))
       )
@@ -171,7 +179,7 @@ export function addEdit(list: Item[], edit: Edit): Item[] {
     const code = new Map<string, { before: EditValue; media: string | undefined }>()
     next = list.flatMap((item) => {
       const earlier = item.edit.change
-      if (earlier.kind !== 'style' || item.stale || !sameTarget(item.edit.target, edit.target)) return [item]
+      if (earlier.kind !== 'style' || !atPlace(item) || !sameTarget(item.edit.target, edit.target)) return [item]
       const left = earlier.properties.filter((property) => !taken.has(property))
       if (left.length === earlier.properties.length) return [item]
       for (const property of earlier.properties) {
@@ -201,7 +209,7 @@ export function addEdit(list: Item[], edit: Edit): Item[] {
     }
   } else {
     const index = list.findIndex(
-      (item) => !item.stale && item.edit.change.kind === change.kind && sameTarget(item.edit.target, edit.target),
+      (item) => atPlace(item) && item.edit.change.kind === change.kind && sameTarget(item.edit.target, edit.target),
     )
     if (index !== -1) {
       const earlier = list[index].edit
@@ -259,8 +267,8 @@ export function sameComment(a: Edit, b: Edit): boolean {
   )
 }
 
-// A new text for the comment with the id. The comment keeps its id and its
-// place in the list; a reply of the agent goes out, because the user asks
+// A new text for the comment with the id. The comment keeps its id, its
+// combination and its place in the list; a reply of the agent goes out, because the user asks
 // again. An empty text discards the comment. It gives the same list when the
 // list has no comment with the id or the text is the same.
 export function replaceComment(list: Item[], id: string, text: string): Item[] {
@@ -271,8 +279,8 @@ export function replaceComment(list: Item[], id: string, text: string): Item[] {
   if (change.kind !== 'comment') return list
   if (text.trim() === '') return discard(list, id)
   if (change.text === text && !item.edit.reply) return list
-  const { id: own, target, width } = item.edit
+  const { reply: _, ...edit } = item.edit
   const next = [...list]
-  next[index] = { ...item, edit: { id: own, target, width, change: { kind: 'comment', text } } }
+  next[index] = { ...item, edit: { ...edit, change: { kind: 'comment', text } } }
   return next
 }

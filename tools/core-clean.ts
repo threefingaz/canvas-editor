@@ -1,30 +1,31 @@
-// The check that the core of the tool is clean: the code in `src/` and
-// `tools/` (with the tests), the root config files and the two HTML entries
-// import no path in `packs/` and no package that the root `package.json` does
-// not declare. A pack brings its packages through its own `package.json`, and
-// npm can place them, and the packages that they use, next to the packages of
-// the core; only the root list says what the core has. The tool reads the pack
-// only through its neutral entries (`virtual:canvas-library` and the token
-// entry, which the token script loads by a computed path), thus the tool
-// builds and runs with no pack. The test of this check is `core-clean.test.ts`;
-// it reads the files and the package list.
+// The check that the core of the tool is clean: the code in `src/`, `tools/`
+// and `bin/` (with the tests), the entry of the plugin and the HTML entries
+// import no path in `sample/` and no package that the root `package.json` does
+// not declare. The sample app brings its library through its own
+// `package.json`, and npm can place these packages, and the packages that they
+// use, next to the packages of the core; only the root list says what the core
+// has. The tool knows a library only through the options of the plugin, thus
+// it runs with each library and with none. The test of this check is
+// `core-clean.test.ts`; it reads the files and the package list.
 
 import { builtinModules } from 'node:module'
 import { parseSync, Visitor } from 'vite'
 import { isRecord } from '../src/tokens/format.ts'
-import { packsFolder } from './pack.ts'
+
+// The folder of the sample app.
+const sampleFolder = 'sample'
 
 // One import that the core must not have. `line` is 1-based.
-export type PackImport = {
+export type CoreImport = {
   line: number
-  // The module text as the file writes it: '@scope/name/Button', '../packs/x/a.ts'.
+  // The module text as the file writes it: '@scope/name/Button', '../sample/x/a.ts'.
   source: string
   // `package`: a package that the root `package.json` does not declare, or a
-  // path below it; `pack-path`: a path in `packs/`.
-  kind: 'package' | 'pack-path'
+  // path below it; `sample-path`: a path in `sample/`.
+  kind: 'package' | 'sample-path'
 }
 
-const packPath = new RegExp(`(^|/)${packsFolder}(/|$)`)
+const samplePath = new RegExp(`(^|/)${sampleFolder}(/|$)`)
 
 function lineOf(code: string, offset: number): number {
   return code.slice(0, offset).split('\n').length
@@ -41,8 +42,8 @@ export function packageOf(source: string): string | null {
 
 // The kind of a module text, or null when the core may import it. `declared`
 // is the list of the packages that the root `package.json` declares.
-function kindOf(source: string, declared: readonly string[]): PackImport['kind'] | null {
-  if (packPath.test(source.replaceAll('\\', '/'))) return 'pack-path'
+function kindOf(source: string, declared: readonly string[]): CoreImport['kind'] | null {
+  if (samplePath.test(source.replaceAll('\\', '/'))) return 'sample-path'
   const name = packageOf(source)
   if (name === null || declared.includes(name) || builtinModules.includes(name)) return null
   return 'package'
@@ -81,18 +82,18 @@ function isModuleCall(node: CallNode): boolean {
   )
 }
 
-// Each import of a path in `packs/`, and each import of a package that is not
+// Each import of a path in `sample/`, and each import of a package that is not
 // in `declared` (or of a path below one), in the code of one file: static
 // imports, re-exports, dynamic `import()`, type imports (`import('…').Name`),
 // `require(…)`, `import x = require(…)` and `import.meta.glob(…)`, each with a
 // literal source. A name in a comment or in another string does not count.
 // `file` gives the parser the language (`.ts`, `.tsx`). A file that does not
 // parse throws.
-export function packImports(code: string, file: string, declared: readonly string[]): PackImport[] {
+export function coreImports(code: string, file: string, declared: readonly string[]): CoreImport[] {
   const { program, errors } = parseSync(file, code)
   if (errors.length > 0) throw new Error(`${file} cannot be parsed: ${errors[0].message}`)
 
-  const found: PackImport[] = []
+  const found: CoreImport[] = []
   const check = (node: SourceNode | null | undefined) => {
     if (!node) return
     for (const text of sourceTexts(node)) {
@@ -130,10 +131,10 @@ export function packImports(code: string, file: string, declared: readonly strin
   return found.sort((a, b) => a.line - b.line)
 }
 
-// Each `src` and `href` of an HTML entry that names a path in `packs/` or a
+// Each `src` and `href` of an HTML entry that names a path in `sample/` or a
 // package that is not in `declared`.
-export function htmlPackImports(html: string, declared: readonly string[]): PackImport[] {
-  const found: PackImport[] = []
+export function htmlCoreImports(html: string, declared: readonly string[]): CoreImport[] {
+  const found: CoreImport[] = []
   for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/g)) {
     const source = match[1]
     const kind = kindOf(source, declared)
@@ -150,7 +151,7 @@ export function declaredPackages(packageJson: string): string[] {
   if (!isRecord(data)) return []
   const names = new Set<string>()
   // The name of the tool itself: `canvas-editor/tokens` is an alias of the
-  // tool (`react-resolve.ts`), not a package of a pack.
+  // tool (`tool-aliases.ts`), not a package to install.
   if (typeof data.name === 'string') names.add(data.name)
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
     const list = data[field]

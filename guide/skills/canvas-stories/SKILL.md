@@ -24,9 +24,9 @@ The rules of each job:
 
 ## Job 1: Write stories from a material
 
-The material is what the user gives: notes, an interview, requirements, a list of features, a prototype in HTML. It can be a file in `sources/`, at the root of the host, as [Input material](../../sources.md) says: read such a file, and never change it.
+The material is what the user gives: notes, an interview, requirements, a list of features, a prototype in HTML. It can be a file in `sources/`, as [Input material](../../sources.md) says: read such a file, and never change it.
 
-1. **Read the material, and the story files that are there.** They give the highest number, and a step that is already written in a different flow. When `context.md` is there, at the root of the host, read it first: the stories take their words from its vocabulary. With no such file, do not ask for one.
+1. **Read the material, and the story files that are there.** They give the highest number, and a step that is already written in a different flow. When `context.md` is there, read it first: the stories take their words from its vocabulary. With no such file, do not ask for one.
 2. **Find the activity before the steps:** whose work is it, and what is different in the world when it is done? Leave out the work of the people who build the product.
 3. **Split it into steps.** A new step starts where the carrier, the situation or the result changes. Ask the user now when you cannot tell where the activity starts or ends, or who acts; with no answer, take the most probable split and say so.
 4. **Write each step as a story,** with the stages. A material often speaks of the interface ("they press Export each Friday"): the way is the principle behind it, and the rest goes into `Form`. A feature with no reason is a story whose goal is `unknown`, not a goal that you invent.
@@ -40,7 +40,7 @@ When the file is there already, add to it and change only what the user asked fo
 
 The screens show what somebody decided to draw. The stories are a guess about the work behind it, made for a talk with the people who know the work.
 
-1. **Read the screens of the flow:** the base screens in the sequence of the row and of the links, then the states. Leave out the options. Read the files of both widths of a screen as one screen. When the flow has a story file, use job 3, or ask the user before you add to it.
+1. **Read the screens of the flow:** the base screens in the sequence of the row and of the links, with the values of their controls: each value is a state. Leave out the options. Read a second file for a phone and its screen as one screen. When the flow has a story file, use job 3, or ask the user before you add to it.
 2. **Write one story for each step that the screens show.** The count of the stories is not the count of the screens: one screen can carry two steps, and a step can need three screens. A text that only promises a step shows none. A state is a story when the person then acts in a different way: a thing of their work is wrong and they must put it right (an amount that does not agree with the receipt), or the first day, with nothing there yet. A field that is only empty, a wait and a message of success are no stories.
 3. **Look for the steps that are not drawn.** One is a story only when the screens cannot do without it: between two screens, a step whose result the next one uses; at the other person, the step that answers what a screen sends. Give it `assumed` or `unknown` parts, and name it as a gap in your report. What comes before the first screen and after the last one is no story: name it in your report as a question, where does the activity start and end.
 4. **Give each part `assumed` or `unknown`,** never `confirmed`. A goal is often `unknown`: a screen seldom says why. `Source` names the screens of the flow in general ("the screens of the flow") and the date.

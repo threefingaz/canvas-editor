@@ -27,9 +27,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, wr
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
 import { normalizePath, type Plugin } from 'vite'
-import { config } from '../canvas.config.ts'
 import {
-  apiPrefix,
   bodyLimit,
   quotedHash,
   requestChangedEvent,
@@ -57,6 +55,7 @@ import {
   applyPlan,
   diskReader,
   planDelete,
+  planPin,
   planRename,
   planReorder,
   planRestore,
@@ -64,9 +63,11 @@ import {
   trashItems,
   type Plan,
 } from './screen-ops.ts'
+import type { Settings } from './options.ts'
 import { guarded, sendText, type Handler } from './http.ts'
-import { screenNames } from './screens-plugin.ts'
-import { folderPrefix, screenExtension } from './screens.ts'
+import { workFolder } from './project.ts'
+import { screenIds } from './screen-files.ts'
+import { folderPrefix } from './screens.ts'
 import { fileEvent } from './watch.ts'
 
 function sendContent(res: ServerResponse, status: number, text: string) {
@@ -146,8 +147,8 @@ function writeFile(path: string, text: string, tempFolder: string) {
 // The work folder of the project at `root`, or a folder in it: the folder of
 // a kind of file, or the folder of the temporary files. With `/` between the
 // parts.
-function workFolderOf(root: string, part: FileKind | typeof tempName | '' = ''): string {
-  return normalizePath(join(root, config.work, part))
+function workPart(root: string, part: FileKind | typeof tempName | '' = ''): string {
+  return normalizePath(join(root, workFolder, part))
 }
 
 // The folders of a flow above a removed file go when they are empty, up to
@@ -175,9 +176,8 @@ const jsonOnlyText = 'the content type must be application/json'
 export type HandlerDeps = {
   // The project root, with `/` between the parts.
   root: string
-  // The widths of a frame of the project; the widths of the tool when not
-  // given.
-  widths?: readonly number[]
+  // The settings of the app.
+  settings: Settings
   // The ids of the screens of the list.
   screenIds: () => readonly string[]
   // The time of a delete; the clock when not given.
@@ -192,7 +192,7 @@ export type { Handler }
 // the header `If-Match` (428) and the base (409). A screen action has the
 // address (404), the origin (403), the content type (415), the size (413), the
 // action (400), the screen (404), and the refusals of its plan (409).
-export function createRequestsHandler({ root, widths = config.widths, screenIds, now = () => new Date() }: HandlerDeps): Handler {
+export function createRequestsHandler({ root, settings, screenIds, now = () => new Date() }: HandlerDeps): Handler {
   const screens = async (req: IncomingMessage, res: ServerResponse, kind: 'action' | 'trash') => {
     if (!sameOrigin({ origin: req.headers.origin, host: req.headers.host })) {
       sendText(res, 403, otherOriginText)
@@ -221,19 +221,23 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
     let plan: Plan
     switch (action.action) {
       case 'reorder':
-        plan = planReorder(reader, action.screen, action.to, widths)
+        plan = planReorder(reader, action.screen, action.to, settings)
         break
       case 'title':
-        plan = planTitle(reader, action.screen, action.title, widths)
+        plan = planTitle(reader, action.screen, action.title, settings)
         break
       case 'rename':
-        plan = planRename(reader, action.screen, { flow: action.flow, name: action.name }, widths)
+        plan = planRename(reader, action.screen, { flow: action.flow, name: action.name }, settings)
         break
       case 'delete':
-        plan = planDelete(reader, action.screen, now(), widths)
+        plan = planDelete(reader, action.screen, now(), settings)
         break
       case 'restore':
-        plan = planRestore(reader, action.folder, widths)
+        plan = planRestore(reader, action.folder, settings)
+        break
+      case 'pin':
+      case 'unpin':
+        plan = planPin(reader, action.action, action.screen, { state: action.state, width: action.width }, settings)
         break
     }
     let result: ReturnType<typeof applyPlan>
@@ -265,9 +269,9 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
       return
     }
     const route = routeOf(req.method, req.url)
+    // The editor page and its modules have the same prefix.
     if (!route) {
-      if (req.url?.startsWith(apiPrefix)) sendText(res, 404, 'no such address or method')
-      else next()
+      next()
       return
     }
     if (!sameOrigin({ origin: req.headers.origin, host: req.headers.host })) {
@@ -281,7 +285,7 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
     }
 
     if (route.action === 'read') {
-      sendContent(res, 200, readText(path) ?? emptyRequest(route.id))
+      sendContent(res, 200, readText(path) ?? emptyRequest(route.id, settings))
       return
     }
 
@@ -298,13 +302,13 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
       sendText(res, 404, `no screen "${route.id}"`)
       return
     }
-    const accepted = acceptBody(route.kind, body, route.id)
+    const accepted = acceptBody(route.kind, body, route.id, settings, root)
     if ('error' in accepted) {
       sendText(res, 400, accepted.error)
       return
     }
 
-    const tempFolder = workFolderOf(root, tempName)
+    const tempFolder = workPart(root, tempName)
     if (route.kind === 'issues') {
       writeFile(path, accepted.text, tempFolder)
       sendContent(res, 200, accepted.text)
@@ -316,15 +320,15 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
       sendText(res, 428, 'a request needs the header If-Match with the hash of its base')
       return
     }
-    const current = readText(path) ?? emptyRequest(route.id)
+    const current = readText(path) ?? emptyRequest(route.id, settings)
     if (!baseMatches(base, current)) {
       sendContent(res, 409, current)
       return
     }
     if ('edits' in accepted.file && accepted.file.edits.length === 0) {
       rmSync(path, { force: true })
-      removeEmptyFolders(path, workFolderOf(root, 'requests'))
-      sendContent(res, 200, emptyRequest(route.id))
+      removeEmptyFolders(path, workPart(root, 'requests'))
+      sendContent(res, 200, emptyRequest(route.id, settings))
       return
     }
     writeFile(path, accepted.text, tempFolder)
@@ -332,15 +336,11 @@ export function createRequestsHandler({ root, widths = config.widths, screenIds,
   }
 }
 
-// The project root (with `/` between the parts) and the widths of its config.
-export type RequestsOptions = { project: string; widths: readonly number[] }
+// The root of the app (with `/` between the parts) and its settings.
+export type RequestsOptions = { root: string; settings: Settings }
 
-export function requestsPlugin({ project, widths }: RequestsOptions): Plugin {
-  const root = normalizePath(project)
-
-  const screensFolder = () => normalizePath(join(root, config.screens))
-  const screenIds = () => screenNames(screensFolder()).map((name) => name.slice(0, -screenExtension.length))
-  const handle = createRequestsHandler({ root, widths, screenIds })
+export function requestsPlugin({ root, settings }: RequestsOptions): Plugin {
+  const handle = createRequestsHandler({ root, settings, screenIds: () => screenIds(root, settings) })
 
   return {
     name: 'canvas-requests',
@@ -348,7 +348,7 @@ export function requestsPlugin({ project, widths }: RequestsOptions): Plugin {
     configureServer(server) {
       server.middlewares.use(guarded(handle))
 
-      const requestsFolder = workFolderOf(root, 'requests')
+      const requestsFolder = workPart(root, 'requests')
       server.watcher.on('all', (event, file) => {
         if (!fileEvent(event)) return
         const id = requestIdOf(normalizePath(file), requestsFolder)
@@ -360,7 +360,7 @@ export function requestsPlugin({ project, widths }: RequestsOptions): Plugin {
       // a page, and no page reloads for it.
       order: 'pre',
       handler({ file }) {
-        if (normalizePath(file).startsWith(folderPrefix(workFolderOf(root)))) return []
+        if (normalizePath(file).startsWith(folderPrefix(workPart(root)))) return []
       },
     },
   }

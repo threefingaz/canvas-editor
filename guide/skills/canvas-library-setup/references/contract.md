@@ -2,11 +2,11 @@
 
 The design skills name no component and no token. At each place where they need one, they hand a question to the library skill. This file lists those questions. A library skill is complete when it answers each, or points to the place in the guidance of the library that does.
 
-Name the skill `canvas-library-<name>`, with the `name` of `pack.json`, and put it into `packs/<name>/skills/canvas-library-<name>/SKILL.md`. Keep it short: a table is better than prose. Give it one section for each section of this list, in the same sequence, thus each agent finds an answer at the same place.
+Name the skill `canvas-library-<name>`, with a short name of the library (lowercase letters, numbers and hyphens: `@acme/ui` gives `acme`), and put it into `canvas/library/skills/canvas-library-<name>/SKILL.md`. Keep it short: a table is better than prose. Give it one section for each section of this list, in the same sequence, thus each agent finds an answer at the same place.
 
 ## 1. The guidance of the library
 
-- Does the library have guidance of its own? Where is it in the pack (`packs/<name>/skills/`), from which source and version, and how is it updated? Link each copied skill or file with a relative link.
+- Does the library have guidance of its own? Where is it (`canvas/library/skills/`, or a path in `node_modules`), from which source and version, and how is it updated? Link each copied skill or file with a relative link.
 - Which part of it answers which question of this contract?
 - Which of its rules do not hold in a screen file, and why?
 
@@ -25,15 +25,15 @@ For each group that the library has (color, spacing, radius, shadow, text style,
 
 - how the token is written at the place of use, with one example;
 - which steps of a scale are tokens;
-- the breakpoints, how a value for a range of widths is written, and which range holds at each width of `widths` in `canvas.config.ts` (the widths of the frames);
+- the breakpoints, how a value for a range of widths is written, and which range holds at each width of a frame (1440, 1024 and 390, or the option `widths`);
 - which properties the library does not map to a scale, and how to write a value of the scale there;
-- which keys take a number as a step of a scale: the same list as `"scaleKeys"` in `pack.json` (see [Pack files](./pack-files.md)), thus an agent that writes a screen and the check agree;
+- which keys take a number as a step of a scale: the same list as the option `scaleKeys` of the plugin (see [The files of the library](./library-files.md)), thus an agent that writes a screen and the check agree;
 - how a text takes a color that is not one of the text colors (a status color, the main color);
 - how the thinnest border is written, and if it is a token;
 - how a drawing element (`svg`) takes a color of the palette;
 - which forms of code give a value that the editor shows as linked, and which give only "equal to a token" (a form that writes fixed values and no variable or class).
 
-The source is the record at the top of `packs/<name>/library/tokens.ts`.
+The source is the record at the top of the token entry.
 
 ## 4. Which component carries a decision
 
@@ -43,7 +43,7 @@ One row for each. If the library has no component, say what to build (section 7)
 - a main action, and weaker actions
 - a field with a label that stays visible; a select with a label
 - the lines at a field: how many it has for a reason and for an error, and which form the two take when the library has one line
-- a form and its send button in a screen with no handlers, thus a press does not reload the frame
+- a form and its send button: how the press reaches the handler of the screen, and that it does not reload the page
 - an option with its text as one press area; a group of options with its name
 - a message at its thing; a notice
 - a status, a label or a filter that is not a button; the status colors
@@ -81,13 +81,13 @@ For each: what to build from the simplest parts, and that the agent tells the us
 
 ## 8. A canvas request
 
-How an edit of each kind (a token, a layout keyword, a text style, a text, a sequence, a removal) is written with this library. The generic rules are in [Requests](../../../requests.md); the forms of the library are in the section "Requests" of `packs/<name>/AGENTS.md`. The library skill points there and adds what is special.
+How an edit of each kind (a token, a layout keyword, a text style, a text, a sequence, a removal) is written with this library. The generic rules are in [Requests](../../../requests.md); the forms of the library are in the section "Requests" of `canvas/library/AGENTS.md`. The library skill points there and adds what is special.
 
-A comment needs nothing special in the pack: the agent does it as a change of a screen, and the rows of section 4 give the components for that change.
+A comment needs nothing special here: the agent does it as a change of a screen, and the rows of section 4 give the components for that change.
 
-The kinds `options` and `keep` need nothing special in the pack either, as a comment: the agent writes an option as a screen file, and a kept option as a change of its base screen.
+The kinds `options` and `keep` need nothing special either, as a comment: the agent writes an option as a screen file, and a kept option as a change of its base screen.
 
-The section "Requests" of `packs/<name>/AGENTS.md` must answer these cases, each with one example of the code before and after. An agent that applies a request guesses at exactly these places:
+The section "Requests" of `canvas/library/AGENTS.md` must answer these cases, each with one example of the code before and after. An agent that applies a request guesses at exactly these places:
 
 - **A value that the code already has**: the form for each token group, with a prop and with the override.
 - **A value that comes from a default of a component**, with no code in the screen (the fill of a main button, the alignment of a group): which prop sets it, what else that prop changes, and the override when no prop exists.
@@ -104,8 +104,8 @@ The section "Requests" of `packs/<name>/AGENTS.md` must answer these cases, each
 ## How to fill it
 
 - Answer from what you **saw**: a rendered component, a computed style, an applied edit. Mark an answer that you only read in the documentation.
-- Say at the top of the skill, and of the section "Requests" of `packs/<name>/AGENTS.md`, how the answers were found, and mark each answer that was not seen in the editor. Three levels are enough: seen in the editor (no mark); the CSS was read; from memory or from the documentation. An agent that later sees a marked answer in the editor corrects the row and removes the mark.
-- With no browser, do not answer from memory when you can run the library: render the component to a text in Node, with the theme of the pack, and read the CSS that the library wrote. That shows the variable of a token, the selector of a rule that wins over the override, and a prop that writes nothing. It does not show what the editor links, and no applied edit: these stay "not known yet".
+- Say at the top of the skill, and of the section "Requests" of `canvas/library/AGENTS.md`, how the answers were found, and mark each answer that was not seen in the editor. Three levels are enough: seen in the editor (no mark); the CSS was read; from memory or from the documentation. An agent that later sees a marked answer in the editor corrects the row and removes the mark.
+- With no browser, do not answer from memory when you can run the library: render the component to a text in Node, with the theme of the app, and read the CSS that the library wrote. That shows the variable of a token, the selector of a rule that wins over the override, and a prop that writes nothing. It does not show what the editor links, and no applied edit: these stay "not known yet".
 - A question with no answer stays in the skill as "not known yet", with what would settle it. An empty row is found; a guess is not.
 - When an agent later meets a case that the skill does not cover, it adds a row. The skill grows from use.
 - Try the request cases of section 8 before you write them: make the edit in the editor, apply it, and look at the frame after the reload. The checks on a page of the proof in `SKILL.md` have one edit of each token group; add an edit on a value that comes from a default and one on one side of a shorthand. With no browser, write the cases from the CSS that you read, mark them, and name in section 8 of the skill the edits that settle them.

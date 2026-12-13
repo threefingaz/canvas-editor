@@ -1,4 +1,4 @@
-import { isLive, isPlaced, isReplied, locOf, type Item, type PlacedEdit, type PlacedItem } from '../edits/model.ts'
+import { atPlace, isLive, isPlaced, isReplied, locOf, type Item, type PlacedEdit, type PlacedItem } from '../edits/model.ts'
 import type { Point, Rect } from './viewport.ts'
 
 // The marks of the open edits of one screen on the canvas: one mark for each
@@ -23,9 +23,9 @@ export type EditMark = {
 }
 
 // An item on an element that the agent did not apply and that gets the mark
-// of a reply: not a comment (its pin has the mark), not stale.
+// of a reply: not a comment (its pin has the mark), and at its place.
 export function replyMarked(item: Item): item is PlacedItem {
-  return isReplied(item) && !item.stale && isPlaced(item.edit) && item.edit.change.kind !== 'comment'
+  return isReplied(item) && atPlace(item) && isPlaced(item.edit) && item.edit.change.kind !== 'comment'
 }
 
 // An item whose element gets a mark of this layer.

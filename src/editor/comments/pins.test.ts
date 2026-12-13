@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import type { Change, Edit, Target } from '../../requests/format.ts'
 import type { Rect } from '../canvas/viewport.ts'
+import { framesOf, knownControls } from '../canvas/frame-controls.ts'
 import { locOf, type Item, type PlacedEdit } from '../edits/model.ts'
-import { lostPin, pinOfComment, pinPoint, pinsOf, screenPin, type Pin } from './pins.ts'
+import { itemsOfFrame, lostPin, pinOfComment, pinPoint, pinsOf, screenPin, type Pin } from './pins.ts'
 
 function target(line: number, column = 5): Target {
   return { file: 'screens/a.tsx', line, column, tag: 'Card', origin: 'library', element: 'div', copies: 1, label: '' }
@@ -18,6 +19,32 @@ function rectAt(line: number): Rect {
 
 // Each element is found, at a rectangle from its line.
 const found = (edit: PlacedEdit) => rectAt(edit.target.line)
+
+describe('itemsOfFrame', () => {
+  const list = { name: 'list', values: ['full', 'empty'] }
+  const known = knownControls([{ state: {}, controls: [list] }])
+  const pin = { state: { list: 'empty' }, width: 390 }
+  const entry = { id: 'a/one', flow: 'a', name: 'one', title: 'One', width: 1440, file: 'src/screens/a/one.tsx', links: [], pins: [pin] }
+  const items = [
+    comment('default', target(3)),
+    comment('empty', target(3), { controls: { list: 'empty' } }),
+    comment('narrow', null, { controls: { list: 'empty' }, width: 390 }),
+    comment('gone', target(4), { controls: { list: 'long' } }),
+  ]
+  const idsIn = (frames: ReturnType<typeof framesOf>) =>
+    Object.fromEntries(frames.map((frame) => [frame.kind, itemsOfFrame(items, frame.id, frames, undefined, known).map((item) => item.edit.id)]))
+
+  test('each comment is in exactly one of the frames of its screen', () => {
+    const frames = framesOf(entry, known)
+    expect(idsIn(frames)).toEqual({ main: ['default', 'gone'], value: ['empty'], pin: ['narrow'] })
+  })
+
+  test('a comment whose frame closed is in a different frame of its combination, else in the main one', () => {
+    const frames = framesOf(entry, known)
+    expect(idsIn(frames.filter((frame) => frame.kind !== 'pin'))).toEqual({ main: ['default', 'gone'], value: ['empty', 'narrow'] })
+    expect(idsIn(frames.filter((frame) => frame.kind === 'main'))).toEqual({ main: ['default', 'empty', 'narrow', 'gone'] })
+  })
+})
 
 describe('pinsOf', () => {
   test('no comment gives no pin', () => {
@@ -75,6 +102,12 @@ describe('pinsOf', () => {
       { key: 'lost', ids: ['e1'], number: 2, rect: null, replied: false },
     ])
     expect(asked).toEqual(['e2'])
+  })
+
+  test('a comment that waits is in the pin `lost`: a different element can be at its place', () => {
+    const waits: Item = { ...comment('e1', target(3)), waits: true }
+    expect(pinsOf([waits], found)).toEqual([{ key: lostPin, ids: ['e1'], number: 1, rect: null, replied: false }])
+    expect(pinOfComment(null, waits)).toEqual({ key: lostPin, ids: ['e1'] })
   })
 
   test('a stale comment does not join the pin of a live comment on the same place', () => {

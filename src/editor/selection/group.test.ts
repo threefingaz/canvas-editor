@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { Edit, Target } from '../../requests/format.ts'
 import { createEditsStore } from '../edits/store.ts'
+import { frameIdOf } from '../canvas/frame-id.ts'
 import { commentEdit, optionsEdit, removeEdit } from '../inspector/edit.ts'
 import {
   groupBlock,
@@ -36,6 +37,37 @@ const remove: GroupBuild = (index, at, width) => removeEdit(at, width, `e${index
 function style(at: Target, properties: string[], value: string, id: string): Edit {
   return { id, target: at, width: 1280, change: { kind: 'style', properties, before: { value: '0px' }, after: { value } } }
 }
+
+describe('the frames of one screen', () => {
+  const empty = frameIdOf('onboarding/welcome', { list: 'empty' })
+  const narrow = frameIdOf('onboarding/welcome', {}, { width: 390 })
+  const inFrame = (frameId: string, at: Target) => member(frameId, welcomeFile, 1280, at)
+
+  test('an element in two combinations is one place with one edit', () => {
+    const at = target(welcomeFile, 12)
+    const members = [inFrame(empty, at), welcome(at), inFrame(narrow, target(welcomeFile, 20))]
+    expect(groupChanges(members, remove).map((change) => [change.screenId, change.edit.id])).toEqual([
+      [empty, 'e0'],
+      [narrow, 'e2'],
+    ])
+    expect(placeCount(members.map(({ screenId, loc }) => ({ screenId, loc, own: false })))).toBe(2)
+  })
+
+  test('an own component with an open edit gets the next edit from a frame of that screen', () => {
+    const inCard = target(cardFile, 8)
+    const members = [mobile(inCard), inFrame(empty, inCard), inFrame(narrow, inCard)]
+    const asked: string[] = []
+    const open = (screenId: string) => {
+      asked.push(screenId)
+      return screenId === 'onboarding/welcome'
+    }
+    expect(groupChanges(members, remove, open).map((change) => [change.screenId, change.edit.id])).toEqual([[empty, 'e1']])
+    // The edits are by screen: the test of an open edit gets no id of a frame.
+    expect(new Set(asked)).toEqual(new Set(['onboarding/welcome-mobile', 'onboarding/welcome']))
+    const later: GroupBuild = (index, at, width) => (index === 1 ? null : removeEdit(at, width, `e${index}`))
+    expect(groupChanges(members, later, open).map((change) => change.screenId)).toEqual([narrow])
+  })
+})
 
 describe('groupChanges', () => {
   test('gives one edit for each element, in the sequence of the members', () => {

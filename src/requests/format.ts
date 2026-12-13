@@ -3,6 +3,7 @@
 // local file API checks them, and an agent reads and changes them. The module
 // uses no DOM types, because the Node tools import it too.
 
+import type { State } from '../runtime/state.ts'
 import { isRecord, type Token } from '../tokens/format.ts'
 
 // The version of the request format and the issues format.
@@ -144,12 +145,17 @@ export const replyStatuses = ['conflict', 'needs-library-change', 'unclear'] as 
 export type Reply = { status: (typeof replyStatuses)[number]; text: string }
 
 // `target` is null for a comment or an `options` edit on the whole screen,
-// and always for a `keep` edit.
-export type Edit = { id: string; target: Target | null; width: number; change: Change; reply?: Reply }
+// and always for a `keep` edit. `controls` has the values of the controls of
+// the screen where the user made the edit; none for the default combination.
+export type Edit = { id: string; target: Target | null; width: number; controls?: State; change: Change; reply?: Reply }
 
 export type RequestFile = { version: typeof formatVersion; screen: string; file: string; edits: Edit[] }
 
-export type Issue =
+// `controls` has the values of the controls of the screen in the frame that
+// shows the issue; none for the default combination.
+export type Issue = IssueOfKind & { controls?: State }
+
+type IssueOfKind =
   | {
       kind: 'no-token'
       target: Target
@@ -175,7 +181,7 @@ export type Issue =
   // the page has it.
   | { kind: 'broken-link'; target: Target; href: string }
   | { kind: 'render-error'; text: string }
-  // The relation of the screen (`stateOf`, `optionOf` in its `meta`) breaks
+  // The relation of the screen (`optionOf` in its `meta`) breaks
   // a rule of the list: `text` is the cause. The screen shows as a base
   // screen. It has no target, as a render error.
   | { kind: 'relation'; text: string }
@@ -239,6 +245,15 @@ function oneOf<T extends string>(value: unknown, list: readonly T[], field: stri
 function record(value: unknown, field: string, fail: Fail): Record<string, unknown> {
   if (!isRecord(value)) fail(`has no object "${field}"`)
   return value as Record<string, unknown>
+}
+
+// The combination of an edit or an issue: one value or more, each a text.
+function parseControls(raw: unknown, outer: Fail): State {
+  const value = record(raw, 'controls', outer)
+  const fail = within(outer, 'controls')
+  const entries = Object.entries(value).map(([name, item]): [string, string] => [name, text(item, name, fail, true)])
+  if (entries.length === 0) fail('has no value; the default combination has no "controls"')
+  return Object.fromEntries(entries)
 }
 
 function parseTarget(raw: unknown, outer: Fail): Target {
@@ -379,6 +394,7 @@ function parseEdit(raw: unknown, index: number, seen: Set<string>): Edit {
     id,
     target: value.target === null ? null : parseTarget(value.target, fail),
     width: width as number,
+    ...(value.controls === undefined ? {} : { controls: parseControls(value.controls, fail) }),
     change: parseChange(value.change, fail),
   }
   if (edit.target === null && !isTask(edit.change)) {
@@ -438,6 +454,16 @@ export function formatRequest(file: RequestFile): string {
 }
 
 function parseIssue(raw: unknown, index: number): Issue {
+  const issue = parseIssueOfKind(raw, index)
+  const { controls } = raw as { controls?: unknown }
+  if (controls === undefined) return issue
+  const fail: Fail = (problem) => {
+    throw new Error(`issues file: issue ${index + 1} ${problem}`)
+  }
+  return { ...issue, controls: parseControls(controls, fail) }
+}
+
+function parseIssueOfKind(raw: unknown, index: number): Issue {
   const fail: Fail = (problem) => {
     throw new Error(`issues file: issue ${index + 1} ${problem}`)
   }

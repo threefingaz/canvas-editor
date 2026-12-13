@@ -37,10 +37,10 @@ For data with a fixed kind of unit (a question of a survey, a result of a test, 
 
 ## Parallel views that move together
 
-On a screen that operates, the views follow each other: on a page of a walk through a town, a step forward marks the next point in the list, moves the map to it, changes the text to that place, and moves the bar of the time on. The route is then seen by its place, by its time and by its story at once.
+The views follow each other: on a page of a walk through a town, a step forward marks the next point in the list, moves the map to it, changes the text to that place, and moves the bar of the time on. The route is then seen by its place, by its time and by its story at once.
 
 - **One action moves each view.** A view that stays behind breaks the tie.
-- On a screen that is a picture of one state, draw two steps as two screens, and name the behavior in your report.
+- Build the one action that moves the views, and make a second step a value of a control, thus the canvas shows the tie. Name the ways to move them that you did not build.
 
 ## Love the data
 

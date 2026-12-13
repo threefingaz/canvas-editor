@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { screenIdOf } from '../canvas/frame-id.ts'
 import { sameSelection, selection, type SelectionStore } from '../selection/store.ts'
 import {
   bubbleAfter,
@@ -104,7 +105,8 @@ export function createBubbleStore(): BubbleStore {
     moveDraft,
     dropDrafts: (screenId) => {
       for (const key of [...drafts.keys()]) {
-        if (draftScreen(key) === screenId) drafts.delete(key)
+        const frame = draftScreen(key)
+        if (frame !== null && screenIdOf(frame) === screenId) drafts.delete(key)
       }
     },
     keepOpen: (change) => {

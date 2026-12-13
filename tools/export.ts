@@ -1,17 +1,9 @@
-// The export of the clean tool: a copy of the tracked files with no library
-// pack, no screens, no own components, no stories, no specifications, no
-// input material, no context, no handoff, no archive of a restart, no lock
-// file and no finished plans
-// (`npm run export -- <folder>`, `export-tool.ts`). The result is the tool
-// in the state "no library", for a person who connects a library of their
-// own.
-//
-// The lock file is left out because it lists the packages of the pack; the
-// command writes a new one for the result. The plans in `docs/plans/` are the
-// history of the work. The empty folders `packs/` and `screens/` keep their
-// tracked placeholder file, thus they exist in a new clone. The components
-// folder has none, on purpose: a project has it only when the user asked for
-// an own component.
+// The export of the clean tool: a copy of the tracked files with no content of
+// a project (the stories, the specifications, the input material, the context,
+// the handoff, the archive of a restart, the choice of the agents) and no
+// finished plans (`npm run export -- <folder>`, `export-tool.ts`). The sample
+// app goes with it: it shows the tool, and the tests read it. `docs/plans/` is
+// the history of the work.
 //
 // The copy takes the content of each tracked file from the working tree, as
 // it is on the disk: a change that is not committed goes into the export, and
@@ -20,44 +12,29 @@
 
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { config } from '../canvas.config.ts'
-import { connectSentence } from '../src/frame/library-setup.ts'
-import { packsFolder } from './pack.ts'
+import { agentsFile } from './agents.ts'
 import { archiveFolder, contextFile, foldsCase, handoffFolder, openspecFolder, sourcesFolder, storiesFolder } from './project.ts'
 
-// The folders whose files are left out, relative to the project root.
-export const leftOutFolders = [
-  packsFolder,
-  config.screens,
-  config.components,
-  storiesFolder,
-  archiveFolder,
-  openspecFolder,
-  sourcesFolder,
-  handoffFolder,
-  'docs/plans',
-]
+// The folders whose files are left out, relative to the root of the tool.
+export const leftOutFolders = [storiesFolder, archiveFolder, openspecFolder, sourcesFolder, handoffFolder, 'docs/plans']
 
-// The files that are left out, relative to the project root.
-export const leftOutFiles = ['package-lock.json', 'agents.json', contextFile]
+// The files that are left out, relative to the root of the tool.
+export const leftOutFiles = [agentsFile, contextFile]
 
-// The tracked empty files that keep the empty folders in the export.
-export const placeholders = [`${packsFolder}/.gitkeep`, `${config.screens}/.gitkeep`]
-
-// The skills that OpenSpec writes, in the folder of each agent: a folder, a link to a folder (which Git
-// lists as one file), or its mark `.openspec-target`.
+// The skills that OpenSpec writes, in the folder of each agent: a folder, a
+// link to a folder (which Git lists as one file), or its mark
+// `.openspec-target`.
 function isOpenspecSkill(file: string): boolean {
   return /^\.[^/]+\/skills\/\.?openspec/.test(file)
 }
 
 // Pure: the files of the export, from the tracked files (paths relative to the
-// project root, with `/`). The sequence is sorted.
+// root of the tool, with `/`). The sequence is sorted.
 export function exportedFiles(tracked: string[]): string[] {
   return tracked
     .filter(
       (file) =>
-        placeholders.includes(file) ||
-        (!leftOutFiles.includes(file) && !isOpenspecSkill(file) && !leftOutFolders.some((folder) => file.startsWith(`${folder}/`))),
+        !leftOutFiles.includes(file) && !isOpenspecSkill(file) && !leftOutFolders.some((folder) => file.startsWith(`${folder}/`)),
     )
     .sort()
 }
@@ -68,7 +45,7 @@ export function parseFileList(output: string): string[] {
 }
 
 // Why the target folder cannot take the export, or null when it can: it does
-// not exist yet, or it is an empty folder, and it is not in the project
+// not exist yet, or it is an empty folder, and it is not in the tool
 // (`root`), where the lint and the dev server would read it. Where the file
 // system has no case in a name (`fold`), `/Work/Tool/x` is in `/work/tool`.
 export function targetProblem(target: string, root: string, fold: boolean = foldsCase): string | null {
@@ -137,28 +114,11 @@ export function copyFiles(source: string, target: string, files: string[]): void
   }
 }
 
-// The result of the run of `npm install --package-lock-only`, as
-// `spawnSync` gives it.
-export type LockRun = { status: number | null; signal: string | null; error?: Error }
-
-// Pure: why the run wrote no lock file, or null when it ended well.
-export function lockProblem(run: LockRun): string | null {
-  if (run.error) return `npm could not start (${run.error.message})`
-  if (run.status === 0) return null
-  const end = run.status === null ? `the signal ${run.signal ?? 'unknown'}` : `the exit code ${run.status}`
-  return `npm install --package-lock-only ended with ${end} (its output is above)`
-}
-
 // Pure: what the command prints at the end, with what a person does next in
-// the exported folder. `lockFailure` is why no lock file is written, or null
-// when it is written; `changed` is the count of exported files with changes
+// the exported folder. `changed` is the count of exported files with changes
 // that are not committed.
-export function exportReport(target: string, count: number, lockFailure: string | null, changed: number): string {
-  const lock =
-    lockFailure === null
-      ? 'A new package-lock.json is written.'
-      : `No package-lock.json is written: ${lockFailure}. \`npm install\` in that folder writes it.`
-  const lines = [`The clean tool is in ${target}: ${count} files, with no library.`, lock]
+export function exportReport(target: string, count: number, changed: number): string {
+  const lines = [`The clean tool is in ${target}: ${count} files, with the sample app.`]
   if (changed > 0) {
     lines.push(
       `${changed} exported ${changed === 1 ? 'file has' : 'files have'} changes that are not committed; the export has them as they are on the disk.`,
@@ -169,15 +129,9 @@ export function exportReport(target: string, count: number, lockFailure: string 
     '',
     'Next, in that folder:',
     '  npm install',
-    '  npm run init -- --library <package>@<range>',
-    '  npm install',
-    '  npm run dev',
-    'Then:',
-    '  1. Connect a library: the two commands in the middle do it (the npm package of the components, for example @mui/material@^9).',
-    '     Or give the agent this sentence, and it runs them:',
-    `       ${connectSentence}`,
-    '     npm run status says the level of the library and the next step.',
-    '  2. Create a screen: ask the agent for the screen; it follows the skill canvas-screen, which AGENTS.md names.',
-    '  3. Build the site: npm run build writes it into dist/, and npm run preview serves it.',
+    '  npm run dev (the sample app, sample/; its button Canvas opens the canvas)',
+    'In an app of yours (a Vite app with React):',
+    '  npm install -D <that folder, or the Git address of the tool>',
+    '  npx canvas init (it writes the guide, and says what to add to the Vite config)',
   ].join('\n')
 }

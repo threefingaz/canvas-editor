@@ -1,35 +1,33 @@
-// Development only: adds the place in the code to each JSX element of the
-// screen files and of the own components of the project (see
-// `source-location.ts`). The production build has no
-// `data-loc-*` attribute. Register it before the React plugin.
-//
-// The sources of the library come from the manifest of the library pack,
-// which the Vite config reads once (`pack.ts`): its packages, and its folders
-// of code of the host. With no pack, no import has the origin `library`.
-// `project` is the project root and `host` the host root (`project.ts`), with
-// `/` between the parts: the screens are in the screens folder of the
-// project, and a folder of the manifest is relative to the host.
+// Development only: adds the place in the code to each JSX element of the app
+// (see `source-location.ts`), in each file that `isAppFile` takes: the
+// screens, and the other files with JSX, thus the editor selects and edits the
+// elements of the shell and of a shared component too. A build has no
+// `data-loc-*` attribute. Its place is before the React plugin (`enforce`).
 
 import type { Plugin } from 'vite'
-import { config } from '../canvas.config.ts'
-import { librarySources, type Pack } from './pack.ts'
-import { addSourceLocations, screenModuleFile } from './source-location.ts'
+import { isAppFile, moduleFile } from './app-files.ts'
+import type { LibrarySources } from './jsx.ts'
+import { librarySources } from './library-info.ts'
+import type { CanvasContext } from './plugin.ts'
+import { addSourceLocations } from './source-location.ts'
 
-export function sourceLocationPlugin(pack: Pack | null, project: string, host: string): Plugin {
-  const library = pack === null ? null : librarySources(pack, project, host)
-  // The keys of the scales of the pack: a number under a different key of a
+export function sourceLocationPlugin(context: CanvasContext): Plugin {
+  const { settings } = context
+  // The keys of the scales of the library: a number under a different key of a
   // size marks its element as one that sets a value.
-  const scale = pack?.scaleKeys ? new Set(pack.scaleKeys) : null
+  const scale = settings.scaleKeys === null ? null : new Set(settings.scaleKeys)
+  let library: LibrarySources | null = null
 
   return {
     name: 'canvas-source-location',
     apply: 'serve',
     enforce: 'pre',
+    configResolved() {
+      library = librarySources(settings, context.root)
+    },
     transform(code, id) {
-      // A screen file, or an own component of the project: the editor selects
-      // and edits the elements inside it too.
-      const file = screenModuleFile(id, project, config.screens) ?? screenModuleFile(id, project, config.components)
-      return file === null ? undefined : addSourceLocations(code, file, library, id, scale)
+      const file = moduleFile(id, context.root)
+      return file === null || !isAppFile(file, settings, context.root) ? undefined : addSourceLocations(code, file, library, id, scale)
     },
   }
 }

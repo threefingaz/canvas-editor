@@ -1,13 +1,13 @@
 // The pure parts of the local file API (`requests-plugin.ts`): the address of a
 // call, the path of its file, the checks of a call, and the hash of a text.
 //
-// A request file and an issues file are in the work folder of the config:
+// A request file and an issues file are in the work folder of the app:
 // `.canvas/requests/<screen id>.json` and `.canvas/issues/<screen id>.json`.
 // The API accepts only the ids of the list of screens, only valid content, and
 // only calls from the same origin.
 
 import { createHash } from 'node:crypto'
-import { config } from '../canvas.config.ts'
+import { isFrameState } from '../src/related/pins.ts'
 import {
   apiPrefix,
   fileKinds,
@@ -29,7 +29,9 @@ import {
   type RequestFile,
 } from '../src/requests/format.ts'
 import { messageOf } from '../src/tokens/format.ts'
-import { isInnerPath } from './project.ts'
+import { isAppFile } from './app-files.ts'
+import type { Settings } from './options.ts'
+import { isInnerPath, workFolder } from './project.ts'
 import { folderPrefix, idInFolder, screenExtension } from './screens.ts'
 
 // The folder of the temporary files of the writes, in the work folder.
@@ -49,7 +51,7 @@ export function workPath(
   id: string,
   ids: readonly string[],
   root: string,
-  work: string = config.work,
+  work: string = workFolder,
 ): string | null {
   if (!isKind(kind) || !ids.includes(id) || !isInnerPath(id)) return null
   return `${folderPrefix(root)}${folderPrefix(work)}${kind}/${id}.json`
@@ -93,11 +95,11 @@ export function sameOrigin(headers: { origin?: string; host?: string }): boolean
 // The answer to a call that `sameOrigin` refuses (403).
 export const otherOriginText = 'only the editor of this server can use this address'
 
-// True for the file of a target: a file below the screens folder or the
-// components folder, with no `..` part.
-function isTargetFile(path: string): boolean {
-  const inFolder = [config.screens, config.components].some((folder) => path.startsWith(folderPrefix(folder)))
-  return inFolder && isInnerPath(path)
+// The `file` of a screen in its request and issues files: its screen file, or
+// its address in an app with its own router (`ScreenEntry`).
+export function screenFileOf(id: string, { screens }: Settings): string {
+  if (screens.kind === 'folder') return `${folderPrefix(screens.folder)}${id}${screenExtension}`
+  return screens.list.find((screen) => screen.id === id)?.path ?? ''
 }
 
 // A body that passed the checks: the checked file and its formatted text.
@@ -106,9 +108,9 @@ export type Accepted = { file: RequestFile | IssuesFile; text: string }
 // Checks the body of a `PUT` and gives the checked file with the formatted
 // text to write, or the error text for the answer. `id` is the screen of the
 // address; the content must be of the same screen, name its file, and have
-// each target in the screens folder or the components folder. The size is
-// checked when the body is read.
-export function acceptBody(kind: FileKind, text: string, id: string): Accepted | { error: string } {
+// each target in a file of the app (`isAppFile`; `root` is its root). The size
+// is checked when the body is read.
+export function acceptBody(kind: FileKind, text: string, id: string, settings: Settings, root: string): Accepted | { error: string } {
   let json: unknown
   try {
     json = JSON.parse(text)
@@ -118,12 +120,12 @@ export function acceptBody(kind: FileKind, text: string, id: string): Accepted |
   try {
     const file = kind === 'requests' ? parseRequest(json) : parseIssues(json)
     if (file.screen !== id) return { error: `the content is of the screen "${file.screen}", not of "${id}"` }
-    const screenFile = `${folderPrefix(config.screens)}${id}${screenExtension}`
+    const screenFile = screenFileOf(id, settings)
     if (file.file !== screenFile) return { error: `the file of the screen "${id}" is ${screenFile}, not ${file.file}` }
     const items: readonly (Edit | Issue)[] = 'edits' in file ? file.edits : file.issues
     const targets = items.flatMap((item) => ('target' in item && item.target ? [item.target.file] : []))
-    const outside = targets.find((path) => !isTargetFile(path))
-    if (outside !== undefined) return { error: `a target is in ${outside}: a target is a file of ${config.screens}/ or ${config.components}/` }
+    const outside = targets.find((path) => !isAppFile(path, settings, root))
+    if (outside !== undefined) return { error: `a target is in ${outside}: a target is a file with JSX of the app` }
     return { file, text: fileText(file) }
   } catch (error) {
     return { error: messageOf(error) }
@@ -143,9 +145,8 @@ export function baseMatches(base: string | undefined, current: string): boolean 
 }
 
 // The text that a `GET` gives when a screen has no request file.
-export function emptyRequest(id: string, screens: string = config.screens): string {
-  const file = `${folderPrefix(screens)}${id}${screenExtension}`
-  return formatRequest({ version: formatVersion, screen: id, file, edits: [] })
+export function emptyRequest(id: string, settings: Settings): string {
+  return formatRequest({ version: formatVersion, screen: id, file: screenFileOf(id, settings), edits: [] })
 }
 
 // The screen id of a request file, or null for each other path. `path` and
@@ -165,14 +166,18 @@ export function screensRouteOf(method: string | undefined, url: string | undefin
   return null
 }
 
-const actionNames: readonly string[] = ['reorder', 'title', 'rename', 'delete', 'restore']
-
 function field(data: Record<string, unknown>, key: string, kind: 'string' | 'number'): string | number {
   const value = data[key]
   if (kind === 'number' ? !Number.isInteger(value) || (value as number) < 0 : typeof value !== 'string') {
     throw new Error(`\`${key}\` must be ${kind === 'number' ? 'a whole number from 0' : 'a text'}`)
   }
   return value as string | number
+}
+
+function screenField(data: Record<string, unknown>): string {
+  const screen = field(data, 'screen', 'string') as string
+  if (screen === '') throw new Error('`screen` is empty')
+  return screen
 }
 
 // Checks the body of a screen action and gives the action, or the error text
@@ -188,23 +193,29 @@ export function parseScreenAction(text: string): ScreenAction | { error: string 
   const body = data as Record<string, unknown>
   try {
     const action = body.action
-    if (typeof action !== 'string' || !actionNames.includes(action)) {
-      return { error: '`action` must be reorder, title, rename, delete or restore' }
-    }
-    if (action === 'restore') return { action, folder: field(body, 'folder', 'string') as string }
-    const screen = field(body, 'screen', 'string') as string
-    if (screen === '') return { error: '`screen` is empty' }
     switch (action) {
+      case 'restore':
+        return { action, folder: field(body, 'folder', 'string') as string }
       case 'reorder':
-        return { action, screen, to: field(body, 'to', 'number') as number }
+        return { action, screen: screenField(body), to: field(body, 'to', 'number') as number }
       case 'title':
-        return { action, screen, title: field(body, 'title', 'string') as string }
+        return { action, screen: screenField(body), title: field(body, 'title', 'string') as string }
       case 'rename':
-        return { action, screen, flow: field(body, 'flow', 'string') as string, name: field(body, 'name', 'string') as string }
+        return { action, screen: screenField(body), flow: field(body, 'flow', 'string') as string, name: field(body, 'name', 'string') as string }
       case 'delete':
-        return { action, screen }
+        return { action, screen: screenField(body) }
+      case 'pin':
+      case 'unpin': {
+        const screen = screenField(body)
+        const { state = {} } = body
+        if (!isFrameState(state)) return { error: '`state` must have the values of the controls as texts' }
+        const width = field(body, 'width', 'number') as number
+        if (width === 0) return { error: '`width` must be more than 0' }
+        return { action, screen, state, width }
+      }
+      default:
+        return { error: '`action` must be reorder, title, rename, delete, restore, pin or unpin' }
     }
-    return { error: '`action` must be reorder, title, rename, delete or restore' }
   } catch (error) {
     return { error: messageOf(error) }
   }

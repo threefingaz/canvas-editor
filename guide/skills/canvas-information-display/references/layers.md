@@ -44,7 +44,7 @@ On a screen, the layers can change when the person acts.
 - **A search splits a layer in two**: the things that match get stronger, and all others get paler than before.
 - **A choice of a category lifts its marks** into a layer of their own: they get larger and darker.
 - **A selection gets a strong frame**, and the list for it shows at the side.
-- On a screen that is a picture of one state, draw the state after the action as its own screen.
+- The state after the action is worth a look: make it a value of a control.
 
 ## Text that belongs to a picture
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { frameIdOf } from '../canvas/frame-id.ts'
 import { applyFollow, followChange } from '../selection/follow.ts'
 import { createSelectionStore, type Selected } from '../selection/store.ts'
 import { createBubbleStore, followSelection, moveGroupDrafts } from './bubble-store.ts'
@@ -89,7 +90,10 @@ describe('dropDrafts', () => {
     store.setDraft(draftKey(target), 'On the screen')
     store.setDraft(draftKey(element), 'On the button')
     store.setDraft(draftKey(other), 'Keep')
+    const inState = { ...element, screenId: frameIdOf('onboarding/welcome', { list: 'empty' }) }
+    store.setDraft(draftKey(inState), 'In a state')
     store.dropDrafts('onboarding/welcome')
+    expect(store.draft(draftKey(inState))).toBe('')
     expect(store.draft(draftKey(target))).toBe('')
     expect(store.draft(draftKey(element))).toBe('')
     expect(store.draft(draftKey(other))).toBe('Keep')

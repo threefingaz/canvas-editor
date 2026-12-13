@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'vitest'
+import type { ScreenEntry } from 'virtual:canvas-screens'
+import { oneFrame } from './frame-controls.ts'
+import type { State } from '../../runtime/state.ts'
 import { cropOf } from './part.ts'
 import {
   defaultFrameHeight,
@@ -11,6 +14,7 @@ import {
   maxFrameHeight,
   hidingParts,
   measureHeight,
+  probeHeight,
   partsSelector,
   optionGap,
   rowGap,
@@ -21,11 +25,12 @@ import {
 
 function screen(id: string, width: number, error?: string): LayoutScreen {
   const slash = id.lastIndexOf('/')
-  return { id, flow: slash === -1 ? '' : id.slice(0, slash), width, error }
+  return { id, screenId: id, flow: slash === -1 ? '' : id.slice(0, slash), width, error }
 }
 
-function state(id: string, width: number, stateOf: string): LayoutScreen {
-  return { ...screen(id, width), stateOf }
+// Another frame of the screen `screenId`.
+function state(id: string, width: number, screenId: string): LayoutScreen {
+  return { ...screen(id, width), screenId }
 }
 
 function option(id: string, width: number, optionOf: string): LayoutScreen {
@@ -50,6 +55,17 @@ describe('layoutFrames', () => {
       { screen: screens[0], x: 0, y: 0, width: 1440, height: 1000 },
       { screen: screens[1], x: 1440 + groupGap, y: 0, width: 390, height: 800 },
     ])
+  })
+
+  test('places the one frame of the view of one frame, whose main frame is not in the list', () => {
+    const base: ScreenEntry = { id: 'a/one', flow: 'a', name: 'one', title: 'One', width: 1440, file: 'src/screens/a/one.tsx', links: [] }
+    for (const entry of [base, { ...base, id: 'a/two', optionOf: 'a/one' }]) {
+      for (const shown of [{}, { list: 'empty' }] as State[]) {
+        const frame = oneFrame(entry, shown)
+        expect(frame.id).not.toBe(entry.id)
+        expect(layoutFrames([frame], none).frames).toEqual([{ screen: frame, x: 0, y: 0, width: 1440, height: defaultFrameHeight }])
+      }
+    }
   })
 
   test('puts each flow in its own row, in the order of the list', () => {
@@ -111,17 +127,17 @@ describe('layoutFrames', () => {
     })
   })
 
-  test('puts a base and its states next to each other, and the next group after the gap of two groups', () => {
+  test('puts the main frame of a screen and its other frames next to each other, and the next group after the gap of two groups', () => {
     const screens = [
       screen('a/one', 1440),
-      state('a/one-error', 1440, 'a/one'),
+      state('a/one?state=error', 1440, 'a/one'),
       screen('a/two', 390),
-      state('a/one-done', 1024, 'a/one'),
+      state('a/one?state=done', 1024, 'a/one'),
     ]
     expect(places(screens)).toEqual([
       ['a/one', 0, 0],
-      ['a/one-error', 1440 + frameGap, 0],
-      ['a/one-done', 2 * 1440 + 2 * frameGap, 0],
+      ['a/one?state=error', 1440 + frameGap, 0],
+      ['a/one?state=done', 2 * 1440 + 2 * frameGap, 0],
       ['a/two', 2 * 1440 + 2 * frameGap + 1024 + groupGap, 0],
     ])
   })
@@ -147,8 +163,9 @@ describe('layoutFrames', () => {
     const screens = [
       screen('a/one', 1440),
       option('a/one-b', 1440, 'a/one'),
-      state('a/one-error', 1440, 'a/one'),
-      option('a/one-error-a', 1440, 'a/one-error'),
+      state('a/one?state=error', 1440, 'a/one'),
+      // A pinned frame of an option.
+      state('a/one-b?w=390', 390, 'a/one-b'),
       option('a/one-a', 1440, 'a/one'),
       option('a/one-c', 1440, 'a/one'),
       screen('a/two', 1440),
@@ -159,25 +176,28 @@ describe('layoutFrames', () => {
     expect(numbers).toEqual([
       ['a/one', undefined],
       ['a/one-b', 1],
+      ['a/one-b?w=390', 1],
       ['a/one-a', 2],
       ['a/one-c', 3],
-      ['a/one-error', undefined],
-      ['a/one-error-a', 1],
+      ['a/one?state=error', undefined],
       ['a/two', undefined],
       ['a/lost', undefined],
     ])
   })
 
-  test('puts the options of a state below the state', () => {
+  test('puts a pinned frame of an option below the option', () => {
     const screens = [
       screen('a/one', 1440),
-      state('a/one-error', 1440, 'a/one'),
-      option('a/one-error-option-1', 1440, 'a/one-error'),
+      option('a/one-option-1', 1440, 'a/one'),
+      state('a/one-option-1?w=390', 390, 'a/one-option-1'),
+      option('a/one-option-2', 1440, 'a/one'),
     ]
+    const step = defaultFrameHeight + optionGap
     expect(places(screens)).toEqual([
       ['a/one', 0, 0],
-      ['a/one-error', 1440 + frameGap, 0],
-      ['a/one-error-option-1', 1440 + frameGap, defaultFrameHeight + optionGap],
+      ['a/one-option-1', 0, step],
+      ['a/one-option-1?w=390', 0, 2 * step],
+      ['a/one-option-2', 0, 3 * step],
     ])
   })
 
@@ -185,13 +205,13 @@ describe('layoutFrames', () => {
     const screens = [
       screen('a/one', 390),
       option('a/one-option-1', 1440, 'a/one'),
-      state('a/one-error', 390, 'a/one'),
+      state('a/one?state=error', 390, 'a/one'),
       screen('a/two', 390),
     ]
     expect(places(screens)).toEqual([
       ['a/one', 0, 0],
       ['a/one-option-1', 0, defaultFrameHeight + optionGap],
-      ['a/one-error', 1440 + frameGap, 0],
+      ['a/one?state=error', 1440 + frameGap, 0],
       ['a/two', 1440 + frameGap + 390 + groupGap, 0],
     ])
   })
@@ -216,7 +236,7 @@ describe('layoutFrames', () => {
     const screens = [
       screen('a/one', 390),
       option('a/one-option-1', 1440, 'a/one'),
-      state('a/one-error', 390, 'a/one'),
+      state('a/one?state=error', 390, 'a/one'),
       screen('b/one', 1024),
     ]
     const heights = new Map([
@@ -368,6 +388,21 @@ describe('measureHeight', () => {
     expect(frame.style.height).toBe(`${defaultFrameHeight + 1200}px`)
     expect(part.scrollHeight - part.clientHeight).toBe(0)
     expect(measureHeight(frame, () => [part])).toBe(defaultFrameHeight + 1200)
+  })
+
+  test('the least height of the one frame holds for each of these', () => {
+    const least = 600
+    const short = fakeFrame(88).frame
+    expect(measureHeight(short, undefined, least)).toBe(least)
+    expect(measureHeight(fakeFrame(1300.4).frame, undefined, least)).toBe(1301)
+    // A shell as tall as the window, with 2000 of content in a part of 500.
+    const { frame, writes } = fakeFrame(0, { fill: true })
+    expect(measureHeight(frame, () => [partOf(frame, 2000)], least)).toBe(least + 1500)
+    // The probe is from that height too.
+    expect(writes.slice(0, 2)).toEqual([`${least}px`, `${least + probeHeight}px`])
+    let read = 0
+    expect(measureHeight(fakeFrame(least + probeHeight + 1).frame, () => ((read += 1), []), least)).toBe(least + probeHeight + 1)
+    expect(read).toBe(0)
   })
 
   test('takes the part that hides the most, and leaves a part with a height of its own', () => {

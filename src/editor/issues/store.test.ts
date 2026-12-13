@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { Issue, Target } from '../../requests/format.ts'
-import { createIssuesStore, sameIssues } from './store.ts'
+import { frameIdOf } from '../canvas/frame-id.ts'
+import { createIssuesStore, createScreenIssues, keepFrames, mergedIssues, sameIssues } from './store.ts'
 
 const target: Target = {
   file: 'screens/onboarding/welcome.tsx',
@@ -105,5 +106,76 @@ describe('createIssuesStore', () => {
     stop()
     store.set('one', [gap])
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('mergedIssues', () => {
+  const empty = frameIdOf('a/one', { list: 'empty' })
+
+  test('an issue of a different combination has its values; the same issue in a second frame is one', () => {
+    expect(
+      mergedIssues([
+        { id: 'a/one', issues: [notLibrary] },
+        { id: empty, issues: [notLibrary, gap] },
+      ]),
+    ).toEqual([notLibrary, { ...gap, controls: { list: 'empty' } }])
+  })
+
+  test('two equal issues of one frame stay two', () => {
+    expect(mergedIssues([{ id: 'a/one', issues: [gap, gap] }])).toEqual([gap, gap])
+  })
+})
+
+describe('createScreenIssues', () => {
+  const empty = frameIdOf('a/one', { list: 'empty' })
+  const setup = () => {
+    const frames = createIssuesStore()
+    return { frames, screens: createScreenIssues(frames) }
+  }
+
+  test('one list for each screen, the main frame first in each sequence of the readings', () => {
+    const { frames, screens } = setup()
+    frames.set(empty, [gap])
+    frames.set('a/one', [notLibrary])
+    frames.set('a/two', [])
+    expect(screens.screens()).toEqual({ 'a/one': [notLibrary, { ...gap, controls: { list: 'empty' } }], 'a/two': [] })
+  })
+
+  test('keeps the list of a screen that did not change, and the whole map when no list changed', () => {
+    const { frames, screens } = setup()
+    frames.set('a/one', [gap])
+    frames.set('a/two', [gap])
+    const before = screens.screens()
+    expect(screens.screens()).toBe(before)
+    frames.set('a/two', [])
+    expect(screens.screens()).not.toBe(before)
+    expect(screens.screens()['a/one']).toBe(before['a/one'])
+    const now = screens.screens()
+    // The frame adds nothing to the list of its screen.
+    frames.set(frameIdOf('a/one', {}, { width: 390 }), [gap])
+    expect(screens.screens()).toBe(now)
+  })
+
+  test('the frame of the view of one frame gives no list: the canvas reads each combination', () => {
+    const { frames, screens } = setup()
+    frames.set(frameIdOf('a/one', {}, { one: true }), [gap])
+    expect(screens.screens()).toEqual({})
+  })
+
+  test('drop takes each frame of the screen out', () => {
+    const { frames, screens } = setup()
+    frames.set('a/one', [gap])
+    frames.set(empty, [gap])
+    frames.set('a/one-b', [gap])
+    screens.drop('a/one')
+    expect(Object.keys(frames.screens())).toEqual(['a/one-b'])
+  })
+
+  test('keepFrames takes out the frames that the canvas does not show', () => {
+    const { frames } = setup()
+    frames.set('a/one', [gap])
+    frames.set(empty, [gap])
+    keepFrames(frames, new Set(['a/one']))
+    expect(Object.keys(frames.screens())).toEqual(['a/one'])
   })
 })

@@ -95,6 +95,11 @@ export function fiberOf(node: NodeLike | null | undefined): Fiber | null {
   return null
 }
 
+// True for a node that React made.
+export function isReactNode(node: object): boolean {
+  return fiberKeyOf(node) !== null
+}
+
 // The key of the React record on a node made by React, `__reactFiber$` and a
 // suffix that each copy of React picks one time: each node of a frame has the
 // same key. The last key found is tried first, thus a walk of a document
@@ -238,6 +243,16 @@ export function breadcrumb(fiber: Fiber | null): Fiber[] {
     current = parent
   }
   return result
+}
+
+// True when `element` or a screen element above it is written in `file`: an
+// element of a component that the screen uses counts, the shell of the app
+// around the screen does not.
+export function isWithin(element: Fiber | null, file: string): boolean {
+  for (let current = screenElement(element); current; current = screenElement(current.return)) {
+    if (siteOf(current)?.file === file) return true
+  }
+  return false
 }
 
 // The own location of a record, with the tag name and the origin that the

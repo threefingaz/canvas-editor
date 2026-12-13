@@ -84,7 +84,7 @@ A switch, a filter and a selection can each be set back to the first state by th
 - A gallery turns with a swipe or a press on each half of the picture, not only with small arrows.
 - After an item is closed or removed, the next one comes under the same place.
 
-Build these behaviors on a screen that operates; on a picture, name them in your report where you rely on them (see section 5 of `SKILL.md`).
+Build these behaviors where the task needs them, and name the ones that you rely on and did not build (see section 5 of `SKILL.md`).
 
 ## What to draw
 

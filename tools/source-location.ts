@@ -1,9 +1,8 @@
 // The element-to-code step: adds
 // `data-loc-<line>-<column>={"<file>:<line>:<column> <Tag> <origin>"}` as the
-// last attribute of each JSX element of a screen file, and of an own
-// component of the project (a `.tsx` file in its components folder; the
-// plugin gives the step these two kinds of file), for host elements
-// (`<div>`) and for components (`<Button>`). The editor reads it from the props
+// last attribute of each JSX element of a file of the app (a screen, the
+// shell, a shared component; `isAppFile` in `app-files.ts` says which files the
+// plugin gives to the step), for host elements (`<div>`) and for components (`<Button>`). The editor reads it from the props
 // that React keeps for each element, thus a component does not have to pass it
 // on to the DOM.
 //
@@ -34,7 +33,6 @@ import MagicString, { type SourceMap } from 'magic-string'
 import { parseSync, Visitor } from 'vite'
 import { fragmentNames, importSources, isFragment, originOf, position, type LibrarySources } from './jsx.ts'
 import { tagValues, type ScaleKeys } from './screen-facts.ts'
-import { folderPrefix, screenExtension } from './screens.ts'
 
 // The last word of the value of an element that sets a value in the screen
 // file: a raw value, a `style` attribute, a size of the font as a number, or a
@@ -49,24 +47,11 @@ export const locationPrefix = 'data-loc-'
 
 export type SourceLocationResult = { code: string; map: SourceMap }
 
-// The path relative to the project root of a module that gets the locations:
-// a screen file, with the same extension rule as the list of screens. Null
-// for another module, and for a module id with a query (`?import`, `?raw`),
-// which is a different module. `id` and `root` are absolute; `\` is read as `/`.
-export function screenModuleFile(id: string, root: string, folder: string): string | null {
-  if (id.includes('?') || !id.endsWith(screenExtension)) return null
-  const base = folderPrefix(root.replaceAll('\\', '/'))
-  const path = id.replaceAll('\\', '/')
-  if (!path.startsWith(base)) return null
-  const file = path.slice(base.length)
-  return file.startsWith(folderPrefix(folder)) ? file : null
-}
-
 // Gives null when nothing changes: a file with no JSX, a file where each
 // element is a fragment or has a location attribute, or code with a syntax error (the
 // main transform reports the error). `relativeFile` is the path relative to
-// the project root and goes into the attribute; `library` is the sources of
-// the library (`sources` of the manifest of the pack, `pack.json`), or null
+// the root of the app and goes into the attribute; `library` is the sources of
+// the library (`librarySources` in `library-info.ts`), or null
 // when no library is connected; `source` names the file in the source
 // map.
 export function addSourceLocations(
@@ -74,7 +59,7 @@ export function addSourceLocations(
   relativeFile: string,
   library: LibrarySources | null,
   source: string = relativeFile,
-  // The keys of the scales of the pack (`scaleKeys`), or null.
+  // The keys of the scales of the library (`scaleKeys`), or null.
   scale: ScaleKeys = null,
 ): SourceLocationResult | null {
   const { program, errors } = parseSync(relativeFile, code)

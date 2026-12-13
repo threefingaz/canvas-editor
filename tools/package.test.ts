@@ -2,13 +2,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { htmlPackImports, packImports } from './core-clean.ts'
+import { htmlCoreImports, coreImports } from './core-clean.ts'
 import { openspecName, openspecVersion } from './openspec.ts'
 
-// The tool as a package: a host installs it as a development dependency, from
+// The tool as a package: an app installs it as a development dependency, from
 // a file of `npm pack` or from a Git address. npm then installs only the
 // `dependencies` of the tool and only the files of `files`. Each module that
-// the tool runs (the command, the plugins, the editor, the frame, the site)
+// the tool runs (the command, the plugin, the runtime, the editor)
 // must thus be packed, and each package that it imports must be a regular
 // dependency. The tests here read `package.json` and the code of the tool.
 
@@ -16,7 +16,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
   name: string
   files: string[]
-  exports: Record<string, string>
+  exports: Record<string, string | Record<string, string>>
   bin: Record<string, string>
   engines: { node: string }
   scripts: Record<string, string>
@@ -48,8 +48,8 @@ function codeFiles(folder: string): string[] {
 // The modules that the tool runs: the command, the scripts and the plugins,
 // the editor, the frame and the site, and the config files that the command
 // gives Vite.
-const runtime = [...codeFiles('bin'), ...codeFiles('tools'), ...codeFiles('src'), 'vite.config.ts', 'canvas.config.ts']
-const entries = ['index.html', 'frame.html', 'site.html']
+const runtime = [...codeFiles('bin'), ...codeFiles('tools'), ...codeFiles('src'), 'vite-plugin.js']
+const entries = ['index.html']
 
 // The relative module texts of a code file, each as a path from the tool root.
 function relativeImports(file: string): string[] {
@@ -79,7 +79,7 @@ describe('the package of the tool', () => {
     }
     expect(packed('src/editor/ui/LICENSE.md', manifest.files)).toBe(true)
     for (const path of ['tools/package.test.ts', 'tools/disk-fixtures.ts']) expect(packed(path, manifest.files), path).toBe(false)
-    for (const path of ['screens/onboarding/welcome.tsx', 'packs/mui/pack.json', 'docs/development.md', 'vitest.config.ts']) {
+    for (const path of ['sample/src/main.tsx', 'sample/package.json', 'docs/development.md', 'vitest.config.ts']) {
       expect(packed(path, manifest.files), path).toBe(false)
     }
   })
@@ -94,21 +94,23 @@ describe('the package of the tool', () => {
   })
 
   test('the bin and the exports name packed files', () => {
-    for (const path of [...Object.values(manifest.bin), ...Object.values(manifest.exports)]) {
+    for (const path of [...Object.values(manifest.bin), ...Object.values(manifest.exports).flatMap((entry) => (typeof entry === 'string' ? entry : Object.values(entry)))]) {
       const file = path.replace(/^\.\//, '')
       expect(existsSync(join(root, file)), file).toBe(true)
       expect(file === 'package.json' || packed(file, manifest.files), file).toBe(true)
     }
-    expect(manifest.exports['./tokens']).toBe('./src/tokens/index.ts')
+    expect(manifest.exports['./tokens']).toEqual({ types: './tokens.d.ts', default: './src/tokens/index.ts' })
+    // Node loads the plugin, also below `node_modules`: plain JavaScript.
+    expect(manifest.exports['./vite']).toEqual({ types: './vite-plugin.d.ts', default: './vite-plugin.js' })
   })
 
   test('each package that the tool runs is a regular dependency, not a development one', () => {
     const regular = [manifest.name, ...Object.keys(manifest.dependencies)]
     const found = runtime.flatMap((file) =>
-      packImports(readFileSync(join(root, file), 'utf8'), file, regular).map((item) => `${file}:${item.line} ${item.source}`),
+      coreImports(readFileSync(join(root, file), 'utf8'), file, regular).map((item) => `${file}:${item.line} ${item.source}`),
     )
     const html = entries.flatMap((file) =>
-      htmlPackImports(readFileSync(join(root, file), 'utf8'), regular).map((item) => `${file}:${item.line} ${item.source}`),
+      htmlCoreImports(readFileSync(join(root, file), 'utf8'), regular).map((item) => `${file}:${item.line} ${item.source}`),
     )
     expect([...found, ...html]).toEqual([])
     for (const name of ['vite', '@vitejs/plugin-react', '@tailwindcss/vite', 'tailwindcss', 'magic-string', 'typescript']) {

@@ -1,4 +1,5 @@
-import { isPlaced, locOf, type Item } from '../edits/model.ts'
+import type { Edit } from '../../requests/format.ts'
+import { atPlace, isPlaced, locOf, sameComment, type Item } from '../edits/model.ts'
 import { groupBy } from '../lists.ts'
 import { isGroup } from '../selection/store.ts'
 import { lostPin, screenPin, type Pin } from './pins.ts'
@@ -234,23 +235,30 @@ export function afterAdd(state: CommentsBubble, id: string): BubbleEvent | null 
 // The comments that the bubble lists, in the order of the list: those of the
 // pin that are still in the list, by id; for a new comment on the screen, the
 // comments on the screen; for a new comment on an element, the comments of
-// that place that are not stale, as the pin of the element has them (a stale
-// one is in the pin of the lost comments); none for a detached bubble of an
-// element, whose old place can hold a different element now.
-export function commentsOf(state: CommentsBubble, items: readonly Item[]): Item[] {
+// that place that are at their place (`atPlace`), as the pin of the element has
+// them (a stale one is in the pin of the lost comments); none for a detached
+// bubble of an element, whose old place can hold a different element now.
+// `open`: the comment whose text is open for a change, as it was then. It
+// stays in the list while it is the same comment (`sameComment`), wherever its
+// element is now: after a change of the code the frames load again in any
+// sequence, and the comment can move, or wait for its place, before the bubble
+// follows.
+export function commentsOf(state: CommentsBubble, items: readonly Item[], open: Edit | null = null): Item[] {
   const comments = items.filter((item) => item.edit.change.kind === 'comment')
   if (state.kind === 'pin') return comments.filter((item) => state.ids.includes(item.edit.id))
   const { loc } = state.target
   if (loc === null) return comments.filter((item) => !isPlaced(item.edit))
-  if (state.detached) return []
-  return comments.filter((item) => !item.stale && isPlaced(item.edit) && locOf(item.edit.target) === loc)
+  const isOpen = ({ edit }: Item) => open !== null && edit.id === open.id && sameComment(open, edit)
+  const isHere = (item: Item) => !state.detached && atPlace(item) && isPlaced(item.edit) && locOf(item.edit.target) === loc
+  return comments.filter((item) => isOpen(item) || isHere(item))
 }
 
-// The name of the place of the bubble in its header: the element of the
-// lost comments is not found; the screen; else the tag of the element (from
-// its site in the frame, or from the target of its first comment).
+// The name of the place of the bubble in its header: the element of the lost
+// comments is not found, or not known while each of them waits; the screen;
+// else the tag of the element (from its site in the frame, or from the target
+// of its first comment).
 export function bubbleName(state: CommentsBubble, tag: string | null, comments: readonly Item[]): string {
-  if (state.target === null) return 'Not found in the code'
+  if (state.target === null) return comments.length > 0 && comments.every((item) => item.waits) ? 'Place not known yet' : 'Not found in the code'
   if (state.target.loc === null) return 'Screen'
   return tag ?? comments[0]?.edit.target?.tag ?? 'Element'
 }
@@ -293,7 +301,8 @@ export function commentedLocs(lists: readonly (readonly Item[])[], text: string)
 
 // Each comment of the lists that is in the pin of an element, with its place.
 function placedComments(lists: readonly (readonly Item[])[]): { loc: string; text: string }[] {
-  return lists.flat().flatMap(({ edit, stale }) =>
-    edit.change.kind === 'comment' && !stale && isPlaced(edit) ? [{ loc: locOf(edit.target), text: edit.change.text }] : [],
-  )
+  return lists.flat().flatMap((item) => {
+    const { edit } = item
+    return edit.change.kind === 'comment' && atPlace(item) && isPlaced(edit) ? [{ loc: locOf(edit.target), text: edit.change.text }] : []
+  })
 }

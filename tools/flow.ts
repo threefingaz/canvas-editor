@@ -4,39 +4,51 @@
 // "workspace"] }`, the base screens of the flow by their file names. The
 // base screens that `order` names come first, in its sequence; each other base
 // screen comes after them, by name. Thus a flow with no file has the sequence
-// by name, and a new screen needs no entry. States and options are not in the
-// list: they stay with their base. A name that no base screen of the flow has
+// by name, and a new screen needs no entry. Options are not in the list: they
+// stay with their base. A name that no base screen of the flow has
 // does nothing. A file that is not valid is an error of the flow, and the row
 // then has the sequence by name.
+//
+// `pinned` has the frames that the user keeps on the canvas, by the name of
+// their screen (an option too): `{ "pinned": { "workspace": [{ "state": {
+// "invites": "empty" }, "width": 390 }] } }`.
 
-import { relationOf } from '../src/related/groups.ts'
+import { parentOf } from '../src/related/groups.ts'
+import { isFrameState, samePin, type FramePin } from '../src/related/pins.ts'
+import { isRecord, messageOf } from '../src/tokens/format.ts'
 
 // The file name of the sequence in the folder of a flow.
 export const flowFileName = 'flow.json'
 
 // A `flow.json` as the disk has it. `flow` is the folder of the file in the
 // screens folder ('' directly in it); `file` is its path relative to the
-// project root.
+// root of the app.
 export type FlowFile = { flow: string; file: string; text: string }
 
-// The result of `parseFlow`: the names, or the error text and no names.
-export type FlowOrder = { order: string[]; error?: string }
+// The pinned frames of the screens of a flow, by the name of the screen.
+export type Pinned = Record<string, FramePin[]>
+
+// The result of `parseFlow`: the names and the pins, or the error text with
+// none.
+export type FlowOrder = { order: string[]; pinned: Pinned; error?: string }
 
 function invalid(error: string): FlowOrder {
-  return { order: [], error }
+  return { order: [], pinned: {}, error }
 }
 
 // Reads the text of a `flow.json`. `order` is a list of names: each a text that
-// is not empty and has no `/`, each one time. Other keys are left alone.
+// is not empty and has no `/`, each one time. A file with `pinned` needs no
+// `order`. Other keys are left alone.
 export function parseFlow(text: string): FlowOrder {
   let data: unknown
   try {
     data = JSON.parse(text)
   } catch (error) {
-    return invalid(`not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
+    return invalid(`not valid JSON: ${messageOf(error)}`)
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return invalid('must be an object with `order`')
-  const order = (data as { order?: unknown }).order
+  if (!isRecord(data)) return invalid('must be an object with `order`')
+  const { order: named, pinned: pins } = data
+  const order = named === undefined && pins !== undefined ? [] : named
   if (!Array.isArray(order)) return invalid('`order` must be a list of screen names')
   const seen = new Set<string>()
   for (const name of order) {
@@ -46,17 +58,38 @@ export function parseFlow(text: string): FlowOrder {
     if (seen.has(name)) return invalid(`\`order\` names '${name}' two times`)
     seen.add(name)
   }
-  return { order: [...seen] }
+  const pinned = parsePins(pins)
+  return typeof pinned === 'string' ? invalid(pinned) : { order: [...seen], pinned }
 }
 
-// The orders of the files that are valid, by flow.
-export function flowOrders(files: readonly FlowFile[]): Map<string, string[]> {
-  const orders = new Map<string, string[]>()
-  for (const file of files) {
-    const result = parseFlow(file.text)
-    if (result.error === undefined) orders.set(file.flow, result.order)
+// The value of `pinned` of a `flow.json`, each pin one time, or the text of the
+// problem. The manifest of a deleted screen has the same value
+// (`screen-ops.ts`).
+export function parsePins(value: unknown): Pinned | string {
+  if (value === undefined) return {}
+  if (!isRecord(value)) return '`pinned` must be an object with a list for each screen name'
+  const entries: [string, FramePin[]][] = []
+  for (const [name, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) return `\`pinned\`: '${name}' must have a list`
+    const pins: FramePin[] = []
+    for (const item of list as unknown[]) {
+      const { state = {}, width } = isRecord(item) ? item : {}
+      if (!isFrameState(state) || typeof width !== 'number' || !Number.isInteger(width) || width < 1) {
+        return `\`pinned\`: each item of '${name}' must have \`state\` (the values of the controls as texts) and \`width\` (a whole number)`
+      }
+      const pin = { state, width }
+      if (!pins.some((other) => samePin(other, pin))) pins.push(pin)
+    }
+    if (pins.length > 0) entries.push([name, pins])
   }
-  return orders
+  return Object.fromEntries(entries)
+}
+
+// A `flow.json` that is read: its flow, its path and its result.
+export type Flow = FlowOrder & Pick<FlowFile, 'flow' | 'file'>
+
+export function readFlows(files: readonly FlowFile[]): Flow[] {
+  return files.map(({ flow, file, text }) => ({ flow, file, ...parseFlow(text) }))
 }
 
 // The error of a `flow.json` that is not valid: its flow, its path and the
@@ -64,11 +97,8 @@ export function flowOrders(files: readonly FlowFile[]): Map<string, string[]> {
 export type FlowError = { flow: string; file: string; error: string }
 
 // The errors of the files that are not valid.
-export function flowErrors(files: readonly FlowFile[]): FlowError[] {
-  return files.flatMap((file) => {
-    const { error } = parseFlow(file.text)
-    return error === undefined ? [] : [{ flow: file.flow, file: file.file, error }]
-  })
+export function flowErrors(flows: readonly Flow[]): FlowError[] {
+  return flows.flatMap(({ flow, file, error }) => (error === undefined ? [] : [{ flow, file, error }]))
 }
 
 function compare(a: string, b: string) {
@@ -85,35 +115,21 @@ export function flowSequence(order: readonly string[], names: readonly string[])
 }
 
 // The fields of a screen that the sequence reads. An entry of the list has them.
-export type OrderedScreen = { id: string; flow: string; name: string; stateOf?: string; optionOf?: string }
-
-// The base screen of a group: the screen itself for a base, its base for a
-// state, and the base of the state for an option of a state. A relation to a
-// screen that is not in the list, or in a different flow, or a chain, gives
-// the screen itself, as `screenGroups` makes it a group of its own.
-function rootOf<S extends OrderedScreen>(screen: S, byId: ReadonlyMap<string, S>): S {
-  let current = screen
-  for (let step = 0; step < 2; step++) {
-    const baseId = current.stateOf ?? current.optionOf
-    if (baseId === undefined) return current
-    const base = byId.get(baseId)
-    if (!base || base === current || base.flow !== screen.flow) return current
-    current = base
-  }
-  return relationOf(current) === 'base' ? current : screen
-}
+export type OrderedScreen = { id: string; flow: string; name: string; optionOf?: string }
 
 // The list by flow, then by the sequence of the base screens of each flow
-// (`flowSequence` with the order of `flows`), then by name. A state and an
-// option have the place of their base, thus they stay with it. `flows` maps a
-// flow to its `order`; a flow that it does not name has the sequence by name.
-export function orderScreens<S extends OrderedScreen>(screens: readonly S[], flows: ReadonlyMap<string, readonly string[]>): S[] {
+// (`flowSequence` with the order of `flows`), then by name. An option
+// has the place of its base (`parentOf`), thus it stays with it. A flow with no
+// `order` in `flows` has the sequence by name, and so has one whose file is not
+// valid.
+export function orderScreens<S extends OrderedScreen>(screens: readonly S[], flows: readonly Pick<Flow, 'flow' | 'order'>[]): S[] {
+  const orders = new Map(flows.map(({ flow, order }) => [flow, order]))
   const byId = new Map(screens.map((screen) => [screen.id, screen]))
-  const roots = new Map(screens.map((screen) => [screen, rootOf(screen, byId)]))
+  const roots = new Map(screens.map((screen) => [screen, parentOf(screen, byId) ?? screen]))
   const rank = new Map<string, Map<string, number>>()
   for (const flow of new Set(screens.map((screen) => screen.flow))) {
     const names = screens.filter((screen) => screen.flow === flow && roots.get(screen) === screen).map((screen) => screen.name)
-    rank.set(flow, new Map(flowSequence(flows.get(flow) ?? [], names).map((name, index) => [name, index])))
+    rank.set(flow, new Map(flowSequence(orders.get(flow) ?? [], names).map((name, index) => [name, index])))
   }
   const place = (screen: S) => rank.get(screen.flow)!.get(roots.get(screen)!.name) ?? Number.MAX_SAFE_INTEGER
   return [...screens].sort((a, b) => compare(a.flow, b.flow) || place(a) - place(b) || compare(a.name, b.name))

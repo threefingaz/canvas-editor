@@ -4,9 +4,10 @@
 //
 // The tool changes `screens/` only when the result is fully given by the
 // action: it moves whole files, writes `flow.json`, and replaces text literals
-// that the parser found (the address of a link, `stateOf`, `optionOf`, the
+// that the parser found (the address of a link, `optionOf`, the
 // `title` of `meta`, and the relative imports of a file that moves to a
-// different folder). It never writes markup. A link that the code computes,
+// different folder, and each relative import of a moved file in the code of the
+// app). It never writes markup. A link that the code computes,
 // and a link in an own component (only the screen files are read), is not
 // found: after a rename or a delete it shows as a `broken-link` issue.
 //
@@ -23,25 +24,28 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync
 import { dirname, join, posix } from 'node:path'
 import MagicString from 'magic-string'
 import { parseSync } from 'vite'
-import { config } from '../canvas.config.ts'
 import { counted } from '../src/words.ts'
-import { screenHash } from '../src/frame/screen-link.ts'
-import { groupMembers, relationOf } from '../src/related/groups.ts'
+import { screenHash } from '../src/runtime/screen-link.ts'
+import { isBase, optionsOf } from '../src/related/groups.ts'
 import { flowOfId, flowProblem, idOf, memberName, nameOfId, nameProblem, renameClashes } from '../src/related/names.ts'
 import type { IdChange, TrashItem } from '../src/requests/api.ts'
 import { fileText, parseIssues, parseRequest, type IssuesFile, type RequestFile, type Target } from '../src/requests/format.ts'
 import { messageOf } from '../src/tokens/format.ts'
-import { flowFileName, movedOrder, parseFlow, type FlowFile } from './flow.ts'
+import { own } from '../src/own.ts'
+import { samePin, type FramePin } from '../src/related/pins.ts'
+import { flowFileName, movedOrder, parseFlow, parsePins, readFlows, type FlowFile, type Pinned } from './flow.ts'
 import { moduleSources } from './jsx.ts'
-import { isInnerPath, readText } from './project.ts'
+import { isAppCode } from './app-files.ts'
+import { flowsFolder, screensFolder, type Settings } from './options.ts'
+import { isInnerPath, readText, slashes, workFolder } from './project.ts'
 import { tempName } from './requests.ts'
 import { screenFacts, type TextRange } from './screen-facts.ts'
 import { folderPrefix, metaRanges, screenExtension, screenList, type ScreenEntry } from './screens.ts'
 
-// Each plan takes the widths of a frame of the project (`widths` of its
-// config): a screen with a different width is a file with an error. The
-// folders (`screens`, `work`) are the fixed ones of the config of the tool.
-type Widths = readonly number[]
+// Each plan takes the settings of the app (`options.ts`): the folder of the
+// screens, and the widths of a frame (a screen with a different width is a
+// file with an error). A screen of an app with its own router is in the
+// options, not in a file: only its place in the row changes here.
 
 // The folder of the trash in the work folder.
 export const trashName = 'trash'
@@ -54,6 +58,8 @@ export const manifestName = 'manifest.json'
 // folders, as a path relative to the project root; an empty list for a folder
 // that does not exist.
 export type Reader = {
+  // The root of the app, with `/` between the parts.
+  root: string
   read(path: string): string | null
   list(folder: string): string[]
   // True when two paths that differ only in their case are one file (a file
@@ -75,7 +81,7 @@ function sameFile(a: string, b: string): boolean {
 // A file that the plan read: its text then, or null when there was no file.
 export type FileRead = { path: string; text: string | null }
 
-export type PlanAction = 'reorder' | 'title' | 'rename' | 'delete' | 'restore'
+export type PlanAction = 'reorder' | 'title' | 'rename' | 'delete' | 'restore' | 'pin' | 'unpin'
 
 export type Plan = {
   action: PlanAction
@@ -91,6 +97,8 @@ export type Plan = {
   // The new text of each file, at its path after the moves.
   writes: { path: string; text: string }[]
   removes: string[]
+  // The folders that stay when they are empty.
+  kept: string[]
   // Why the action cannot run. A plan with a refusal changes nothing.
   refusals: string[]
 }
@@ -98,11 +106,14 @@ export type Plan = {
 // The trash folder of a deleted screen: the files with their paths below the
 // project, and this manifest. `flowOrder` is the `order` of the `flow.json` of
 // its flow before the delete, when the file named the screen; else null.
-export type TrashManifest = { screen: string; files: string[]; flowOrder: string[] | null; time: string }
+// `pinned` has the pins of the deleted screens by their names; absent with
+// none.
+export type TrashManifest = { screen: string; files: string[]; flowOrder: string[] | null; pinned?: Pinned; time: string }
 
 // A Reader of the folder `root` on the disk.
 export function diskReader(root: string): Reader {
   return {
+    root: slashes(root),
     read: (path) => readText(join(root, path)),
     same: (a, b) => sameFile(join(root, a), join(root, b)),
     list(folder) {
@@ -126,20 +137,12 @@ export function diskReader(root: string): Reader {
   }
 }
 
-function screenPath(id: string): string {
-  return `${folderPrefix(config.screens)}${id}${screenExtension}`
-}
-
-function workFolder(kind: 'requests' | 'issues'): string {
-  return `${folderPrefix(config.work)}${kind}`
+function kindFolder(kind: 'requests' | 'issues'): string {
+  return `${folderPrefix(workFolder)}${kind}`
 }
 
 function workFile(kind: 'requests' | 'issues', id: string): string {
-  return `${workFolder(kind)}/${id}.json`
-}
-
-function flowPath(flow: string): string {
-  return `${folderPrefix(config.screens)}${flow === '' ? '' : `${flow}/`}${flowFileName}`
+  return `${kindFolder(kind)}/${id}.json`
 }
 
 // True when two paths differ only in the case of their letters: on a file
@@ -148,12 +151,8 @@ function caseOnly(a: string, b: string): boolean {
   return a !== b && a.toLowerCase() === b.toLowerCase()
 }
 
-function isBase(entry: ScreenEntry): boolean {
-  return relationOf(entry) === 'base'
-}
-
 // A text literal that names a screen: the address of a link (`link`), or
-// `stateOf` and `optionOf` of `meta`.
+// `optionOf` of `meta`.
 export type IdLiteral = TextRange & { id: string; link: boolean }
 
 // The literals of a screen file that name a screen. A file that the parser
@@ -169,9 +168,8 @@ export function idLiterals(code: string, file: string): IdLiteral[] {
   let relations: IdLiteral[] = []
   try {
     const ranges = metaRanges(code, file)
-    relations = [ranges.stateOf, ranges.optionOf].flatMap((range) =>
-      range === undefined ? [] : [{ start: range.start, end: range.end, id: range.value, link: false }],
-    )
+    const range = ranges.optionOf
+    if (range !== undefined) relations = [{ start: range.start, end: range.end, id: range.value, link: false }]
   } catch {
     // No relations.
   }
@@ -179,8 +177,8 @@ export function idLiterals(code: string, file: string): IdLiteral[] {
 }
 
 // The source with each literal whose id `map` names replaced by the new id, in
-// the same quotes: a link gets the address of the new id, `stateOf` and
-// `optionOf` the id. An id that the map does not name stays, and so does each
+// the same quotes: a link gets the address of the new id, `optionOf`
+// the id. An id that the map does not name stays, and so does each
 // other part of the source.
 export function rewriteIds(source: string, literals: readonly IdLiteral[], map: ReadonlyMap<string, string>): string {
   const output = new MagicString(source)
@@ -210,14 +208,17 @@ export function relativeImports(code: string, file: string): (TextRange & { sour
 // The source of a file that moves from `from` to `to` with each relative
 // import changed so that it names the same file from the new folder; an
 // import of a file that moves too (`files`, old path to new path) names its
-// new path. The other parts of the source stay.
+// new path. In a file that stays in its folder only these change. The other
+// parts of the source stay.
 export function movedImports(source: string, from: string, to: string, files: ReadonlyMap<string, string>): string {
   const imports = relativeImports(source, to)
   if (imports.length === 0) return source
   const output = new MagicString(source)
+  const stays = posix.dirname(from) === posix.dirname(to)
   for (const literal of imports) {
     const target = posix.normalize(posix.join(posix.dirname(from), literal.source))
-    const moved = files.get(target) ?? target
+    const moved = movedModule(target, files)
+    if (stays && moved === target) continue
     const relative = innerRelative(posix.dirname(to), moved)
     const next = relative === '..' || relative.startsWith('../') ? relative : `./${relative}`
     if (next === literal.source) continue
@@ -225,6 +226,12 @@ export function movedImports(source: string, from: string, to: string, files: Re
     output.overwrite(literal.start, literal.end, quoted(next, quote))
   }
   return output.toString()
+}
+
+// The new path of an imported file, in the form of the import: with the
+// extension of the file or with none. The path itself for a file that stays.
+function movedModule(target: string, files: ReadonlyMap<string, string>): string {
+  return files.get(target) ?? files.get(`${target}${screenExtension}`)?.slice(0, -screenExtension.length) ?? target
 }
 
 // The path of `to` from the folder `from`, two paths relative to the project
@@ -247,12 +254,52 @@ function quoted(text: string, quote: string): string {
   return `${quote}${escaped}${quote}`
 }
 
-// The text of a `flow.json` with a new `order`, with the other keys of the
-// file as they were.
-function flowText(old: string | null, order: readonly string[]): string {
+type FlowChange = { order?: readonly string[]; pinned?: Pinned }
+
+// The text of a `flow.json` with a new `order` or new pins, with the other
+// keys of the file as they were. With no pin the key `pinned` goes out, and an
+// empty `order` with it; null when the file then has nothing. A file with
+// other keys keeps an empty `order`: with neither key it is not valid
+// (`parseFlow`).
+function flowText(old: string | null, change: FlowChange): string | null {
   const data = old === null ? {} : (JSON.parse(old) as Record<string, unknown>)
-  return `${JSON.stringify({ ...data, order }, null, 2)}\n`
+  const next: Record<string, unknown> = { ...data, ...change }
+  if (change.pinned !== undefined && Object.keys(change.pinned).length === 0) {
+    delete next.pinned
+    const { order = [], ...others } = next as { order?: readonly string[] }
+    if (change.order === undefined && order.length === 0 && Object.keys(others).length === 0) return null
+    next.order = order
+  }
+  return `${JSON.stringify(next, null, 2)}\n`
 }
+
+// The step of a plan that changes a `flow.json`: a new text, or the file goes
+// when it has nothing left.
+function flowStep(path: string, old: string | null, change: FlowChange): Pick<Plan, 'writes' | 'removes'> {
+  const text = flowText(old, change)
+  if (text !== null) return { writes: text === old ? [] : [{ path, text }], removes: [] }
+  return { writes: [], removes: old === null ? [] : [path] }
+}
+
+// The pins with the pins of the names in `names` under the new names; a name
+// that maps to null goes out.
+function renamedPins(pinned: Pinned, names: ReadonlyMap<string, string | null>): Pinned {
+  return Object.fromEntries(
+    Object.entries(pinned).flatMap(([name, pins]) => {
+      const next = names.has(name) ? names.get(name)! : name
+      return next === null ? [] : [[next, pins]]
+    }),
+  )
+}
+
+// The pins of the names only.
+function pinsOfNames(pinned: Pinned, names: readonly string[]): Pinned {
+  return Object.fromEntries(Object.entries(pinned).filter(([name]) => names.includes(name)))
+}
+
+// The actions that change only a `flow.json`: an app with its own router has
+// them too.
+const flowActions: readonly PlanAction[] = ['reorder', 'pin', 'unpin']
 
 // What a plan reads: the screens of the project with their code, and the
 // `flow.json` files. Each file that it reads is in `reads`.
@@ -261,23 +308,31 @@ class Session {
   readonly entries: ScreenEntry[]
   readonly codes = new Map<string, string>()
   readonly reader: Reader
+  readonly folder: string | null
+  readonly flows: string
+  // The start of the path of each file in `flows`, which is the folder of the
+  // screens when the app has one.
+  readonly prefix: string
 
-  constructor(reader: Reader, widths: Widths) {
+  constructor(reader: Reader, settings: Settings) {
     this.reader = reader
-    const prefix = folderPrefix(config.screens)
-    const paths = reader.list(config.screens)
-    const files = paths
+    this.folder = screensFolder(settings)
+    this.flows = flowsFolder(settings)
+    this.prefix = folderPrefix(this.flows)
+    const paths = reader.list(this.flows)
+    // An app with its own router has no screen files.
+    const files = (this.folder === null ? [] : paths)
       .filter((path) => path.endsWith(screenExtension))
       .map((file) => ({ file, code: this.read(file) ?? '' }))
     for (const { file, code } of files) this.codes.set(file, code)
     const flows: FlowFile[] = paths
-      .filter((path) => path === `${prefix}${flowFileName}` || path.endsWith(`/${flowFileName}`))
+      .filter((path) => path === `${this.prefix}${flowFileName}` || path.endsWith(`/${flowFileName}`))
       .map((file) => ({
-        flow: file.slice(prefix.length, -flowFileName.length).replace(/\/$/, ''),
+        flow: file.slice(this.prefix.length, -flowFileName.length).replace(/\/$/, ''),
         file,
         text: this.read(file) ?? '',
       }))
-    this.entries = screenList(files, widths, config.screens, null, flows)
+    this.entries = screenList(files, settings, readFlows(flows))
   }
 
   read(path: string): string | null {
@@ -291,15 +346,25 @@ class Session {
     return this.entries.find((entry) => entry.id === id)
   }
 
+  // The file of a screen in the screens folder.
+  screenPath(id: string): string {
+    return `${this.prefix}${id}${screenExtension}`
+  }
+
+  // The `flow.json` of a flow.
+  flowPath(flow: string): string {
+    return `${this.prefix}${flow === '' ? '' : `${flow}/`}${flowFileName}`
+  }
+
   // Records the text of a file that the plan changes, without a read of the
   // reader: `applyPlan` checks it again.
   record(path: string, text: string | null): void {
     this.reads.set(path, text)
   }
 
-  // The states and the options of a screen, and the options of its states.
+  // The options of a screen.
   group(id: string): ScreenEntry[] {
-    return groupMembers(this.entries, id)
+    return optionsOf(this.entries, id)
   }
 
   // The names of the base screens of a flow.
@@ -307,12 +372,15 @@ class Session {
     return this.entries.filter((entry) => entry.flow === flow && isBase(entry)).map((entry) => entry.name)
   }
 
-  // The `order` of the `flow.json` of a flow: null with no file, or an error.
-  flowOrder(flow: string): { text: string | null; order: string[] | null; error?: string } {
-    const text = this.read(flowPath(flow))
-    if (text === null) return { text, order: null }
+  // The `order` and the pins of the `flow.json` of a flow: no order (null)
+  // with no file, or an error.
+  flowOrder(flow: string): { text: string | null; order: string[] | null; pinned: Pinned; error?: string } {
+    const text = this.read(this.flowPath(flow))
+    if (text === null) return { text, order: null, pinned: {} }
     const result = parseFlow(text)
-    return result.error === undefined ? { text, order: result.order } : { text, order: null, error: result.error }
+    return result.error === undefined
+      ? { text, order: result.order, pinned: result.pinned }
+      : { text, order: null, pinned: {}, error: result.error }
   }
 
   plan(action: PlanAction, screen: string, parts: Partial<Plan>): Plan {
@@ -326,6 +394,7 @@ class Session {
       removes: [],
       refusals: [],
       ...parts,
+      kept: [this.flows],
       reads: [...this.reads].map(([path, text]) => ({ path, text })),
     }
   }
@@ -338,6 +407,9 @@ class Session {
   known(action: PlanAction, id: string): ScreenEntry | Plan {
     const entry = this.entry(id)
     if (entry === undefined) return this.refuse(action, id, `no screen has the id '${id}'`)
+    if (entry.path !== undefined && !flowActions.includes(action)) {
+      return this.refuse(action, id, `the screen is in the options of the plugin (\`screens\` in the Vite config of the app): change it there`)
+    }
     if (entry.error !== undefined) return this.refuse(action, id, `the file ${entry.file} has an error; fix it first: ${entry.error}`)
     return entry
   }
@@ -349,22 +421,46 @@ function isPlan(value: ScreenEntry | Plan): value is Plan {
 
 // Move a base screen to the position `to` (from 0) among the base screens of
 // its row: the new `order` of its `flow.json`.
-export function planReorder(reader: Reader, screen: string, to: number, widths: Widths = config.widths): Plan {
-  const session = new Session(reader, widths)
+export function planReorder(reader: Reader, screen: string, to: number, settings: Settings): Plan {
+  const session = new Session(reader, settings)
   const entry = session.known('reorder', screen)
   if (isPlan(entry)) return entry
-  if (!isBase(entry)) return session.refuse('reorder', screen, 'a state or an option has the place of its base: move the base')
+  if (!isBase(entry)) return session.refuse('reorder', screen, 'an option has the place of its base: move the base')
   const flow = session.flowOrder(entry.flow)
-  const path = flowPath(entry.flow)
+  const path = session.flowPath(entry.flow)
   if (flow.error !== undefined) return session.refuse('reorder', screen, `${path} is not valid: ${flow.error}`)
   const order = movedOrder(flow.order ?? [], session.baseNames(entry.flow), entry.name, to)
-  const text = flowText(flow.text, order)
-  return session.plan('reorder', screen, { writes: text === flow.text ? [] : [{ path, text }] })
+  return session.plan('reorder', screen, flowStep(path, flow.text, { order }))
+}
+
+// Keep the frame of a screen at a combination and a width on the canvas
+// (`pin`), or take it out again (`unpin`): `pinned` of its `flow.json`.
+export function planPin(
+  reader: Reader,
+  action: 'pin' | 'unpin',
+  screen: string,
+  pin: FramePin,
+  settings: Settings,
+): Plan {
+  const session = new Session(reader, settings)
+  const entry = session.known(action, screen)
+  if (isPlan(entry)) return entry
+  const flow = session.flowOrder(entry.flow)
+  const path = session.flowPath(entry.flow)
+  if (flow.error !== undefined) return session.refuse(action, screen, `${path} is not valid: ${flow.error}`)
+  const pins = own(flow.pinned, entry.name) ?? []
+  const there = pins.some((other) => samePin(other, pin))
+  if (there && action === 'pin') return session.plan(action, screen, {})
+  if (!there && action === 'unpin') return session.refuse(action, screen, `${path} has no such frame of the screen`)
+  const { [entry.name]: _old, ...others } = flow.pinned
+  const next = action === 'pin' ? [...pins, pin] : pins.filter((other) => !samePin(other, pin))
+  const pinned: Pinned = next.length === 0 ? others : { ...flow.pinned, [entry.name]: next }
+  return session.plan(action, screen, flowStep(path, flow.text, { pinned }))
 }
 
 // Change the title of a screen: the `title` literal of its `meta`.
-export function planTitle(reader: Reader, screen: string, title: string, widths: Widths = config.widths): Plan {
-  const session = new Session(reader, widths)
+export function planTitle(reader: Reader, screen: string, title: string, settings: Settings): Plan {
+  const session = new Session(reader, settings)
   const entry = session.known('title', screen)
   if (isPlan(entry)) return entry
   if (title.trim() === '') return session.refuse('title', screen, 'the title is empty')
@@ -440,14 +536,14 @@ function takenPath(session: Session, source: string, target: string): boolean {
 // A request or issues file at the new id: no screen has that id (the check of
 // the ids of `planRename`), thus it is left from a screen that is gone.
 function leftover(path: string): string {
-  return `the file ${path} exists, left from a screen that is no longer there: move it out of ${config.work} first`
+  return `the file ${path} exists, left from a screen that is no longer there: move it out of ${workFolder} first`
 }
 
 // The request files: a moved one moves; a `keep` of a moved option changes. A
 // file that the rename does not change is not in the reads of the plan, thus a
 // write of an agent there does not stop the rename.
 function renameRequests({ session, moved, files, moves, writes, refusals }: RenameParts): void {
-  const folder = workFolder('requests')
+  const folder = kindFolder('requests')
   // A moved screen with no request file: a file at its new id is left over
   // too, and the screen would take its edits.
   for (const [from, next] of moved) {
@@ -488,6 +584,24 @@ function renameRequests({ session, moved, files, moves, writes, refusals }: Rena
   }
 }
 
+// The imports of a moved screen in the other code of the app: a component, the
+// entry. The code is in the top folder of the screens (`src` of `src/screens`).
+// As for the request files, only a file that changes is in the reads. An import
+// through an alias (`@/screens/…`) is not found.
+function renameImporters({ session, files, writes }: RenameParts, settings: Settings): void {
+  if (session.folder === null) return
+  const names = [...files.keys()].map((path) => posix.basename(path, screenExtension))
+  for (const path of session.reader.list(session.folder.split('/')[0])) {
+    if (session.codes.has(path) || !isAppCode(path, settings, session.reader.root)) continue
+    const code = session.reader.read(path)
+    if (code === null || !names.some((name) => code.includes(name))) continue
+    const text = movedImports(code, path, path, files)
+    if (text === code) continue
+    session.record(path, code)
+    writes.push({ path, text })
+  }
+}
+
 // The moved screen whose request file is the listed file `path` of the id
 // `id`: the same id, or on a file system that ignores the case, a moved id
 // whose file is this file under a name in a different case (a folder of a
@@ -513,56 +627,81 @@ function renameIssues({ session, moved, files, moves, writes, refusals }: Rename
   }
 }
 
-// The writes of the `flow.json` of the two flows of a moved base screen. A
-// file that is not valid stays.
-function renamedFlowFiles(session: Session, entry: ScreenEntry, to: { flow: string; name: string }): Plan['writes'] {
-  const writes: Plan['writes'] = []
+// The `order` with a new name of a screen. A name that the list already has (an
+// older entry) is there one time.
+function renamedOrder(order: readonly string[], from: string, to: string): string[] {
+  return [...new Set(order.map((name) => (name === from ? to : name)))]
+}
+
+// The steps of the `flow.json` of the two flows of a moved screen: its name in
+// `order` (a base screen only), and the pins of each moved screen. `names` maps
+// the old name of each one to its new name. The two files are valid or not
+// there (`planRename`).
+function renamedFlowFiles(
+  session: Session,
+  entry: ScreenEntry,
+  to: { flow: string; name: string },
+  names: ReadonlyMap<string, string>,
+): Pick<Plan, 'writes' | 'removes'> {
+  const steps: Pick<Plan, 'writes' | 'removes'> = { writes: [], removes: [] }
+  const write = (flow: string, old: string | null, change: FlowChange) => {
+    if (Object.keys(change).length === 0) return
+    const { writes, removes } = flowStep(session.flowPath(flow), old, change)
+    steps.writes.push(...writes)
+    steps.removes.push(...removes)
+  }
   const old = session.flowOrder(entry.flow)
+  // The order that has the screen.
+  const order = isBase(entry) && old.order?.includes(entry.name) ? old.order : null
+  const pins = pinsOfNames(old.pinned, [...names.keys()])
+  const pinned = Object.keys(pins).length > 0
   if (to.flow === entry.flow) {
-    if (old.order?.includes(entry.name)) {
-      // A name that the list already has (an older entry) is there one time.
-      const order = old.order.map((name) => (name === entry.name ? to.name : name)).filter((name, index, all) => all.indexOf(name) === index)
-      writes.push({ path: flowPath(entry.flow), text: flowText(old.text, order) })
-    }
-    return writes
+    write(entry.flow, old.text, {
+      ...(order !== null && { order: renamedOrder(order, entry.name, to.name) }),
+      ...(pinned && { pinned: renamedPins(old.pinned, names) }),
+    })
+    return steps
   }
-  if (old.order?.includes(entry.name)) {
-    writes.push({ path: flowPath(entry.flow), text: flowText(old.text, old.order.filter((name) => name !== entry.name)) })
-  }
+  write(entry.flow, old.text, {
+    ...(order !== null && { order: order.filter((name) => name !== entry.name) }),
+    ...(pinned && { pinned: renamedPins(old.pinned, new Map([...names.keys()].map((name) => [name, null]))) }),
+  })
   const target = session.flowOrder(to.flow)
-  if (target.order !== null && !target.order.includes(to.name)) {
-    writes.push({ path: flowPath(to.flow), text: flowText(target.text, [...target.order, to.name]) })
-  }
-  return writes
+  write(to.flow, target.text, {
+    ...(target.order !== null && !target.order.includes(to.name) && { order: [...target.order, to.name] }),
+    ...(pinned && { pinned: { ...target.pinned, ...renamedPins(pins, names) } }),
+  })
+  return steps
 }
 
 // Rename a screen, or move it to a different flow (`to.flow`; '' is the
-// screens folder itself). Its states and options go with it; a state or an
+// screens folder itself). Its options go with it; an
 // option whose name starts with the name of the screen and `-` gets the new
 // name in its place (`welcome-option-2` of `welcome` is `hello-option-2` of
-// `hello`). A state and an option stay in the flow of their base. Each
-// literal id of the moved screens in each screen file changes, the request
+// `hello`). An option stays in the flow of its base. Each
+// literal id of the moved screens in each screen file changes, and each
+// relative import of them in the code of the app; the request
 // and issues files move with their screen, and the `flow.json` of the two
 // flows change.
 export function planRename(
   reader: Reader,
   screen: string,
   to: { flow: string; name: string },
-  widths: Widths = config.widths,
+  settings: Settings,
 ): Plan {
-  const session = new Session(reader, widths)
+  const session = new Session(reader, settings)
   const refuse = (...reasons: string[]) => session.refuse('rename', screen, ...reasons)
   const entry = session.known('rename', screen)
   if (isPlan(entry)) return entry
   const problem = nameProblem(to.name) ?? flowProblem(to.flow)
   if (problem !== null) return refuse(problem)
   if (!isBase(entry) && to.flow !== entry.flow) {
-    return refuse('a state or an option stays in the flow of its base: move the base')
+    return refuse('an option stays in the flow of its base: move the base')
   }
   const newId = idOf(to.flow, to.name)
   if (newId === screen) return refuse('the new id is the id of the screen')
 
-  // The ids: the screen, then its states and options.
+  // The ids: the screen, then its options.
   const ids = new Map<string, string>([[screen, newId]])
   for (const member of session.group(screen)) {
     const name = memberName(member.name, entry.name, to.name)
@@ -576,31 +715,39 @@ export function planRename(
   )
   if (refusals.length > 0) return refuse(...refusals)
 
-  const files = new Map(moved.map(([from, next]) => [screenPath(from), screenPath(next)]))
+  const files = new Map(moved.map(([from, next]) => [session.screenPath(from), session.screenPath(next)]))
   const parts: RenameParts = { session, moved: new Map(moved), files, moves: [], writes: [], refusals }
   for (const [from, next] of files) {
     if (takenPath(session, from, next)) refusals.push(`the file ${next} exists`)
     parts.moves.push({ from, to: next })
   }
 
-  // Each screen file: the links and the relations to a moved screen, and the
-  // relative imports of a moved file whose folder changes.
+  // The order and the pins of the screen would be lost without a word.
+  for (const flow of new Set([entry.flow, to.flow])) {
+    const { error } = session.flowOrder(flow)
+    if (error !== undefined) refusals.push(`${session.flowPath(flow)} is not valid: ${error}`)
+  }
+
+  // Each screen file: the links and the relations to a moved screen, the
+  // relative imports of a moved file whose folder changes, and each relative
+  // import of a moved file.
   for (const item of session.entries) {
     const code = session.codes.get(item.file)!
     const path = files.get(item.file) ?? item.file
-    const ided = rewriteIds(code, idLiterals(code, item.file), ids)
-    const text = posix.dirname(path) === posix.dirname(item.file) ? ided : movedImports(ided, item.file, path, files)
+    const text = movedImports(rewriteIds(code, idLiterals(code, item.file), ids), item.file, path, files)
     if (text !== code) parts.writes.push({ path, text })
   }
+  renameImporters(parts, settings)
   renameRequests(parts)
   renameIssues(parts)
-  if (isBase(entry)) parts.writes.push(...renamedFlowFiles(session, entry, to))
+  const flows = renamedFlowFiles(session, entry, to, new Map([...ids].map(([from, next]) => [nameOfId(from), nameOfId(next)])))
 
   if (refusals.length > 0) return refuse(...refusals)
   return session.plan('rename', screen, {
     screens: moved.map(([from, next]) => ({ from, to: next })),
     moves: parts.moves,
-    writes: parts.writes,
+    writes: [...parts.writes, ...flows.writes],
+    removes: flows.removes,
   })
 }
 
@@ -610,17 +757,19 @@ function stamp(time: Date): string {
 }
 
 function trashFolder(): string {
-  return `${folderPrefix(config.work)}${trashName}`
+  return `${folderPrefix(workFolder)}${trashName}`
 }
 
-// Delete a screen: move its file, its states, its options and their request
+// Delete a screen: move its file, its options and their request
 // and issues files into `.canvas/trash/<time>-<id with dashes>/`, with a
 // manifest, and take its name out of the `flow.json` of its flow.
 // `linkedBy` names the screens that link to it.
-export function planDelete(reader: Reader, screen: string, time: Date, widths: Widths = config.widths): Plan {
-  const session = new Session(reader, widths)
-  const entry = session.entry(screen)
-  if (entry === undefined) return session.refuse('delete', screen, `no screen has the id '${screen}'`)
+export function planDelete(reader: Reader, screen: string, time: Date, settings: Settings): Plan {
+  const session = new Session(reader, settings)
+  // A file with an error can go to the trash.
+  const found = session.entry(screen)
+  const entry = found?.error === undefined ? session.known('delete', screen) : found
+  if (isPlan(entry)) return entry
   const deleted = [entry, ...session.group(screen)]
   const deletedIds = new Set(deleted.map((item) => item.id))
   const linkedBy = session.entries
@@ -639,15 +788,22 @@ export function planDelete(reader: Reader, screen: string, time: Date, widths: W
   const moves = files.map((path) => ({ from: path, to: `${folder}/${path}` }))
   for (const move of moves) session.read(move.to)
   const writes: Plan['writes'] = []
+  const removes: string[] = []
   let flowOrder: string[] | null = null
-  if (isBase(entry)) {
-    const flow = session.flowOrder(entry.flow)
-    if (flow.order?.includes(entry.name)) {
-      flowOrder = flow.order
-      writes.push({ path: flowPath(entry.flow), text: flowText(flow.text, flow.order.filter((name) => name !== entry.name)) })
-    }
+  const flow = session.flowOrder(entry.flow)
+  const names = deleted.map((item) => item.name)
+  const pinned = pinsOfNames(flow.pinned, names)
+  const hasPins = Object.keys(pinned).length > 0
+  if (isBase(entry) && flow.order?.includes(entry.name)) flowOrder = flow.order
+  if (flowOrder !== null || hasPins) {
+    const step = flowStep(session.flowPath(entry.flow), flow.text, {
+      ...(flowOrder !== null && { order: flowOrder.filter((name) => name !== entry.name) }),
+      ...(hasPins && { pinned: renamedPins(flow.pinned, new Map(names.map((name) => [name, null]))) }),
+    })
+    writes.push(...step.writes)
+    removes.push(...step.removes)
   }
-  const manifest: TrashManifest = { screen, files, flowOrder, time: time.toISOString() }
+  const manifest: TrashManifest = { screen, files, flowOrder, ...(hasPins && { pinned }), time: time.toISOString() }
   const manifestPath = `${folder}/${manifestName}`
   session.read(manifestPath)
   writes.push({ path: manifestPath, text: `${JSON.stringify(manifest, null, 2)}\n` })
@@ -656,6 +812,7 @@ export function planDelete(reader: Reader, screen: string, time: Date, widths: W
     linkedBy,
     moves,
     writes,
+    removes,
   })
 }
 
@@ -672,7 +829,7 @@ function screenIdProblem(id: string): string | null {
 export function parseManifest(text: string): TrashManifest {
   const data = JSON.parse(text) as Record<string, unknown>
   if (typeof data !== 'object' || data === null) throw new Error('the manifest is not an object')
-  const { screen, files, flowOrder, time } = data
+  const { screen, files, flowOrder, pinned, time } = data
   if (typeof screen !== 'string' || screen === '') throw new Error('the manifest has no `screen`')
   if (!Array.isArray(files) || !files.every((file) => typeof file === 'string' && isInnerPath(file))) {
     throw new Error('`files` of the manifest must be a list of paths in the project')
@@ -681,7 +838,9 @@ export function parseManifest(text: string): TrashManifest {
     throw new Error('`flowOrder` of the manifest must be a list of names or null')
   }
   if (typeof time !== 'string') throw new Error('the manifest has no `time`')
-  return { screen, files, flowOrder, time }
+  const pins = parsePins(pinned)
+  if (typeof pins === 'string') throw new Error(pins)
+  return { screen, files, flowOrder, ...(Object.keys(pins).length > 0 && { pinned: pins }), time }
 }
 
 // The `order` with `name` back at its place of `before`: before the first
@@ -696,9 +855,10 @@ function restoredOrder(order: readonly string[], before: readonly string[], name
 // Restore a deleted screen from its trash folder (`name` is the folder name
 // in `.canvas/trash/`): each file goes back to its path, and the name goes
 // back into the `flow.json` of its flow when that file exists. A file that
-// exists again at its path is a refusal.
-export function planRestore(reader: Reader, name: string, widths: Widths = config.widths): Plan {
-  const session = new Session(reader, widths)
+// exists again at its path is a refusal, and so is a `flow.json` that is not
+// valid when the order or the pins of the screen must go into it.
+export function planRestore(reader: Reader, name: string, settings: Settings): Plan {
+  const session = new Session(reader, settings)
   if (name === '.' || name.includes('/') || name.includes('\\') || !isInnerPath(name)) {
     return session.refuse('restore', name, `'${name}' is not a folder of the trash`)
   }
@@ -718,11 +878,11 @@ export function planRestore(reader: Reader, name: string, widths: Widths = confi
   // delete takes a screen whose name the rename would refuse, `step.2`).
   const idProblem = screenIdProblem(manifest.screen)
   if (idProblem !== null) return session.refuse('restore', name, `${manifestPath} is not valid: ${idProblem}`)
-  const work = folderPrefix(config.work)
+  const work = folderPrefix(workFolder)
   // A name with no stem (`.tsx`) is not the file of a screen.
   const named = (path: string, extension: string) => path.endsWith(extension) && !path.endsWith(`/${extension}`)
   const allowed = (path: string) =>
-    (path.startsWith(folderPrefix(config.screens)) && named(path, screenExtension)) ||
+    (path.startsWith(session.prefix) && named(path, screenExtension)) ||
     ((path.startsWith(`${work}requests/`) || path.startsWith(`${work}issues/`)) && named(path, '.json'))
   // A path with `/` between its parts, no `\`, and no empty or `.` part,
   // thus the id of a restored screen is its path.
@@ -733,10 +893,9 @@ export function planRestore(reader: Reader, name: string, widths: Widths = confi
   const folded = manifest.files.map((path) => path.toLowerCase())
   const twice = manifest.files.find((path, at) => folded.indexOf(path.toLowerCase()) !== at)
   if (twice !== undefined) return session.refuse('restore', name, `${manifestPath} is not valid: it names ${twice} twice`)
-  const prefix = folderPrefix(config.screens)
   const restored = manifest.files
-    .filter((path) => path.startsWith(prefix) && path.endsWith(screenExtension))
-    .map((path) => path.slice(prefix.length, -screenExtension.length))
+    .filter((path) => path.startsWith(session.prefix) && path.endsWith(screenExtension))
+    .map((path) => path.slice(session.prefix.length, -screenExtension.length))
   // A flow, a folder or an id that differs only in its case from one that
   // exists, as for a rename; the same id is the file that exists, below.
   const refusals = renameClashes(
@@ -753,12 +912,17 @@ export function planRestore(reader: Reader, name: string, widths: Widths = confi
 
   const writes: Plan['writes'] = []
   const flow = session.flowOrder(flowOfId(manifest.screen))
-  if (manifest.flowOrder !== null && flow.order !== null) {
-    const order = restoredOrder(flow.order, manifest.flowOrder, nameOfId(manifest.screen))
-    if (order.length !== flow.order.length) {
-      writes.push({ path: flowPath(flowOfId(manifest.screen)), text: flowText(flow.text, order) })
-    }
+  const flowPath = session.flowPath(flowOfId(manifest.screen))
+  // The manifest goes out with the restore, and its order and pins with it.
+  if (flow.error !== undefined && (manifest.flowOrder !== null || manifest.pinned)) {
+    return session.refuse('restore', manifest.screen, `${flowPath} is not valid: ${flow.error}`)
   }
+  const order = manifest.flowOrder === null || flow.order === null ? null : restoredOrder(flow.order, manifest.flowOrder, nameOfId(manifest.screen))
+  const change = {
+    ...(order !== null && order.length !== flow.order!.length && { order }),
+    ...(manifest.pinned && { pinned: { ...manifest.pinned, ...flow.pinned } }),
+  }
+  if (Object.keys(change).length > 0) writes.push(...flowStep(flowPath, flow.text, change).writes)
   return session.plan('restore', manifest.screen, {
     screens: [manifest.screen, ...restored.filter((id) => id !== manifest.screen)].map((id) => ({ from: null, to: id })),
     moves,
@@ -817,7 +981,7 @@ let tempCount = 0
 // A path in the folder of the temporary files of the work folder.
 function tempPath(root: string): string {
   tempCount += 1
-  const folder = join(root, config.work, tempName)
+  const folder = join(root, workFolder, tempName)
   mkdirSync(folder, { recursive: true })
   return join(folder, `${process.pid}-${Date.now()}-${tempCount}`)
 }
@@ -939,7 +1103,7 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
   }
 
   const kept = new Set(
-    ['.', config.screens, config.work, ...['requests', 'issues', trashName].map((name) => `${folderPrefix(config.work)}${name}`)].map(
+    ['.', ...plan.kept, workFolder, ...['requests', 'issues', trashName].map((name) => `${folderPrefix(workFolder)}${name}`)].map(
       (folder) => folder.replace(/\/+$/, ''),
     ),
   )

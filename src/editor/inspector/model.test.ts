@@ -173,7 +173,7 @@ function valueLabels(model: InspectorModel, title: string) {
 }
 
 describe('inspectorModel', () => {
-  // The level `connected` of a library (`levelOf` in `tools/pack.ts`): the
+  // The level `connected` of a library (`levelOf` in `tools/library-info.ts`): the
   // token file has no token. No value has a token control or counts as a
   // deviation; the inspector shows a note in place of the count.
   test('with no tokens, no row misses a token, and the Issues list has no no-token issue', () => {

@@ -1,6 +1,6 @@
 ---
 name: canvas-screen-design
-description: What to put on a screen and what to leave out, when you create or change a screen in `screens/`. Read this skill each time you write a new screen or a flow of screens, add an element, a field, a step, a list, a button, a message or a state to a screen, or when the user asks to make a screen simpler or more convenient. It gives the design decisions (the task, the steps, the fields, the messages, the placement) and holds for each design system; the library skill and `guide/screen-files.md` give the components and how to write them in code.
+description: What to put on a screen and what to leave out, when you create or change a screen of the prototype. Read this skill each time you write a new screen or a flow of screens, add an element, a field, a step, a list, a button, a message or a state to a screen, or when the user asks to make a screen simpler or more convenient. It gives the design decisions (the task, the steps, the fields, the messages, the placement) and holds for each design system; the library skill and `guide/screen-files.md` give the components and how to write them in code.
 ---
 
 # canvas-screen-design

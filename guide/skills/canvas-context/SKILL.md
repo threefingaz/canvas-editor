@@ -5,7 +5,7 @@ description: Write and update the context of the project, the file `context.md`,
 
 # The context of the project
 
-Read the two references before each job here: [The context](../../context.md) has the file, its sections and its border with a story; [Input material](../../sources.md) has the rules of a material and the five kinds of evidence. The input material is in `sources/` and the context is `context.md`, the two at the root of the host; in a project of its own (no host), in the folder of `AGENTS.md`. A Markdown link is relative to this file.
+Read the two references before each job here: [The context](../../context.md) has the file, its sections and its border with a story; [Input material](../../sources.md) has the rules of a material and the five kinds of evidence. The input material is in `sources/` and the context is `context.md`, the two at the root of the app (the folder of its `vite.config.ts`). A Markdown link is relative to this file.
 
 | The situation | The job | What it writes |
 |---|---|---|

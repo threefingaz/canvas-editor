@@ -9,8 +9,8 @@ A flow is the chain of screens and states that takes a person from the start of 
 - **A screen that exists only because the program could not decide is a defect.** "Choose the payment method" when one saved card exists; "New or existing customer?" when the account shows it. Take the default and leave a small way to change it.
 - **No step that only confirms.** A review step is permitted only when it shows something new that the person must check; see "Undo and the check of the target" in [Actions](./actions.md).
 - **A flow that the person repeats is linear**: the same steps in the same sequence, with no branch that changes the meaning of a press.
-- **Make the states that the walk finds** (on a picture, each as its own screen file; see section 5 of `SKILL.md`): after an error, after a change of an earlier choice, the result. Draw the state during a wait when the wait is longer than about two seconds, and for each payment, order and booking; else name it in the report. Draw the empty state when the person of the task can meet it; else name it.
-- **List the states that the screen can have** before you draw: the first view, the wait, each error that the system can know, the result, the empty list, a change of an earlier choice. Draw the states that the rules above ask for. A drawn state is a screen file of its own that says which screen it is a state of, as [Screen files](../../../screen-files.md) says. The report names each state that the screen has in use and that you did not draw.
+- **Make the states that the walk finds** (each as a value of a control; see section 5 of `SKILL.md`): after an error, after a change of an earlier choice, the result. Make the state during a wait when the wait is longer than about two seconds, and for each payment, order and booking; else name it in the report. Make the empty state when the person of the task can meet it; else name it.
+- **List the states that the screen can have** before you write: the first view, the wait, each error that the system can know, the result, the empty list, a change of an earlier choice. Build the states that the rules above ask for. A state is a value of a control of the screen, with its sample data, as [Screen files](../../../screen-files.md) says. The report names each state that the screen has in use and that you did not build.
 
 ## Each screen makes sense alone
 
@@ -26,15 +26,15 @@ A person does not go through the flow in one sitting. A call comes, they leave, 
 - **The last step of an order** shows what is ordered, not only the address and the card.
 - **A step of a wizard** says where the person is and what this step decides. When to show the steps is in [Navigation](./navigation.md).
 - **A demo or an example says so on each of its screens** when a mix-up with the real thing has a cost.
-- **A screen that is reached from two places** shows what is true for the two (the subject, the amount). What happened before goes into it only if the content of the screen differs; then draw the two as two screen files.
-- **A branch repeats no states.** If a second path (a different card) ends in the same wait, result and failure as the first, draw them one time and name the rest in the report.
+- **A screen that is reached from two places** shows what is true for the two (the subject, the amount). What happened before goes into it only if the content of the screen differs; then the place that the person came from is a control, or the two are two screen files when little is left that they share.
+- **A branch repeats no states.** If a second path (a different card) ends in the same wait, result and failure as the first, build them one time and name the rest in the report.
 
 ## Answers stay visible
 
 - **An answer of the person does not go away.** It shows on the later screens as a chosen value, a line or a part of the query, and it can be changed there. A flow of questions where each answer vanishes gives no way back and no way to see the state.
 - **Do not ask twice, and do not make the person carry data** between screens in their head: a code, a number, a choice. The next screen has it.
 - **The path back is visible** on each screen after the first. A state of the same screen (during a wait, after an action, with an error) is not a new screen and needs no "Back". A screen that ends the flow (a result with "Done") has its own exit.
-- **On a picture, the next step is a link** (section 5 of `SKILL.md`). The control that leads to a drawn state links to the screen file of that state, and the path back links to the screen before it. A control whose target is not drawn has no link, and the report names it. Then walk the links as the person walks the task: each screen of the flow can be reached from the first one, and each screen after the first has its way back where the task has one.
+- **The next step works.** The control that leads to a different screen goes there, and the path back goes to the screen before it. A control whose target is not built does nothing, and the report names it. Then walk the screens as the person walks the task: each screen of the flow can be reached from the first one, and each screen after the first has its way back where the task has one.
 - **Two states of one screen keep their common parts at the same place and size**, thus the change between them can be a calm motion; see [Motion](./motion.md). If a state needs more room (a message, a progress line): keep a place of one line free from the start; for more than that, the parts above it and the main action stay, and only the parts below it move.
 - **Two answers to two independent actions can share one frame** when they sit at different places of the screen (one row is in the cart, a different row is removed). States of the same place get a frame each.
 - **A later choice never changes an earlier one in silence.** If the new doctor does not have the chosen time, do not replace the time: show the times of that doctor, or show that the chosen time is not available.
@@ -89,4 +89,4 @@ A design is closed when each action in each state has a result that follows from
 - The earlier answers, visible and editable.
 - "Accepted" and "done" as different states where an error costs.
 - A result in the words of the task, with the name of the thing and the next action.
-- The links between the drawn states, and the path back.
+- The way from each screen to the next, and the path back.

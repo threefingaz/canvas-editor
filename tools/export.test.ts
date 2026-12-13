@@ -2,45 +2,28 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { connectSentence } from '../src/frame/library-setup.ts'
 import {
   copyFiles,
   exportedFiles,
   exportReport,
-  lockProblem,
   parseFileList,
-  placeholders,
   targetProblem,
 } from './export.ts'
 
 describe('exportedFiles', () => {
-  test('leaves out the pack, the screens, the own components, the lock file and the plans', () => {
-    const tracked = [
+  test('leaves out the plans and the choice of the agents; the sample app and the lock file stay', () => {
+    const stay = [
       'AGENTS.md',
-      'package.json',
-      'package-lock.json',
-      'packs/.gitkeep',
-      'packs/demo/pack.json',
-      'packs/demo/library/provider.tsx',
-      'screens/.gitkeep',
-      'screens/onboarding/welcome.tsx',
-      'components/Ring.tsx',
-      'src/editor/ui/components/button.tsx',
-      'docs/plans/20261120-library-packs.md',
-      'docs/plans/completed/20261116-canvas-read-only-path.md',
       'docs/canvas-tool-plan.md',
+      'package-lock.json',
+      'package.json',
+      'sample/canvas/library/AGENTS.md',
+      'sample/src/screens/onboarding/welcome.tsx',
       'src/editor/main.tsx',
     ]
-    expect(exportedFiles(tracked)).toEqual([
-      'AGENTS.md',
-      'docs/canvas-tool-plan.md',
-      'package.json',
-      'packs/.gitkeep',
-      'screens/.gitkeep',
-      'src/editor/main.tsx',
-      // Only the components folder at the root is content of the project.
-      'src/editor/ui/components/button.tsx',
-    ])
+    const left = ['agents.json', 'docs/plans/20261120-library-packs.md', 'docs/plans/completed/20261116-canvas-read-only-path.md']
+    expect(exportedFiles([...left, ...stay])).toEqual(stay)
+    expect(exportedFiles([])).toEqual([])
   })
 
   test('leaves out the stories, the specifications, the archive and the skills of OpenSpec', () => {
@@ -83,29 +66,9 @@ describe('exportedFiles', () => {
     expect(exportedFiles([...left, ...stay])).toEqual(stay)
   })
 
-  test('keeps the two tracked placeholder files of the left-out folders', () => {
-    expect(placeholders).toEqual(['packs/.gitkeep', 'screens/.gitkeep'])
-    expect(exportedFiles(['screens/.gitkeep', 'README.md', 'packs/.gitkeep'])).toEqual([
-      'README.md',
-      'packs/.gitkeep',
-      'screens/.gitkeep',
-    ])
-    expect(exportedFiles([])).toEqual([])
-  })
-
-  test('a file with packs or screens in its name outside those folders stays', () => {
-    const tracked = [
-      'tools/pack.ts',
-      'tools/packs.ts',
-      'src/packs/a.ts',
-      'packs.md',
-      'my-packs/a.ts',
-      'tools/screens.ts',
-      'src/screens.d.ts',
-      'docs/plans.md',
-      'tools/package-lock.json',
-    ]
-    expect(exportedFiles(tracked)).toEqual([...tracked].sort())
+  test('a name that starts as one of them, or is in a different folder, stays', () => {
+    const tracked = ['docs/plans.md', 'sample/stories/a.md', 'stories.md', 'tools/agents.json']
+    expect(exportedFiles(tracked)).toEqual(tracked)
   })
 })
 
@@ -117,64 +80,17 @@ describe('parseFileList', () => {
 })
 
 describe('exportReport', () => {
-  test('names the folder, the steps and the sentence for the agent', () => {
-    const text = exportReport('/out/tool', 12, null, 0)
+  test('names the folder, the sample app and the commands for an app', () => {
+    const text = exportReport('/out/tool', 12, 0)
     expect(text).toContain('/out/tool: 12 files')
-    expect(text).toContain('A new package-lock.json is written.')
-    expect(text).toContain('npm install')
-    expect(text).toContain('npm run dev')
-    expect(text).toContain(connectSentence)
+    expect(text.indexOf('npm run dev')).toBeGreaterThan(text.indexOf('npm install'))
+    expect(text).toContain('npx canvas init')
     expect(text).not.toContain('not committed')
   })
 
-  test('names the command that connects a library before the dev server', () => {
-    const text = exportReport('/out/tool', 12, null, 0)
-    const init = text.indexOf('npm run init -- --library <package>@<range>')
-    expect(init).toBeGreaterThan(text.indexOf('npm install'))
-    expect(init).toBeLessThan(text.indexOf('npm run dev'))
-    expect(text).toContain('npm run status')
-  })
-
-  test('names the three things to do next, in their sequence', () => {
-    const text = exportReport('/out/tool', 12, null, 0)
-    const connect = text.indexOf('1. Connect a library')
-    const screen = text.indexOf('2. Create a screen')
-    const site = text.indexOf('3. Build the site')
-    expect(connect).toBeGreaterThan(-1)
-    expect(screen).toBeGreaterThan(connect)
-    expect(site).toBeGreaterThan(screen)
-    expect(text.indexOf(connectSentence)).toBeGreaterThan(connect)
-    expect(text.indexOf(connectSentence)).toBeLessThan(screen)
-    expect(text).toContain('the skill canvas-screen, which AGENTS.md names')
-    expect(text).toContain('npm run build writes it into dist/, and npm run preview serves it.')
-  })
-
-  test('says why no lock file is written', () => {
-    expect(exportReport('/out/tool', 12, 'npm could not start (spawn npm ENOENT)', 0)).toContain(
-      'No package-lock.json is written: npm could not start (spawn npm ENOENT). `npm install` in that folder writes it.',
-    )
-  })
-
   test('counts the exported files with changes that are not committed', () => {
-    expect(exportReport('/out/tool', 12, null, 1)).toContain('1 exported file has changes that are not committed')
-    expect(exportReport('/out/tool', 12, null, 3)).toContain('3 exported files have changes that are not committed')
-  })
-})
-
-describe('lockProblem', () => {
-  test('no problem for the exit code 0', () => {
-    expect(lockProblem({ status: 0, signal: null })).toBeNull()
-  })
-
-  test('names the error of a run that could not start', () => {
-    expect(lockProblem({ status: null, signal: null, error: new Error('spawn npm ENOENT') })).toBe(
-      'npm could not start (spawn npm ENOENT)',
-    )
-  })
-
-  test('names the exit code or the signal of a failed run', () => {
-    expect(lockProblem({ status: 1, signal: null })).toContain('ended with the exit code 1')
-    expect(lockProblem({ status: null, signal: 'SIGTERM' })).toContain('ended with the signal SIGTERM')
+    expect(exportReport('/out/tool', 12, 1)).toContain('1 exported file has changes that are not committed')
+    expect(exportReport('/out/tool', 12, 3)).toContain('3 exported files have changes that are not committed')
   })
 })
 
@@ -189,11 +105,8 @@ describe('the copy', () => {
     target = join(folder, 'target')
     const files: Record<string, string> = {
       'package.json': '{}',
-      'packs/.gitkeep': '',
-      'screens/.gitkeep': '',
       'src/editor/main.tsx': 'main',
-      'packs/demo/pack.json': '{"name":"demo"}',
-      'screens/a/b.tsx': 'screen',
+      'stories/a.md': 'story',
     }
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(source, file)), { recursive: true })
@@ -205,23 +118,17 @@ describe('the copy', () => {
     rmSync(folder, { recursive: true, force: true })
   })
 
-  test('copies the exported files with their folders and the placeholders', () => {
+  test('copies the exported files with their folders', () => {
     const files = exportedFiles([
       'package.json',
-      'packs/.gitkeep',
-      'packs/demo/pack.json',
-      'screens/.gitkeep',
-      'screens/a/b.tsx',
       'src/editor/main.tsx',
+      'stories/a.md',
     ])
     expect(targetProblem(target, source)).toBeNull()
     copyFiles(source, target, files)
     expect(readFileSync(join(target, 'package.json'), 'utf8')).toBe('{}')
     expect(readFileSync(join(target, 'src/editor/main.tsx'), 'utf8')).toBe('main')
-    expect(readFileSync(join(target, 'packs/.gitkeep'), 'utf8')).toBe('')
-    expect(readFileSync(join(target, 'screens/.gitkeep'), 'utf8')).toBe('')
-    expect(existsSync(join(target, 'packs/demo'))).toBe(false)
-    expect(existsSync(join(target, 'screens/a'))).toBe(false)
+    expect(existsSync(join(target, 'stories'))).toBe(false)
   })
 
   test('an empty folder can take the export', () => {

@@ -1,5 +1,5 @@
 import { ClipboardTextIcon } from '@phosphor-icons/react'
-import { connectSentence, tokensSentence } from '../../frame/library-setup.ts'
+import { connectSentence, tokensSentence } from '../../library-setup.ts'
 import { sentenceCopyLabels, useCopy } from '../copy.ts'
 import { Button, PanelSurface, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
 
@@ -7,10 +7,10 @@ import { Button, PanelSurface, Tooltip, TooltipContent, TooltipTrigger } from '.
 // with a button that copies the sentence for the agent, as the button of the
 // requests does:
 //
-// - `NoLibrary`: no library pack is connected (`library` of
-//   `virtual:canvas-screens` is null).
+// - `NoLibrary`: the plugin has no option `library` (`library` of
+//   `virtual:canvas-screens` is null). The app renders all the same.
 // - `NoTokens`: the library is connected and its tokens are not set up (the
-//   level `connected`, `levelOf` in `tools/pack.ts`). The screens render, and
+//   level `connected`). The screens render, and
 //   the work goes on meanwhile. It is in the column of the messages at the
 //   top of the canvas, with the error of the token file and the notice.
 
@@ -61,7 +61,7 @@ export function NoLibrary() {
       title="No library is connected."
       sentence={connectSentence}
       mark="no-library"
-      place="absolute top-4 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2"
+      place="pointer-events-auto max-w-xl"
     />
   )
 }

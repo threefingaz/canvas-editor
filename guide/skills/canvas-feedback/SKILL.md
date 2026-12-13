@@ -9,7 +9,7 @@ A discussion gives many remarks of different kinds, and only a part of them is a
 
 **Write no file before the decision of the user:** no screen, no story, no specification, no context, and no file with the table. An order such as "apply the feedback from this talk" starts this job; it does not accept a table that the user has not seen.
 
-A path in this skill is relative to the folder of the project (the folder of `AGENTS.md`); `sources/`, `context.md` and `openspec/` are at the root of the host. A Markdown link is relative to this file.
+A path in this skill is relative to the root of the app (the folder of its `vite.config.ts`). A Markdown link is relative to this file.
 
 ## What to read
 

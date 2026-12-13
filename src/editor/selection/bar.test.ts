@@ -69,32 +69,32 @@ describe('inOwnComponent', () => {
 
 describe('barActions', () => {
   test('an element inside an own component has no "Ask for options"', () => {
-    expect(barActions({ option: false, block: null, site: true, inComponent: true }).actions).toEqual(['comment', 'remove'])
+    expect(barActions({ options: true, block: null, site: true, inComponent: true }).actions).toEqual(['comment', 'remove'])
   })
 
   test('an element of a base screen has the three actions, each on', () => {
-    expect(barActions({ option: false, block: null, site: true, inComponent: false })).toEqual({ actions: ['comment', 'options', 'remove'], off: null })
+    expect(barActions({ options: true, block: null, site: true, inComponent: false })).toEqual({ actions: ['comment', 'options', 'remove'], off: null })
   })
 
-  test('an option has no "Ask for options"', () => {
-    expect(barActions({ option: true, block: null, site: true, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: null })
+  test('a screen that can have no options has no "Ask for options"', () => {
+    expect(barActions({ options: false, block: null, site: true, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: null })
   })
 
   test('an open keep turns each action off with its reason', () => {
     const block = 'The screen has an open request to keep an option. Apply or discard it first.'
-    expect(barActions({ option: false, block, site: true, inComponent: false })).toEqual({ actions: ['comment', 'options', 'remove'], off: block })
+    expect(barActions({ options: true, block, site: true, inComponent: false })).toEqual({ actions: ['comment', 'options', 'remove'], off: block })
   })
 
   test('an option with an open keep has no "Ask for options", and its other actions are off with the reason', () => {
-    expect(barActions({ option: true, block: 'blocked', site: true, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: 'blocked' })
+    expect(barActions({ options: false, block: 'blocked', site: true, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: 'blocked' })
   })
 
   test('an element with no site takes no edit', () => {
-    expect(barActions({ option: false, block: null, site: false, inComponent: false }).off).toBe(noSite)
+    expect(barActions({ options: true, block: null, site: false, inComponent: false }).off).toBe(noSite)
   })
 
   test('no site wins over a block, and an option with no site still has no options', () => {
-    expect(barActions({ option: true, block: 'blocked', site: false, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: noSite })
+    expect(barActions({ options: false, block: 'blocked', site: false, inComponent: false })).toEqual({ actions: ['comment', 'remove'], off: noSite })
   })
 })
 
@@ -104,16 +104,16 @@ describe('groupOff', () => {
   })
 
   test('a group that takes each edit has each action on', () => {
-    expect(groupOff({ block: null, option: false, inComponent: false })).toEqual({ comment: null, options: null, remove: null })
+    expect(groupOff({ block: null, option: false, route: false, inComponent: false })).toEqual({ comment: null, options: null, remove: null })
   })
 
   test('a blocked group has each action off with the reason of the block', () => {
     const block = 'Welcome: The screen has an open request to keep an option.'
-    expect(groupOff({ block, option: false, inComponent: false })).toEqual({ comment: block, options: block, remove: block })
+    expect(groupOff({ block, option: false, route: false, inComponent: false })).toEqual({ comment: block, options: block, remove: block })
   })
 
   test('an element of an option screen turns only the options off', () => {
-    expect(groupOff({ block: null, option: true, inComponent: false })).toEqual({
+    expect(groupOff({ block: null, option: true, route: false, inComponent: false })).toEqual({
       comment: null,
       options: noGroupOptions.option,
       remove: null,
@@ -121,19 +121,27 @@ describe('groupOff', () => {
   })
 
   test('an element inside an own component turns only the options off', () => {
-    expect(groupOff({ block: null, option: false, inComponent: true })).toEqual({
+    expect(groupOff({ block: null, option: false, route: false, inComponent: true })).toEqual({
       comment: null,
       options: noGroupOptions.inComponent,
       remove: null,
     })
   })
 
+  test('a screen of an app with its own router turns only the options off, with a reason of its own', () => {
+    expect(groupOff({ block: null, option: false, route: true, inComponent: true })).toEqual({
+      comment: null,
+      options: noGroupOptions.route,
+      remove: null,
+    })
+  })
+
   test('an option screen is named before an own component', () => {
-    expect(groupOff({ block: null, option: true, inComponent: true }).options).toBe(noGroupOptions.option)
+    expect(groupOff({ block: null, option: true, route: false, inComponent: true }).options).toBe(noGroupOptions.option)
   })
 
   test('the block is the reason of the options too, before the reason of their own', () => {
-    expect(groupOff({ block: 'blocked', option: true, inComponent: true }).options).toBe('blocked')
+    expect(groupOff({ block: 'blocked', option: true, route: false, inComponent: true }).options).toBe('blocked')
   })
 })
 

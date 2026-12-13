@@ -5,10 +5,9 @@ import { Refusals } from './RenameDialog.tsx'
 import { deleteSummary, type ActionScreen } from './screen-actions.ts'
 
 // The dialog of "Delete…": what goes into the trash with the screen (its
-// states, and the options of the screen and of its states, each with its open
-// changes), and the screens that link to one of them. Their links stay in the
-// code and show as broken links; the agent decides what each control does
-// now. "Restore" in the Project tab puts the files back.
+// options, each with its open changes), and the screens that link to one of
+// them. Their links stay in the code and show as broken links; the agent
+// decides what each control does now. "Restore" in the Project tab puts the files back.
 
 type DeleteDialogProps = {
   screen: ActionScreen

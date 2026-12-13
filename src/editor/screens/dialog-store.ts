@@ -10,6 +10,9 @@ export type DialogKind = 'rename' | 'flow' | 'title' | 'delete'
 
 export type ScreenDialog =
   | { kind: DialogKind; screen: string }
+  // A new frame on the canvas: it starts at the combination and the width of
+  // the frame `frame` (its id).
+  | { kind: 'pin'; screen: string; frame: string }
   | { kind: 'refused'; screen: string; reasons: string[] }
   | null
 

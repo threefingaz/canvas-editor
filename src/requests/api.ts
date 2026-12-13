@@ -34,6 +34,11 @@ export function hashOfHeader(header: string | null | undefined): string | null {
 // added or is removed, with `{ id }`: the screen id.
 export const requestChangedEvent = 'canvas:request-changed'
 
+// The event of the dev server to the editor when a file of the app changes,
+// with `{ ids, file }`: the screens whose frames load again, or null for each one,
+// and the path of the file from the root of the app.
+export const framesChangedEvent = 'canvas:frames-changed'
+
 // `GET` on this address gives the way of "Send to the agent" (an
 // `AgentWayAnswer`). `POST` starts the command that opens the chat of the
 // agent with the fixed sentence (`tools/agent-plugin.ts`). The call carries
@@ -65,13 +70,15 @@ export const trashAddress = `${apiPrefix}trash`
 // One screen action. `screen` is the id of a screen of the list; a restore
 // names the folder of the trash (`TrashItem.folder`) in place of a screen.
 // `to` of a move in the row is the position from 0 among the base screens of
-// the row; `flow` of a rename is '' for the screens folder itself.
+// the row; `flow` of a rename is '' for the screens folder itself. `state` and
+// `width` of a pin are the combination and the width of a frame.
 export type ScreenAction =
   | { action: 'reorder'; screen: string; to: number }
   | { action: 'title'; screen: string; title: string }
   | { action: 'rename'; screen: string; flow: string; name: string }
   | { action: 'delete'; screen: string }
   | { action: 'restore'; folder: string }
+  | { action: 'pin' | 'unpin'; screen: string; state: Readonly<Record<string, string>>; width: number }
 
 // A change of the id of a screen: `from` null for a restored screen, `to` null
 // for a deleted one.

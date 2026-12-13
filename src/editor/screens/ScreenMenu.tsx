@@ -16,16 +16,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui'
+import { frameEntryOf, type FrameEntry } from '../canvas/frame-controls.ts'
 import { DeleteDialog } from './DeleteDialog.tsx'
 import { screenDialog, useScreenDialog, type OnApplied } from './dialog-store.ts'
 import { Refusals, RenameDialog } from './RenameDialog.tsx'
 import { runScreenAction } from './run.ts'
-import { menuItems, moveAction, type MenuAction } from './screen-actions.ts'
+import { PinDialog } from './PinDialog.tsx'
+import { frameItems, menuItems, moveAction, type FrameAction, type MenuAction } from './screen-actions.ts'
 
 // The menu of the screen actions at the end of the title row of a frame:
-// "Rename…", "Change the title…", "Move to flow…", "Move left", "Move right"
-// and "Delete…" (`menuItems`; a state and an option have no move in the
-// row). An item that is off says why in its title. A move in the row runs at
+// the frames of the screen (`frameItems`: "Add a frame…", "Keep this frame" for
+// a frame that is there only for now, and "Remove this frame" for a pinned
+// one), then "Rename…", "Change the title…", "Move to flow…", "Move left",
+// "Move right" and "Delete…" (`menuItems`; an option has no move in the row). An item that is off says why in its title. A move in the row runs at
 // once; each other item opens its dialog (`screenDialog`), which the editor
 // renders once, outside the canvas (`ScreenDialogs`). The frame has no menu
 // with the Preview switch on.
@@ -50,7 +53,8 @@ async function applyAction(action: ScreenAction, onApplied: OnApplied | null): P
 // list before the first one, thus it waits for the end of the first.
 let moving = false
 
-export function ScreenMenu({ screenId }: { screenId: string }) {
+export function ScreenMenu({ frame }: { frame: FrameEntry }) {
+  const { screenId } = frame
   const choose = (action: MenuAction) => {
     if (action === 'left' || action === 'right') {
       if (moving) return
@@ -69,6 +73,18 @@ export function ScreenMenu({ screenId }: { screenId: string }) {
     }
     screenDialog.open({ kind: action, screen: screenId })
   }
+  const chooseFrame = (action: FrameAction) => {
+    if (action === 'add-frame') {
+      screenDialog.open({ kind: 'pin', screen: screenId, frame: frame.id })
+      return
+    }
+    const pin = { state: frame.state, width: frame.width }
+    // The pin as the file has it: the frame can show less of it.
+    const call = action === 'keep-frame' ? { action: 'pin' as const, ...pin } : { action: 'unpin' as const, ...(frame.pin ?? pin) }
+    void applyAction({ ...call, screen: screenId }, null).then((reasons) => {
+      if (reasons.length > 0 && screenDialog.get() === null) screenDialog.open({ kind: 'refused', screen: screenId, reasons })
+    })
+  }
   const items = menuItems(screens, screenId)
   return (
     <DropdownMenu>
@@ -76,11 +92,17 @@ export function ScreenMenu({ screenId }: { screenId: string }) {
         className="flex shrink-0 cursor-pointer items-center border-0 bg-transparent p-0 text-inherit hover:text-[color:var(--foreground)]"
         title="Screen actions"
         aria-label="Screen actions"
-        data-frame-menu={screenId}
+        data-frame-menu={frame.id}
       >
         <DotsThreeIcon className="size-3.5" weight="bold" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto" data-screen-menu={screenId}>
+        {frameItems(frame).map((item) => (
+          <DropdownMenuItem key={item.action} onClick={() => chooseFrame(item.action)} data-screen-menu-item={item.action}>
+            {item.label}
+          </DropdownMenuItem>
+        ))}
+        {frameItems(frame).length > 0 && <DropdownMenuSeparator />}
         {items.map((item) => [
           item.action === 'delete' && <DropdownMenuSeparator key="separator" />,
           <DropdownMenuItem
@@ -121,7 +143,7 @@ export function ScreenDialogs({ onApplied }: { onApplied: OnApplied }) {
       <Dialog open onOpenChange={(open) => !open && close()}>
         <DialogContent data-screen-dialog="refused">
           <DialogHeader>
-            <DialogTitle>The screen did not move</DialogTitle>
+            <DialogTitle>The canvas did not change</DialogTitle>
           </DialogHeader>
           <Refusals reasons={dialog.reasons} />
           <DialogFooter>
@@ -138,6 +160,10 @@ export function ScreenDialogs({ onApplied }: { onApplied: OnApplied }) {
   const run = (action: ScreenAction) => applyAction(action, onApplied)
   // The key starts a new dialog for each screen and kind.
   const key = `${dialog.kind} ${dialog.screen}`
+  if (dialog.kind === 'pin') {
+    const frame = frameEntryOf(screens, dialog.frame)
+    return frame ? <PinDialog key={key} frame={frame} run={run} onClose={close} /> : null
+  }
   if (dialog.kind === 'delete') return <DeleteDialog key={key} screen={screen} list={screens} run={run} onClose={close} />
   return <RenameDialog key={key} mode={dialog.kind} screen={screen} list={screens} run={run} onClose={close} />
 }

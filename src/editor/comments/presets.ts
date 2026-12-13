@@ -1,4 +1,4 @@
-import { relationOf } from '../../related/groups.ts'
+import { isBase } from '../../related/groups.ts'
 import type { Origin } from '../../requests/format.ts'
 
 // The quick requests: comments with a fixed text, which the user adds with
@@ -6,8 +6,8 @@ import type { Origin } from '../../requests/format.ts'
 // in the request file is a plain comment with `text`, thus the agent needs
 // no new rule. Each text is a whole task that an agent can do with only the
 // guide of the requests: it names the result, and where the guide has a form
-// for it (a state with `stateOf`, the address of a screen), it names that
-// form. The functions are pure; the bubble gives them the origin of the
+// for it (a state as a value of a control, the address of a screen), it names
+// that form. The functions are pure; the bubble gives them the origin of the
 // element, the screen and the list of screens.
 
 export type Preset = {
@@ -57,14 +57,14 @@ const betterPart: Preset = {
 
 const nextState: Preset = {
   key: 'next-state',
-  label: 'Draw the next state',
-  text: 'Draw the state of the screen after a person uses this control, as a new screen file with `stateOf`, and link this control to it.',
+  label: 'Add the next state',
+  text: 'Show the screen after a person uses this control: make the control work, and add the state as a value of a control of the prototype (`useControl`), with the sample data that it needs.',
 }
 
 const errorState: Preset = {
   key: 'error-state',
-  label: 'Draw its error state',
-  text: 'Draw the state of the screen where this element shows an error (a wrong or a missing value), as a new screen file with `stateOf`. The message is at the element and says the cause and the fix.',
+  label: 'Add its error state',
+  text: 'Add the state of the screen where this element shows an error (a wrong or a missing value), as a value of a control of the prototype (`useControl`). The message is at the element and says the cause and the fix.',
 }
 
 const choices: Preset = {
@@ -102,12 +102,13 @@ export function elementPresets(origin: Origin, option: boolean): Preset[] {
   ]
 }
 
-type LinkScreen = { id: string; title: string; optionOf?: string }
+type LinkScreen = { id: string; title: string; optionOf?: string; path?: string }
 
 // One request for each screen that a control can link to: each screen but the
 // current one and the options, because no screen links to an option. The
 // label is the title of the screen, with its id when a second screen of the
-// list has the same title.
+// list has the same title. A screen of an app with its own router (`path`) has
+// no `#/<id>`: the control goes to its address, in the way of that router.
 export function linkPresets(screens: readonly LinkScreen[], currentId: string): Preset[] {
   const targets = screens.filter((screen) => screen.id !== currentId && screen.optionOf === undefined)
   return targets.map((screen) => {
@@ -115,7 +116,10 @@ export function linkPresets(screens: readonly LinkScreen[], currentId: string): 
     return {
       key: `link:${screen.id}`,
       label: twice ? `${screen.title} (${screen.id})` : screen.title,
-      text: `Link this control to the screen \`${screen.id}\`: \`href="#/${screen.id}"\`.`,
+      text:
+        screen.path === undefined
+          ? `Link this control to the screen \`${screen.id}\`: \`href="#/${screen.id}"\`.`
+          : `Link this control to the screen \`${screen.id}\`, the address \`${screen.path}\` of the app, as the app links its other pages.`,
     }
   })
 }
@@ -132,52 +136,47 @@ const stateKinds = [
 // A width of this size or less is a phone.
 const mobileWidth = 480
 
-type PresetScreen = { id: string; width: number; stateOf?: string; optionOf?: string }
+type PresetScreen = { id: string; width: number; optionOf?: string; path?: string }
 
-// The quick requests of the whole screen. Only a base screen has states and
-// a second file for a different width; `hasStates` says that the list has a
-// state of this screen. `widths` are the widths of the config.
-export function screenPresets(screen: PresetScreen, widths: readonly number[], hasStates: boolean): Preset[] {
-  const base = relationOf(screen) === 'base'
+// The quick requests of the whole screen. Only a base screen gets new states
+// and work on a different width. `widths` are the widths of the options. A
+// screen of an app with its own router (`path`) has no screen file: a new
+// screen is a route, and `canvas check` does not read it.
+export function screenPresets(screen: PresetScreen, widths: readonly number[]): Preset[] {
+  const base = isBase(screen)
+  const routed = screen.path !== undefined
   const others = [...new Set(widths)].filter((width) => width !== screen.width)
   return [
     ...(base
       ? [
           {
             key: 'missing-states',
-            label: 'Draw the missing states',
-            text: 'Draw the states that this screen can have and that no screen file shows yet (after an error, during a wait, with nothing to show, after an action), each as a screen file with `stateOf`, and link each control that leads to one. Name each state that you do not draw.',
+            label: 'Add the missing states',
+            text: 'Add the states that this screen can have and that no control shows yet (after an error, during a wait, with nothing to show, after an action), each as a value of a control of the prototype (`useControl`), with the sample data that it needs. Name each state that you do not add.',
           },
           ...stateKinds.map(({ key, label, what }) => ({
             key: `state-${key}`,
             label,
-            text: `Draw the state of this screen ${what}, as a new screen file with \`stateOf\`, and link the control that leads to it. If a screen file already shows this state, change that file.`,
+            text: `Add the state of this screen ${what}, as a value of a control of the prototype (\`useControl\`), with the sample data that it needs. If a control already shows this state, change that state.`,
           })),
           {
             key: 'next-screen',
             label: 'Draw the next screen',
-            text: 'Draw the screen that a person reaches after this one, as a new screen file in the same flow, and link the control that leads to it.',
+            text: routed
+              ? 'Draw the screen that a person reaches after this one, as a new route of the app, and link the control that leads to it. Name in your reply the entry (`{ id, title, path }`) that the option `screens` of the plugin needs for it.'
+              : 'Draw the screen that a person reaches after this one, as a new screen file in the same flow, and link the control that leads to it.',
           },
           ...others.map((width) => ({
             key: `width-${width}`,
-            label: width <= mobileWidth ? `Mobile width (${width} px)` : `Draw at ${width} px`,
-            text: `Draw this screen for the width ${width} px as a new screen file in the same flow.`,
+            label: width <= mobileWidth ? `Mobile width (${width} px)` : `Fit to ${width} px`,
+            text: `Make this screen work at the width ${width} px too, ${routed ? 'at the same address' : 'in the same file'}.`,
           })),
-        ]
-      : []),
-    ...(base && hasStates
-      ? [
-          {
-            key: 'update-states',
-            label: 'Update the states',
-            text: 'Bring the states of this screen up to date with it: each state shows the same screen with its one difference.',
-          },
         ]
       : []),
     {
       key: 'fix-deviations',
       label: 'Fix the deviations',
-      text: `Fix the deviations of this screen from the design system: run \`canvas check -- ${screen.id}\` as AGENTS.md says, read the issues file of the screen, link each value to a token, and rebuild each element that is not from the library with parts of the library. Do not change what an edit or a comment of the user asked for. Name what cannot be fixed.`,
+      text: `Fix the deviations of this screen from the design system: ${routed ? '' : `run \`canvas check -- ${screen.id}\` as AGENTS.md says, `}read the issues file of the screen, link each value to a token, and rebuild each element that is not from the library with parts of the library. Do not change what an edit or a comment of the user asked for. Name what cannot be fixed.`,
     },
     {
       key: 'design-check',

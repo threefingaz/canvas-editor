@@ -1,8 +1,9 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, posix } from 'node:path'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, test } from 'vitest'
-import { tokensSentence } from '../src/frame/library-setup.ts'
+import { connectSentence, tokensSentence } from '../src/library-setup.ts'
 import { formatTokens, type Token } from '../src/tokens/format.ts'
 import { writeDevRecord } from './dev-record.ts'
 import { diskOf, type Disk } from './disk.ts'
@@ -23,15 +24,20 @@ function write(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
-// A host with a library, set up by `canvas init`.
-function initHost(): { host: string; project: string } {
-  const host = slashes(mkdtempSync(join(tmpdir(), 'canvas-status-')))
-  folders.push(host)
-  write(join(host, 'package.json'), JSON.stringify({ name: 'host', dependencies: { '@acme/ui': '1', react: '19' } }))
-  write(join(host, 'node_modules/@acme/ui/package.json'), JSON.stringify({ name: '@acme/ui', peerDependencies: { react: '*' } }))
-  const project = posix.join(host, 'canvas')
-  applyInit(initPlan({ disk: diskOf(), tool: toolRoot, host, project, library: null }))
-  return { host, project }
+// An app with the plugin and a library. The config names the plugin by the path
+// of its module: the folder has no installed tool.
+function initApp(options = "library: '@acme/ui'"): string {
+  const app = slashes(mkdtempSync(join(tmpdir(), 'canvas-status-')))
+  folders.push(app)
+  write(join(app, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@acme/ui': '1', react: '19' } }))
+  write(join(app, 'node_modules/@acme/ui/package.json'), JSON.stringify({ name: '@acme/ui', peerDependencies: { react: '*' } }))
+  writeConfig(app, options)
+  applyInit(initPlan({ disk: diskOf(), tool: toolRoot, project: app, library: null, app: { kind: 'no-plugin' } }))
+  return app
+}
+
+function writeConfig(app: string, options: string): void {
+  write(join(app, 'vite.config.js'), `import canvas from '${pathToFileURL(join(toolRoot, 'vite-plugin.js')).href}'\nexport default { plugins: [canvas({ ${options} })] }\n`)
 }
 
 const screen = (title: string) => `import { Button } from '@acme/ui'
@@ -84,11 +90,6 @@ describe('sourcesState', () => {
 
   test('a file in place of the folder, and an error of a read', () => {
     expect(sourcesState(plainDisk({ '/h/sources': 'text' }), '/h')).toEqual({ kind: 'error', message: '/h/sources is not a folder' })
-    // A folder with the project in it is of the application.
-    const app = plainDisk({ '/h/sources/app/canvas/canvas.config.ts': '', '/h/sources/app/main.ts': '' })
-    expect(sourcesState(app, '/h', '/h/sources/app/canvas')).toEqual({ kind: 'ok', files: 0 })
-    expect(sourcesState(app, '/h', '/h/sources')).toEqual({ kind: 'ok', files: 0 })
-    expect(sourcesState(app, '/h', '/h/canvas')).toEqual({ kind: 'ok', files: 2 })
     expect(sourcesState(lockedDisk(plainDisk({}), '/h/sources'), '/h')).toEqual({ kind: 'error', message: 'no permission: /h/sources' })
   })
 })
@@ -131,7 +132,6 @@ describe('handoffState', () => {
 
   test('a file in place of the folder, and an error of a read', () => {
     expect(handoffState(plainDisk({ '/h/handoff': 'text' }), '/h')).toEqual({ kind: 'error', message: '/h/handoff is not a folder' })
-    expect(handoffState(plainDisk({ '/h/handoff/20261211.md': '' }), '/h', '/h/handoff')).toEqual({ kind: 'ok', newest: null })
     expect(handoffState(lockedDisk(plainDisk({}), '/h/handoff'), '/h')).toEqual({ kind: 'error', message: 'no permission: /h/handoff' })
   })
 })
@@ -165,171 +165,127 @@ describe('openspecState', () => {
 })
 
 describe('readStatus', () => {
-  test('standalone the input material, the context and the handoff are in the root of the project', async () => {
-    const root = slashes(mkdtempSync(join(tmpdir(), 'canvas-status-')))
-    folders.push(root)
-    write(join(root, 'sources/2026-12-11-talk.md'), 'A talk\n')
-    write(join(root, 'context.md'), '# Context\n')
-    write(join(root, 'handoff/20261211.md'), '# Handoff\n')
-    expect(await readStatus(root, root)).toMatchObject({
-      host: null,
-      sources: { kind: 'ok', files: 1 },
-      context: { kind: 'ok', exists: true },
-      handoff: { kind: 'ok', newest: '20261211.md' },
-    })
-  })
-
-  test('a host after init: the level connected, the screens and the findings, the guide up to date', async () => {
-    const { host, project } = initHost()
-    write(join(project, 'screens/start/welcome.tsx'), screen('Welcome'))
-    const status = await readStatus(project, toolRoot)
+  test('an app after init, from the level connected to the end of the setup', async () => {
+    const app = initApp()
+    write(join(app, 'src/screens/start/welcome.tsx'), screen('Welcome'))
+    const status = await readStatus(app, toolRoot)
     expect(status).toMatchObject({
-      project,
-      host,
-      library: { name: 'acme', sources: ['@acme/ui'], folder: 'packs/acme' },
-      packError: null,
+      project: app,
+      plugin: 'ok',
+      library: ['@acme/ui'],
       level: 'connected',
-      provider: { path: 'packs/acme/library/provider.tsx', exists: true },
-      tokens: { kind: 'ok', count: 0 },
-      skill: null,
-      packGuide: { path: 'packs/acme/AGENTS.md', exists: false },
+      tokenEntry: null,
+      tokens: { kind: 'missing' },
+      skills: [],
+      libraryGuide: null,
       dev: null,
       screens: { count: 1, flows: 1 },
       check: { findings: 1, kinds: { 'not-library': 1 } },
-      guide: { changes: 0 },
+      guide: { changes: 0, error: null },
     })
     expect(status.guide?.version).toBe(status.tool)
     const text = statusText(status)
-    expect(text).toContain('Library: @acme/ui, the pack packs/acme (level connected)')
-    expect(text).toContain('Tokens: none yet')
+    expect(text).toContain('Plugin: canvas() is in the Vite config')
+    expect(text).toContain('Library: @acme/ui (level connected)')
+    expect(text).toContain('Tokens: no .canvas/tokens.json (the plugin has no option `tokens`)')
     expect(text).toContain('Screens: 1 screen in 1 flow')
     expect(text).toContain('Check: 1 finding (not-library 1)')
-    expect(text).toContain('Guide: written by canvas-editor')
+    expect(text).toContain('Guide: canvas/AGENTS.md, written by canvas-editor')
     expect(text).toContain(tokensSentence)
     expect(text).toContain('Stories: no story file')
+    expect(text).toContain('Input material: no file in sources/')
+    expect(text).toContain('Context: no context.md')
+    expect(text).toContain('Handoff: no document in handoff/')
     const hasOpenspec = openspecPackage(diskOf(), toolRoot) !== null
     expect(text).toMatch(hasOpenspec ? /OpenSpec: .* is installed and not set up: canvas init/ : /OpenSpec: not installed/)
     expect(text).toContain('Dev server: no record of a running one (.canvas/dev.json)')
 
-    // Story files and a set up OpenSpec: the names only are read.
-    write(join(project, 'stories/start.md'), '# Stories: start\n')
-    write(join(project, 'stories/old.md'), '# Stories: old\n')
-    write(join(host, 'openspec/config.yaml'), 'schema: spec-driven\n')
-    write(join(host, '.agents/skills/openspec/SKILL.md'), '# OpenSpec\n')
-    write(join(host, 'openspec/changes/add-invites/proposal.md'), '# Why\n')
-    expect(await readStatus(project, toolRoot)).toMatchObject({
+    // The layers: the names only are read.
+    write(join(app, 'stories/start.md'), '# Stories: start\n')
+    write(join(app, 'stories/old.md'), '# Stories: old\n')
+    write(join(app, 'openspec/config.yaml'), 'schema: spec-driven\n')
+    write(join(app, '.agents/skills/openspec/SKILL.md'), '# OpenSpec\n')
+    write(join(app, 'openspec/changes/add-invites/proposal.md'), '# Why\n')
+    write(join(app, 'sources/2026-12-11-talk.md'), 'A talk\n')
+    write(join(app, 'context.md'), '# Context\n')
+    write(join(app, 'handoff/20261211.md'), '# Handoff\n')
+    expect(await readStatus(app, toolRoot)).toMatchObject({
       stories: { kind: 'ok', drawn: ['start'], undrawn: ['old'], missing: [] },
       openspec: hasOpenspec ? { kind: 'ready', changes: 1 } : { kind: 'missing' },
-    })
-
-    // The input material, the context and the handoff are in the host root.
-    expect(text).toContain('Input material: no file in sources/')
-    expect(text).toContain('Context: no context.md')
-    expect(text).toContain('Handoff: no document in handoff/')
-    // The same names in the project folder are not the layers.
-    write(join(project, 'sources/2026-12-10-decoy.md'), 'decoy\n')
-    write(join(project, 'sources/2026-12-10-decoy-2.md'), 'decoy\n')
-    write(join(project, 'handoff/20991231.md'), 'decoy\n')
-    write(join(host, 'sources/2026-12-11-talk.md'), 'A talk\n')
-    write(join(host, 'context.md'), '# Context\n')
-    write(join(host, 'handoff/20261211.md'), '# Handoff\n')
-    expect(await readStatus(project, toolRoot)).toMatchObject({
       sources: { kind: 'ok', files: 1 },
       context: { kind: 'ok', exists: true },
       handoff: { kind: 'ok', newest: '20261211.md' },
     })
 
     // An error of a read is a line of the status, not a failure.
-    rmSync(join(project, 'stories'), { recursive: true })
-    write(join(project, 'stories'), 'a file')
-    expect(statusText(await readStatus(project, toolRoot))).toContain('Stories: cannot be read: ')
-    rmSync(join(project, 'stories'))
+    rmSync(join(app, 'stories'), { recursive: true })
+    write(join(app, 'stories'), 'a file')
+    expect(statusText(await readStatus(app, toolRoot))).toContain('Stories: cannot be read: ')
 
-    // Tokens only: the level is ready, and the setup is not done.
-    write(join(project, 'tokens.json'), formatTokens([token]))
-    const tokensOnly = statusText(await readStatus(project, toolRoot))
-    expect(tokensOnly).toContain('(level ready)')
-    expect(tokensOnly).toContain('Library skill: none yet')
-    expect(tokensOnly).toContain('Pack guide: none yet (packs/acme/AGENTS.md)')
-    expect(tokensOnly).toContain('Next: Write the library skill packs/acme/skills/canvas-library-acme/SKILL.md (level 2, step 5')
-    expect(tokensOnly).not.toContain('the setup is done')
-
-    // A library skill and no AGENTS.md of the pack.
-    write(join(project, 'packs/acme/skills/canvas-library-acme/SKILL.md'), '---\nname: canvas-library-acme\ndescription: x\n---\n')
-    const withSkill = statusText(await readStatus(project, toolRoot))
-    expect(withSkill).toContain('Next: Write packs/acme/AGENTS.md (level 2, step 6')
-    expect(withSkill).not.toContain('the setup is done')
-
-    // The AGENTS.md of the pack, an older guide, and a dev server of this process.
-    write(join(project, 'packs/acme/AGENTS.md'), '# The library\n')
-    write(join(project, 'guide/requests.md'), 'older\n')
-    writeDevRecord(project, { port: 5199, pid: process.pid, url: 'http://localhost:5199/' })
-    const ready = await readStatus(project, toolRoot)
+    // The guidance of the library, an older guide, and a dev server of this process.
+    write(join(app, '.canvas/tokens.json'), formatTokens([token]))
+    write(join(app, 'canvas/library/skills/canvas-library-acme/SKILL.md'), '---\nname: canvas-library-acme\ndescription: x\n---\n')
+    write(join(app, 'canvas/library/AGENTS.md'), '# The library\n')
+    write(join(app, 'canvas/guide/requests.md'), 'older\n')
+    writeDevRecord(app, { port: 5199, pid: process.pid, url: 'http://localhost:5199/' })
+    const ready = await readStatus(app, toolRoot)
     expect(ready).toMatchObject({
-      level: 'ready',
-      skill: 'packs/acme/skills/canvas-library-acme/SKILL.md',
-      packGuide: { path: 'packs/acme/AGENTS.md', exists: true },
+      tokens: { kind: 'ok', count: 1 },
+      skills: ['canvas/library/skills/canvas-library-acme/SKILL.md'],
+      libraryGuide: 'canvas/library/AGENTS.md',
       dev: { url: 'http://localhost:5199/' },
       guide: { changes: 1 },
     })
     const readyText = statusText(ready)
-    expect(readyText).toContain('Pack guide: packs/acme/AGENTS.md')
+    expect(readyText).toContain('Library guide: canvas/library/AGENTS.md')
     expect(readyText).toContain('Dev server: http://localhost:5199/ (running)')
     expect(readyText).toContain('Tokens: 1 (color 1, spacing 0')
     expect(readyText).toContain('canvas sync writes 1 file')
-    expect(readyText).toContain('Next: the setup is done.')
+  })
+
+  test('the token entry of the options makes the level ready', async () => {
+    expect(await readStatus(initApp("library: '@acme/ui', tokens: 'src/tokens.ts'"), toolRoot)).toMatchObject({ level: 'ready', tokenEntry: 'src/tokens.ts' })
   })
 
   test.runIf(canLock)('a folder of stories that cannot be read is an error, not an empty one', async () => {
-    const { project } = initHost()
-    const locked = join(project, 'stories')
+    const app = initApp()
+    const locked = join(app, 'stories')
     mkdirSync(locked)
     chmodSync(locked, 0o000)
     try {
-      expect((await readStatus(project, toolRoot)).stories).toMatchObject({ kind: 'error', message: expect.stringContaining('EACCES') })
+      expect((await readStatus(app, toolRoot)).stories).toMatchObject({ kind: 'error', message: expect.stringContaining('EACCES') })
     } finally {
       chmodSync(locked, 0o755)
     }
   })
 
-  test('a pack error, a token file that is not valid, a config that is not valid, and a guide that cannot be planned', async () => {
-    const { project } = initHost()
-    write(join(project, 'packs/other/pack.json'), JSON.stringify({ name: 'other', sources: ['other'] }))
-    write(join(project, 'tokens.json'), '{')
-    write(join(project, 'canvas.config.ts'), "export const config = { widths: 'wide' }\n")
-    const status = await readStatus(project, toolRoot)
-    expect(status).toMatchObject({ level: 'none', tokens: { kind: 'error' } })
-    expect(status.packError).toContain('more than one library pack')
-    expect(status.settingsError).not.toBeNull()
-    const text = statusText(status)
-    expect(text).toContain('Library: the pack is not valid: ')
-    expect(text).toContain('Tokens: tokens.json is not valid: ')
-    expect(text).toContain('Config: canvas.config.ts is not valid: ')
+  test('a config with no plugin, one that is not valid, a token file that is not valid, and a guide that cannot be planned', async () => {
+    const app = initApp()
+    write(join(app, '.canvas/tokens.json'), '{')
+    write(join(app, 'vite.config.js'), 'export default {}\n')
+    const status = await readStatus(app, toolRoot)
+    expect(status).toMatchObject({ plugin: 'no-plugin', level: 'none', tokens: { kind: 'error' }, screens: { count: 1 } })
+    expect(statusText(status)).toContain('Tokens: .canvas/tokens.json is not valid: ')
+    const other = await readStatus(initApp("widths: 'wide'"), toolRoot)
+    expect(other.plugin).toEqual({ error: expect.stringContaining('`widths`') })
+    expect(statusText(other)).toContain('Plugin: the Vite config of the app cannot be read: ')
     // A copy of the tool with no guide: the plan of sync throws, and the status says so.
-    expect(statusText({ ...status, guide: { version: '1', changes: null, error: 'The AGENTS.md of the tool is missing.' } })).toContain(
+    expect(statusText({ ...status, guide: { version: '1', changes: 0, error: 'The AGENTS.md of the tool is missing.' } })).toContain(
       'canvas sync cannot run: The AGENTS.md of the tool is missing.',
     )
-  })
-
-  test('the tool itself: standalone, with the guide of the tool', async () => {
-    const status = await readStatus(toolRoot, toolRoot)
-    expect(status.host).toBeNull()
-    expect(status.guide).toBeNull()
-    expect(statusText(status)).toContain('(standalone)')
   })
 })
 
 describe('statusText and nextStep', () => {
   const base: Status = {
     project: '/p',
-    host: null,
-    library: null,
-    packError: null,
+    plugin: 'ok',
+    library: [],
     level: 'none',
-    provider: null,
+    tokenEntry: null,
     tokens: { kind: 'missing' },
-    skill: null,
-    packGuide: null,
+    skills: [],
+    libraryGuide: null,
     sources: { kind: 'ok', files: 0 },
     context: { kind: 'ok', exists: false },
     screens: { count: 0, flows: 0 },
@@ -340,18 +296,18 @@ describe('statusText and nextStep', () => {
     agent: { setting: 'clipboard', way: { kind: 'clipboard' } },
     dev: null,
     tool: '1.0.0',
-    guide: null,
-    settingsError: null,
+    guide: { version: '1.0.0', changes: 0, error: null },
   }
 
-  test('no library: the next step is init', () => {
+  test('no library: the next step is to connect one', () => {
     const text = statusText(base)
     expect(text).toContain('Library: none is connected')
-    expect(text).toContain('Tokens: no tokens.json')
+    expect(text).not.toContain('Library skill')
     expect(text).toContain('Screens: 0 screens in 0 flows')
     expect(text).toContain('Check: no finding')
     expect(text).toContain("Agent: the clipboard: Copy for the agent copies the sentence (agent 'clipboard')")
-    expect(text).toContain('Next: Connect a library: canvas init')
+    expect(text).toContain('Guide: canvas/AGENTS.md, written by canvas-editor 1.0.0; up to date')
+    expect(text).toContain(connectSentence)
   })
 
   test('the stories', () => {
@@ -391,37 +347,26 @@ describe('statusText and nextStep', () => {
   })
 
   test('the order of the next steps', () => {
-    const pack = {
-      library: { name: 'a', sources: ['a'], folder: 'packs/a' },
-      provider: { path: 'packs/a/library/provider.tsx', exists: true },
-      packGuide: { path: 'packs/a/AGENTS.md', exists: false },
-    }
+    const library = { library: ['a'], level: 'ready' as const, tokenEntry: 'src/tokens.ts' }
     const tokens = { kind: 'ok' as const, groups: { color: 1 }, count: 1 }
-    expect(nextStep({ ...base, packError: 'two packs' })).toContain('Fix the pack')
-    expect(nextStep({ ...base, ...pack, level: 'ready', provider: { path: 'x', exists: false } })).toContain('Write the provider x')
-    expect(nextStep({ ...base, ...pack, level: 'ready' })).toContain('canvas tokens')
-    expect(nextStep({ ...base, ...pack, level: 'ready', tokens: { kind: 'error', message: 'bad' } })).toContain('canvas tokens')
-    expect(nextStep({ ...base, ...pack, level: 'connected', tokens: { kind: 'ok', groups: {}, count: 0 } })).toContain('level 2')
-    // The level ready is not the end: the library skill, then the AGENTS.md of the pack.
-    expect(nextStep({ ...base, ...pack, level: 'ready', tokens })).toBe(
-      'Write the library skill packs/a/skills/canvas-library-a/SKILL.md (level 2, step 5 of the skill canvas-library-setup). The tokens are set up; the agent has no library skill yet.',
-    )
-    expect(nextStep({ ...base, ...pack, level: 'ready', tokens, skill: 's' })).toBe(
-      'Write packs/a/AGENTS.md (level 2, step 6 of the skill canvas-library-setup): the instructions of the library for the agent, with the link to the library skill.',
-    )
-    const done = { ...base, ...pack, level: 'ready' as const, tokens, skill: 's', packGuide: { path: 'packs/a/AGENTS.md', exists: true } }
+    expect(nextStep({ ...base, plugin: { error: 'bad' }, guide: null })).toContain('Fix the Vite config')
+    expect(nextStep({ ...base, plugin: 'no-plugin', guide: null })).toContain('Add the plugin')
+    expect(nextStep({ ...base, guide: null })).toContain('canvas init')
+    expect(nextStep(base)).toContain(connectSentence)
+    expect(nextStep({ ...base, ...library, level: 'connected', tokenEntry: null })).toContain(tokensSentence)
+    expect(nextStep({ ...base, ...library, level: 'connected', tokens: { kind: 'ok', groups: {}, count: 0 } })).toContain(tokensSentence)
+    expect(nextStep({ ...base, ...library })).toContain('canvas tokens')
+    expect(nextStep({ ...base, ...library, tokens: { kind: 'error', message: 'bad' } })).toContain('canvas tokens')
+    // The level ready is not the end: the library skill, then its AGENTS.md.
+    expect(nextStep({ ...base, ...library, tokens })).toContain('Write the library skill canvas/library/skills/canvas-library-<name>/SKILL.md')
+    expect(nextStep({ ...base, ...library, tokens, skills: ['s'] })).toContain('Write canvas/library/AGENTS.md')
+    const done = { ...base, ...library, tokens, skills: ['s'], libraryGuide: 'canvas/library/AGENTS.md' }
     expect(nextStep(done)).toBeNull()
-    // The input material, the context and the handoff are no step of the
-    // setup: `done` and `base` have none of them, and to have them changes nothing.
+    expect(statusText(done)).toContain('Next: the setup is done.')
+    // The input material, the context and the handoff are no step of the setup.
     const layers: Partial<Status> = { sources: { kind: 'ok', files: 3 }, context: { kind: 'ok', exists: true }, handoff: { kind: 'ok', newest: '20261211.md' } }
     expect(nextStep({ ...done, ...layers })).toBeNull()
     expect(nextStep({ ...base, ...layers })).toBe(nextStep(base))
-    expect(nextStep(base)).toContain('Connect a library')
-    const text = statusText(done)
-    expect(text).toContain('Pack guide: packs/a/AGENTS.md')
-    expect(text).toContain('Next: the setup is done.')
-    expect(statusText({ ...done, skill: null })).not.toContain('the setup is done')
-    expect(statusText({ ...done, packGuide: pack.packGuide })).toContain('Pack guide: none yet (packs/a/AGENTS.md)')
   })
 
   test('the dev server: its address when it runs', () => {
@@ -429,12 +374,11 @@ describe('statusText and nextStep', () => {
     expect(statusText({ ...base, dev: { url: 'http://localhost:5173/' } })).toContain('Dev server: http://localhost:5173/ (running)')
   })
 
-  test('the agent command, and a guide with no copy or no version line', () => {
+  test('the agent command, and no copy of the guide', () => {
     const line = { command: 'code', args: ['chat'] }
-    const text = statusText({ ...base, host: '/h', agent: { setting: line, way: { kind: 'command', line, preset: null } }, guide: { version: null, changes: null, error: null } })
-    expect(text).toContain('Project: /p, in the host /h')
+    const text = statusText({ ...base, agent: { setting: line, way: { kind: 'command', line, preset: null } }, guide: null })
     expect(text).toContain('Agent: the command code chat (agent { command, args })')
-    expect(text).toContain('Guide: the copy has no version line; no copy: run canvas init')
+    expect(text).toContain('Guide: no copy: run canvas init')
   })
 
   test('agent auto names the way and says where it is decided', () => {

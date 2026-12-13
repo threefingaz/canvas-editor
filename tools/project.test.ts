@@ -3,23 +3,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
-  cacheMatcher,
   contextFile,
   diskCase,
-  guidePathOf,
   handoffFolder,
   hostProblem,
-  hostRoot,
+  isApp,
   isInnerPath,
   isInside,
   isInstalled,
-  noProjectProblem,
+  noProjectText,
   folderProblem,
   parentOf,
   projectRoot,
   projectVariable,
   relativePath,
   samePath,
+  shellProblem,
   slashes,
   sourcesFolder,
   toolRoot,
@@ -41,91 +40,48 @@ describe('projectRoot', () => {
 
   test('the option first, relative to the current folder', () => {
     const env = { [projectVariable]: '/other' }
-    expect(projectRoot('canvas', env, '/work/app', tool, files())).toBe('/work/app/canvas')
+    expect(projectRoot('web', env, '/work/app', tool, files())).toBe('/work/app/web')
     expect(projectRoot('/abs/project/', env, '/work/app', tool, files())).toBe('/abs/project')
-    expect(projectRoot('../app/canvas', {}, '/work/editor', tool, files())).toBe('/work/app/canvas')
+    expect(projectRoot('../app', {}, '/work/editor', tool, files())).toBe('/work/app')
   })
 
   test('then the variable, relative to the current folder', () => {
-    expect(projectRoot(null, { [projectVariable]: '/work/app/canvas' }, '/x', tool, files())).toBe('/work/app/canvas')
-    expect(projectRoot(null, { [projectVariable]: 'canvas' }, '/work/app', tool, files())).toBe('/work/app/canvas')
+    expect(projectRoot(null, { [projectVariable]: '/work/app' }, '/x', tool, files())).toBe('/work/app')
+    expect(projectRoot(null, { [projectVariable]: 'app' }, '/work', tool, files())).toBe('/work/app')
     // An empty variable counts as none.
-    expect(projectRoot(null, { [projectVariable]: '' }, '/x', tool, files())).toBe(tool)
+    expect(projectRoot(null, { [projectVariable]: '' }, '/x', tool, files())).toBeNull()
   })
 
-  test('then the nearest folder upward with a config, or with canvas/ that has one', () => {
-    const exists = files('/work/app/canvas/canvas.config.ts', '/work/other/canvas.config.ts')
-    expect(projectRoot(null, {}, '/work/app', tool, exists)).toBe('/work/app/canvas')
-    expect(projectRoot(null, {}, '/work/app/src/deep', tool, exists)).toBe('/work/app/canvas')
-    expect(projectRoot(null, {}, '/work/app/canvas/screens', tool, exists)).toBe('/work/app/canvas')
-    expect(projectRoot(null, {}, '/work/other/screens', tool, exists)).toBe('/work/other')
-  })
-
-  test('a folder with its own config wins over its canvas/ folder', () => {
-    const exists = files('/work/app/canvas.config.ts', '/work/app/canvas/canvas.config.ts')
+  test('then the nearest folder upward that is an app', () => {
+    const exists = files('/work/app/vite.config.ts', '/work/package.json', '/work/index.html')
     expect(projectRoot(null, {}, '/work/app', tool, exists)).toBe('/work/app')
+    expect(projectRoot(null, {}, '/work/app/src/deep', tool, exists)).toBe('/work/app')
+    expect(projectRoot(null, {}, '/work/other', tool, exists)).toBe('/work')
+    expect(projectRoot(null, {}, '/elsewhere', tool, exists)).toBeNull()
   })
 
-  test('the tool when no folder upward has a config', () => {
-    expect(projectRoot(null, {}, '/work/app', tool, files())).toBe(tool)
-    expect(projectRoot(null, {}, '/work/app', `${tool}/`, files())).toBe(tool)
-  })
-
-  test('the tool repository finds itself', () => {
-    expect(projectRoot(null, {}, toolRoot, toolRoot, files(`${toolRoot}/canvas.config.ts`))).toBe(toolRoot)
-  })
-})
-
-describe('hostRoot', () => {
-  test('a project with its own .git or package.json is its own host', () => {
-    expect(hostRoot('/work/editor', files('/work/editor/.git'))).toBe('/work/editor')
-    expect(hostRoot('/work/editor', files('/work/editor/package.json', '/work/package.json'))).toBe('/work/editor')
-  })
-
-  test('else the nearest folder above with .git or a package.json', () => {
-    expect(hostRoot('/work/app/canvas', files('/work/app/package.json', '/work/.git'))).toBe('/work/app')
-    expect(hostRoot('/work/app/design/canvas', files('/work/app/.git'))).toBe('/work/app')
-  })
-
-  test('the project when no folder has one', () => {
-    expect(hostRoot('/work/app/canvas', files())).toBe('/work/app/canvas')
-  })
-
-  test('the root of a repository with packages, also from a package below it', () => {
-    const repo = files('/work/repo/.git', '/work/repo/package.json', '/work/repo/apps/web/package.json')
-    expect(hostRoot('/work/repo/apps/web/canvas', repo)).toBe('/work/repo')
-    expect(hostRoot('/work/repo/canvas', repo)).toBe('/work/repo')
-  })
-
-  test('a home folder that is a repository with no package.json is no host above a package', () => {
-    expect(hostRoot('/home/me/app/canvas', files('/home/me/.git', '/home/me/app/package.json'))).toBe('/home/me/app')
+  test('never the folder of the tool, also from a folder in it', () => {
+    const exists = files(`${tool}/package.json`, `${tool}/index.html`, `${tool}/sample/vite.config.ts`)
+    expect(projectRoot(null, {}, `${tool}/tools`, tool, exists)).toBeNull()
+    expect(projectRoot(null, {}, tool, `${tool}/`, exists)).toBeNull()
+    expect(projectRoot(null, {}, `${tool}/sample/src`, tool, exists)).toBe(`${tool}/sample`)
   })
 })
 
-describe('guidePathOf', () => {
-  test('relative to the host', () => {
-    expect(guidePathOf('/work/editor', '/work/editor')).toBe('AGENTS.md')
-    expect(guidePathOf('/work/app/canvas', '/work/app')).toBe('canvas/AGENTS.md')
-    expect(guidePathOf('/work/app/design/canvas', '/work/app')).toBe('design/canvas/AGENTS.md')
+describe('isApp', () => {
+  test('a config of Vite with each ending, or a package.json next to an index.html', () => {
+    for (const end of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']) expect(isApp('/a', files(`/a/vite.config.${end}`))).toBe(true)
+    expect(isApp('/a', files('/a/package.json', '/a/index.html'))).toBe(true)
+    expect(isApp('/a', files('/a/package.json'))).toBe(false)
+    expect(isApp('/a', files('/a/index.html'))).toBe(false)
   })
 })
 
-describe('cacheMatcher', () => {
-  const ignored = cacheMatcher('/work/app/canvas', '.canvas')
-
-  test('takes the caches of the dependency step in the work folder', () => {
-    expect(ignored('/work/app/canvas/.canvas/vite')).toBe(true)
-    expect(ignored('/work/app/canvas/.canvas/vite/deps/react.js')).toBe(true)
-    expect(ignored('/work/app/canvas/.canvas/vite-editor/deps/_metadata.json')).toBe(true)
-    expect(ignored('/work/app/canvas/.canvas/vite-frame')).toBe(true)
-    expect(ignored('C:\\work\\app\\canvas\\.canvas\\vite-frame'.replace('C:', ''))).toBe(true)
-  })
-
-  test('leaves the other files of the work folder and of the project', () => {
-    expect(ignored('/work/app/canvas/.canvas/requests/onboarding/welcome.json')).toBe(false)
-    expect(ignored('/work/app/canvas/.canvas/vitest/x')).toBe(false)
-    expect(ignored('/work/app/canvas/screens/vite/a.tsx')).toBe(false)
-    expect(ignored('/work/app/other/.canvas/vite/x')).toBe(false)
+describe('shellProblem', () => {
+  test('only the part of the path that goes into the command counts', () => {
+    expect(shellProblem('/w/app', '/w/editor')).toBeNull()
+    expect(shellProblem('/w/$x/app', '/w/$x/app/node_modules/canvas-editor')).toBeNull()
+    expect(shellProblem('/w/app', '/w/a$b/editor')).toContain('a$b')
   })
 })
 
@@ -191,52 +147,36 @@ describe('slashes and folderProblem', () => {
   })
 })
 
-describe('an installed tool and a host that is too wide', () => {
+describe('an installed tool and a root that is too wide', () => {
   test('a tool below node_modules is installed', () => {
     expect(isInstalled('/w/app/node_modules/canvas-editor')).toBe(true)
     expect(isInstalled('C:\\w\\node_modules\\canvas-editor')).toBe(true)
     expect(isInstalled('/w/canvas-editor')).toBe(false)
   })
 
-  test('the lookup that ends at an installed tool found no project', () => {
-    const tool = '/w/app/node_modules/canvas-editor'
-    expect(noProjectProblem(tool, tool, '/w/app')).toContain('Run canvas init in the host first')
-    expect(noProjectProblem('/w/app/canvas', tool, '/w/app')).toBeNull()
-    expect(noProjectProblem('/w/canvas-editor', '/w/canvas-editor', '/w/canvas-editor')).toBeNull()
+  test('the message for no project names the folder and the option', () => {
+    expect(noProjectText('/w/x/')).toContain('from /w/x upward')
+    expect(noProjectText('/w/x/')).toContain('--project')
   })
 
-  test('a clone of the tool run from a different folder found no project there', () => {
-    const tool = '/w/canvas-editor'
-    expect(noProjectProblem(tool, tool, '/w/app')).toContain('Run canvas init in the host first')
-    expect(noProjectProblem(tool, tool, '/w/canvas-editor/tools')).toBeNull()
-    expect(noProjectProblem('/w/app/canvas', tool, '/w/app')).toBeNull()
-  })
-
-  test('the home folder and the root of the file system are no host', () => {
-    expect(hostProblem('/Users/me', '/Users/me')).toContain('The host would be /Users/me')
-    expect(hostProblem('/', '/Users/me')).toContain('The host would be /')
+  test('the home folder and the root of the file system are no project', () => {
+    expect(hostProblem('/Users/me', '/Users/me')).toContain('The project would be /Users/me')
+    expect(hostProblem('/', '/Users/me')).toContain('The project would be /')
     expect(hostProblem('/Users/me/app', '/Users/me')).toBeNull()
     // A folder above the home folder holds it.
-    expect(hostProblem('/Users', '/Users/me')).toContain('The host would be /Users')
-    expect(hostProblem('C:/Users', 'C:\\Users\\me')).toContain('The host would be C:/Users')
+    expect(hostProblem('/Users', '/Users/me')).toContain('The project would be /Users')
+    expect(hostProblem('C:/Users', 'C:\\Users\\me')).toContain('The project would be C:/Users')
     expect(hostProblem('/Users/meet', '/Users/me')).toBeNull()
   })
 
-  test('the home folder in a different case is no host where the file system has no case', () => {
-    expect(hostProblem('/users/ME', '/Users/me', true)).toContain('The host would be /users/ME')
+  test('the home folder in a different case is no project where the file system has no case', () => {
+    expect(hostProblem('/users/ME', '/Users/me', true)).toContain('The project would be /users/ME')
     expect(hostProblem('/users/ME', '/Users/me', false)).toBeNull()
   })
 
-  test('the tool in a different case is the tool where the file system has no case', () => {
-    const tool = '/w/canvas-editor'
-    expect(noProjectProblem('/W/Canvas-Editor', tool, '/w/app', true)).toContain('Run canvas init in the host first')
-    expect(noProjectProblem('/W/Canvas-Editor', tool, '/W/canvas-editor/tools', true)).toBeNull()
-    expect(noProjectProblem('/W/Canvas-Editor', tool, '/w/app', false)).toBeNull()
-  })
-
-  test('the root of a drive of Windows is no host', () => {
-    expect(hostProblem('C:/', 'C:/Users/me')).toContain('The host would be C:/')
-    expect(hostProblem('C:\\', 'C:/Users/me')).toContain('The host would be C:/')
+  test('the root of a drive of Windows is no project', () => {
+    expect(hostProblem('C:/', 'C:/Users/me')).toContain('The project would be C:/')
+    expect(hostProblem('C:\\', 'C:/Users/me')).toContain('The project would be C:/')
     expect(hostProblem('C:/work', 'C:/Users/me')).toBeNull()
   })
 })
@@ -277,19 +217,5 @@ describe('parentOf', () => {
     expect(parentOf('C:/work')).toBe('C:/')
     expect(parentOf('C:/')).toBeNull()
     expect(parentOf('C:')).toBeNull()
-  })
-
-  test('the lookups upward stop at the root of a drive', () => {
-    const seen: string[] = []
-    const exists = (path: string) => {
-      seen.push(path)
-      return false
-    }
-    // `hostRoot` takes the folder as it is; `projectRoot` resolves the current
-    // folder first, which reads `C:/` as relative on a different platform.
-    expect(hostRoot('C:/work/app/canvas', exists)).toBe('C:/work/app/canvas')
-    expect(seen.at(-1)).toBe('C:/package.json')
-    expect(seen.every((path) => path.startsWith('C:/'))).toBe(true)
-    expect(hostRoot('D:/work/canvas', files('D:/package.json'))).toBe('D:/')
   })
 })

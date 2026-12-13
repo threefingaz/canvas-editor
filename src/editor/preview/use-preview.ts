@@ -1,29 +1,32 @@
 import { useEffect } from 'react'
 import { labelOf } from '../../requests/format.ts'
-import { anchorScreen, type Reading, type ScreenElement } from '../edits/anchor.ts'
+import type { ScreenElement } from '../edits/anchor.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { frameWindowOf } from '../frame-window.ts'
-import { screenRendered, sitesIn } from '../selection/pick.ts'
+import { sitesIn } from '../selection/pick.ts'
 import { useTokenFile } from '../tokens/editor-tokens.ts'
 import { frameTokens } from '../tokens/frame-tokens.ts'
+import { screenIdOf } from '../canvas/frame-id.ts'
+import { framePages, screenControls, useFramePage } from '../canvas/frame-stores.ts'
+import { shownIn } from '../canvas/frame-place.ts'
 import { applyPreview, codeText, previewAttribute } from './apply.ts'
 import { editAttribute } from './css.ts'
+import { createEditCheck } from './edit-check.ts'
 
-// Keeps the preview of the edits of a screen in its frame document: it applies
+// Keeps the preview of the edits of a screen in each of its frames: it applies
 // the preview when the edits change and when the frame has a new document, and
 // again after each change of the document (React renders again and can drop an
 // attribute or a text, or put in new nodes).
 //
 // Before it applies the preview, it checks that each edit is still on its
-// element (`anchor`): an agent can change the screen file, and the lines of
-// the remaining edits can then be wrong. The elements of a frame document are
+// element (`edit-check.ts`): an agent can change the screen file, and the lines
+// of the remaining edits can then be wrong. The elements of a frame document are
 // read when the screen is rendered, before the first preview, and the result
 // is kept until the document changes from a different source than the
 // preview (a state update, a lazy part, a hot update): then they are read
 // again. The check runs again at each change of the edits, thus a request
-// file that changes after the frame reloaded is checked too. The last reading
-// of each screen is kept: the elements of the document before, and the
-// document whose places each target is in (`anchor`).
+// file that changes after the frame reloaded is checked too. It needs the
+// combination that the page shows (`useFramePage`), and waits for it.
 //
 // Comments have no preview. The check gets the whole list (a comment on an
 // element moves and goes stale with its element; a comment on the screen is
@@ -82,22 +85,28 @@ export function screenElementsOf(document: Document): ScreenElement[] {
   return elements
 }
 
-// The last reading of each screen (see `Reading`).
-const readings = new Map<string, Reading<Document>>()
+const frames = createEditCheck<Document>(edits, (screenId) => screenControls.get().get(screenId))
 
-export function usePreview(screenId: string, document: Document | null) {
+// The code of the screens changed (null: of each one), and their frames load
+// again.
+export const outdateScreens = frames.outdate
+
+// `frameId`: the frame of the document. `width`: the width of the frame.
+export function usePreview(frameId: string, width: number, document: Document | null) {
+  const screenId = screenIdOf(frameId)
   const items = useScreenEdits(screenId)
   // New tokens can give a token edit a new value: the preview is applied again.
   const tokenFile = useTokenFile()
+  // The check runs again when the page says that it shows a different
+  // combination.
+  const page = useFramePage(frameId)
 
-  // A frame that goes out of the canvas takes its reading with it: it keeps
-  // no old document, and a later screen with the same id (a new option after
-  // a `keep`, a restored screen) starts with no reading of an old file.
   useEffect(
-    () => () => {
-      readings.delete(screenId)
+    () => {
+      frames.mount(screenId, frameId, width)
+      return () => frames.detach(screenId, frameId)
     },
-    [screenId],
+    [screenId, frameId, width],
   )
 
   useEffect(() => {
@@ -109,12 +118,22 @@ export function usePreview(screenId: string, document: Document | null) {
     const apply = () => {
       // The screen loads after the `load` event of the frame: a new document
       // is empty for a short time. The observer calls again when it renders.
-      if (!screenRendered(document)) return
-      const elements = screenElementsOf(document)
-      const checked = anchorScreen(edits, screenId, items, readings.get(screenId), document, elements)
-      if (checked.reading) readings.set(screenId, checked.reading)
-      // The check changed the edits: the effect runs again with the new list.
-      if (!checked.ready) return
+      const there = shownIn(document, screenId)
+      if (there === 'loading') return
+      // With Preview on, a link can show a different screen in the frame. A
+      // screen that failed shows its error: its elements are not gone.
+      if (there === 'other') {
+        frames.leave(screenId, frameId)
+        return
+      }
+      // The store, not the value of the last render: an element that a new
+      // combination brings is read with it.
+      const shown = framePages.pageOf(frameId)
+      if (!shown) return
+      // Not ready: the frame still shows the code before a change, or the check
+      // changed the edits. The effect then runs again with the new document or
+      // the new list.
+      if (!frames.check(screenId, frameId, screenElementsOf(document), shown) || edits.get(screenId) !== items) return
       const result = applyPreview(document, items, tokens)
       // The records of the writes of the preview are dropped: they do not
       // start a new application. A second application would write nothing.
@@ -140,7 +159,14 @@ export function usePreview(screenId: string, document: Document | null) {
       attributeFilter: ['style', editAttribute, previewAttribute],
     })
 
+    frames.attach(screenId, frameId, document)
     apply()
-    return () => observer.disconnect()
-  }, [screenId, document, items, tokenFile])
+    return () => {
+      // A change that the observer did not tell yet.
+      if (observer.takeRecords().length > 0) elementsByDocument.delete(document)
+      observer.disconnect()
+    }
+    // `width` is not read here: a new one mounts the frame again in the check
+    // (above), which then needs its document and a new reading.
+  }, [screenId, frameId, width, document, items, tokenFile, page])
 }

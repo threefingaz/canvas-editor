@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
+import { frameIdOf } from '../canvas/frame-id.ts'
 import { createSelectionStore, isGroup, sameElement, sameSelection, selectionKey, type Selected } from './store.ts'
 
 // A plain object in place of a DOM node of the frame.
@@ -314,6 +315,12 @@ describe('a selection of more than one element', () => {
     expect(listener).toHaveBeenCalledTimes(1)
     store.dropScreens(new Set(['onboarding/welcome-mobile', 'onboarding/workspace']))
     expect(store.list()).toEqual([])
+  })
+
+  test('dropScreens takes out the elements of each frame of a screen', () => {
+    const { store } = withListener({ ...a, screenId: frameIdOf('onboarding/welcome', { list: 'empty' }) }, mobile, { ...b, screenId: frameIdOf('onboarding/welcome', {}, { width: 390 }) })
+    store.dropScreens(new Set(['onboarding/welcome']))
+    expect(store.list()).toEqual([mobile])
   })
 
   test('clear removes a group', () => {

@@ -6,7 +6,7 @@ Input material is an optional layer of a project. With no `sources/`, do not ask
 
 ## The folder
 
-- **The place is `sources/`**, at the root of the host, next to `openspec/`. In a project of its own (no host), it is in the folder of `AGENTS.md`. Each other path in this file is relative to the folder of `AGENTS.md`, except a Markdown link, which is relative to this file.
+- **The place is `sources/`**, at the root of the app (the folder of its `vite.config.ts`), next to `openspec/`. Each path in this file is relative to that folder, except a Markdown link, which is relative to this file.
 - **The user puts the files there. You read them and never change one:** no edit, no new name, no move, no delete, also not to correct a mistake. What you understood from a material goes into a different file: the [context](./context.md), a [story](./stories.md).
 - **A material can come at any time,** also when the stories and the screens are there. Feedback is a material too.
 - **A name with a date is of help** (`2026-12-11-review.md`), most of all for feedback. It is not a rule: take each file as it is named.

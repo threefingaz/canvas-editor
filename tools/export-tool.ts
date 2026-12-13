@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { messageOf } from '../src/tokens/format.ts'
-import { copyFiles, exportedFiles, exportReport, lockProblem, parseFileList, targetProblem } from './export.ts'
+import { copyFiles, exportedFiles, exportReport, parseFileList, targetProblem } from './export.ts'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const argument = process.argv[2]
@@ -45,13 +45,4 @@ const diff = spawnSync('git', ['diff', '--name-only', '-z', 'HEAD'], { cwd: root
 const exported = new Set(files)
 const changed = diff.status === 0 ? parseFileList(diff.stdout).filter((file) => exported.has(file)).length : 0
 
-// The lock file of the project lists the packages of the pack; a new one is
-// written for the export. This needs the registry.
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-const lock = spawnSync(npm, ['install', '--package-lock-only', '--no-audit', '--no-fund'], {
-  cwd: target,
-  stdio: 'inherit',
-  shell: process.platform === 'win32',
-})
-console.log('')
-console.log(exportReport(target, files.length, lockProblem(lock), changed))
+console.log(exportReport(target, files.length, changed))

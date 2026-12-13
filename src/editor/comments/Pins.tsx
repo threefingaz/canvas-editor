@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { counted } from '../../words.ts'
 import { FrameLayer } from '../canvas/FrameLayer.tsx'
 import type { FrameBox } from '../canvas/layout.ts'
 import type { View } from '../canvas/viewport.ts'
@@ -82,7 +83,7 @@ function FramePins({ view, box, document, onList }: FramePinsProps) {
 
 // The text of a pin for its title and for a screen reader.
 function pinTitle(pin: Pin): string {
-  const comments = pin.ids.length === 1 ? '1 comment' : `${pin.ids.length} comments`
+  const comments = counted(pin.ids.length, 'comment')
   const where = pin.key === screenPin ? ' on the screen' : pin.key === lostPin ? ' whose element is not found' : ''
   return `Pin ${pin.number}: ${comments}${where}${pin.replied ? ', the agent replied' : ''}. Click to open.`
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flowPairs, linkPairs, unknownLinks, unreached, type LinkedScreen } from './links.ts'
+import { linkPairs, unknownLinks, unreached, type LinkedScreen } from './links.ts'
 
 function screen(id: string, links: string[] = [], more: Partial<LinkedScreen> = {}): LinkedScreen {
   const slash = id.lastIndexOf('/')
@@ -29,21 +29,6 @@ describe('linkPairs', () => {
   })
 })
 
-describe('flowPairs', () => {
-  it('leaves out a link of a state that its base has too', () => {
-    const screens = [
-      screen('a/list', ['a/invite']),
-      screen('a/list-removed', ['a/invite', 'a/list'], { stateOf: 'a/list' }),
-      screen('a/invite', ['a/list']),
-    ]
-    expect(flowPairs(screens)).toEqual([
-      { from: 'a/list', to: 'a/invite' },
-      { from: 'a/list-removed', to: 'a/list' },
-      { from: 'a/invite', to: 'a/list' },
-    ])
-  })
-})
-
 describe('unknownLinks', () => {
   it('gives the ids that no screen has, each one time', () => {
     expect(unknownLinks(screen('a/one', ['a/two', 'a/x', 'a/x']), new Set(['a/one', 'a/two']))).toEqual(['a/x'])
@@ -60,15 +45,18 @@ describe('unreached', () => {
     expect(unreached(screens)).toEqual(['a/one', 'a/phone'])
   })
 
-  it('counts no state and no option', () => {
+  it('counts no option', () => {
     const screens = [
       screen('a/one', ['a/two']),
       screen('a/phone'),
       screen('a/two'),
-      screen('a/two-error', [], { stateOf: 'a/two' }),
       screen('a/two-option-1', [], { optionOf: 'a/two' }),
     ]
     expect(unreached(screens)).toEqual(['a/one', 'a/phone'])
+  })
+
+  it('counts no screen of an app with its own router: its links are not known', () => {
+    expect(unreached([screen('a/one', [], { path: '/one' }), screen('a/two', [], { path: '/two' })])).toEqual([])
   })
 
   it('takes the screens of a different width as a flow of their own', () => {

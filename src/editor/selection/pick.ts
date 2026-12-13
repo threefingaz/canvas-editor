@@ -2,11 +2,13 @@ import type { Point } from '../canvas/viewport.ts'
 import { frameWindowOf } from '../frame-window.ts'
 import { cached, groupBy } from '../lists.ts'
 import type { Origin } from '../../requests/format.ts'
+import { prototypeAttribute, readyAttribute, renderErrorAttribute } from '../../runtime/marks.ts'
 import {
   elementOf,
   elementsAt,
   fiberOf,
   hostNode,
+  isReactNode,
   sameComponent,
   screenElement,
   siteOf,
@@ -22,9 +24,9 @@ import {
 // `FrameDocument`, thus the tests give plain objects.
 
 export type FrameDocument = {
+  documentElement: { hasAttribute: (name: string) => boolean }
   elementFromPoint: (x: number, y: number) => Element | null
   body: { getElementsByTagName: (name: string) => ArrayLike<Element> } | null
-  getElementById: (id: string) => { hasChildNodes: () => boolean } | null
 }
 
 // A screen element: its first DOM node, its location (the location part,
@@ -213,12 +215,26 @@ export function samePicks(document: FrameDocument, like: Like, hidden: Hidden): 
   return result
 }
 
-// True when the frame entry (`src/frame/main.tsx`) has rendered into its root.
-// The screen loads after the `load` event of the frame, thus a reloaded frame
-// is empty for a short time.
+// True when the frame shows its screen. The app renders after the `load` event
+// of the frame, and its shell before the module of the screen is there:
+// `<Prototype />` says when the screen is on the page, or its error
+// (`src/runtime/marks.ts`). An app with its own router has no such mark: there
+// the first node that React made says it, in each place of the page where the
+// app mounts, and `refind` waits for an element of the file that it looks for.
 export function screenRendered(document: FrameDocument): boolean {
-  return document.getElementById('root')?.hasChildNodes() ?? false
+  const root = document.documentElement
+  if (root.hasAttribute(prototypeAttribute)) return root.hasAttribute(readyAttribute) || root.hasAttribute(renderErrorAttribute)
+  if (root.hasAttribute(renderErrorAttribute)) return true
+  // The walk ends at the root of the app, after the few nodes of the HTML file.
+  const nodes = document.body?.getElementsByTagName('*') ?? []
+  for (let at = 0; at < nodes.length; at++) if (isReactNode(nodes[at])) return true
+  return false
 }
+
+// True when only the content of the page says that the screen is there.
+const ownRouter = (document: FrameDocument) => !document.documentElement.hasAttribute(prototypeAttribute)
+
+const fileOfLoc = (loc: string) => loc.replace(/:\d+:\d+$/, '')
 
 // The selected element as `refind` reads it.
 export type Found = { node: { ownerDocument: unknown; isConnected: boolean }; loc: string; index: number }
@@ -249,10 +265,12 @@ export function refind(
   document: FrameDocument,
   placeOf: (loc: string) => string | null,
   find: (loc: string, index: number) => Picked | null,
+  hasFile: (file: string) => boolean,
 ): Refind {
   if (selected.node.ownerDocument === document && selected.node.isConnected) return { action: 'keep' }
   if (!screenRendered(document)) return { action: 'wait' }
   const place = placeOf(selected.loc)
+  if (!hasFile(fileOfLoc(selected.loc))) return { action: 'wait' }
   const picked = place === null ? null : find(place, selected.index)
   return picked ? { action: 'select', picked } : { action: 'clear' }
 }
@@ -271,7 +289,12 @@ export function refindAll<S extends Found>(
     picks ??= picksByLoc(document)
     return picks.get(loc)?.[index] ?? null
   }
-  return selected.map((entry) => refind(entry, document, () => placeOf(entry), find))
+  const hasFile = (file: string) => {
+    if (!ownRouter(document)) return true
+    picks ??= picksByLoc(document)
+    return [...picks.keys()].some((loc) => fileOfLoc(loc) === file)
+  }
+  return selected.map((entry) => refind(entry, document, () => placeOf(entry), find, hasFile))
 }
 
 // The place of an element among the element children of its parent node.

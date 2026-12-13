@@ -13,8 +13,8 @@ import { cn } from '../ui/lib/utils.ts'
 import { projectRows, projectTotals, rowNote, totalsText, type ProjectRow } from './model.ts'
 
 // The Project tab of the panel: the whole project on one page. A line with
-// the totals in words, then each flow with its screens: a base screen, its
-// states below it with the mark "State", and how many options a screen has.
+// the totals in words, then each flow with its screens: a base screen
+// and how many options it has.
 // A row shows the title, the width, the count of the deviations (a check for
 // none, nothing while the issues of the screen are not read yet), the count
 // of the open changes, and a note when no link leads to the screen, when it
@@ -64,7 +64,7 @@ export function Project({ listed, onOpenScreen }: ProjectProps) {
             {flow.flow === '' ? 'No flow' : flow.flow}
           </h3>
           <ul className="m-0 list-none p-0">
-            {flow.groups.map((group) => [row(group.base), ...group.states.map(row)])}
+            {flow.rows.map(row)}
           </ul>
         </section>
       ))}
@@ -175,19 +175,16 @@ function deletedAt(time: string): string {
 
 function Row({ row, listed, onOpen }: { row: ProjectRow; listed: boolean; onOpen: () => void }) {
   const note = rowNote(row)
-  const state = row.relation === 'state'
   return (
     <li>
       <button
         type="button"
         className={cn(
           'flex min-h-7 w-full cursor-pointer flex-col justify-center border-0 bg-transparent px-3 py-1 text-left text-xs text-inherit hover:bg-[color:var(--muted)]',
-          state && 'pl-6',
           listed && 'bg-[color:var(--muted)] shadow-[inset_2px_0_0_var(--accent)]',
         )}
         onClick={onOpen}
         data-project-row={row.id}
-        data-project-relation={row.relation}
         data-project-deviations={row.deviations ?? ''}
         data-project-row-changes={row.changes}
       >
@@ -195,7 +192,6 @@ function Row({ row, listed, onOpen }: { row: ProjectRow; listed: boolean; onOpen
           <span className="min-w-0 flex-1 truncate" title={row.title}>
             {row.title}
           </span>
-          {state && <span className="shrink-0 text-[11px] text-[color:var(--muted-foreground)]">State</span>}
           {row.options > 0 && (
             <span className="shrink-0 text-[11px] text-[color:var(--muted-foreground)]" data-project-options={row.options}>
               {counted(row.options, 'option', 'options')}

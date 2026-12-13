@@ -6,9 +6,11 @@
 import { describe, expect, test } from 'vitest'
 import { locationPrefix, parseLoc, setMark } from '../src/editor/locate/fiber.ts'
 import type { LibrarySources } from './jsx.ts'
-import { addSourceLocations, locationPrefix as buildPrefix, screenModuleFile, setMark as buildMark } from './source-location.ts'
+import { defaultSettings } from './options.ts'
+import { addSourceLocations, locationPrefix as buildPrefix, setMark as buildMark } from './source-location.ts'
+import { sourceLocationPlugin } from './source-location-plugin.ts'
 
-const file = 'screens/onboarding/welcome.tsx'
+const file = 'src/screens/onboarding/welcome.tsx'
 const library: LibrarySources = { packages: ['@mui/material'], folders: [] }
 
 // The code after the step, or a failure when the step gives no change.
@@ -102,8 +104,8 @@ describe('addSourceLocations', () => {
   })
 
   test('keeps a quote or an entity in the file name as it is', () => {
-    const out = changed('const a = <p />', 'screens/a "b" &amp;.tsx')
-    expect(out).toBe(String.raw`const a = <p data-loc-1-11={"screens/a \"b\" &amp;.tsx:1:11 p host"} />`)
+    const out = changed('const a = <p />', 'src/screens/a "b" &amp;.tsx')
+    expect(out).toBe(String.raw`const a = <p data-loc-1-11={"src/screens/a \"b\" &amp;.tsx:1:11 p host"} />`)
   })
 
   test('writes the attribute that the editor reads', () => {
@@ -130,8 +132,8 @@ describe('addSourceLocations', () => {
   })
 
   test('writes the relative file that it gets', () => {
-    expect(changed('const a = <p />', 'screens/a/b.tsx')).toBe(
-      'const a = <p data-loc-1-11={"screens/a/b.tsx:1:11 p host"} />',
+    expect(changed('const a = <p />', 'src/screens/a/b.tsx')).toBe(
+      'const a = <p data-loc-1-11={"src/screens/a/b.tsx:1:11 p host"} />',
     )
   })
 })
@@ -206,18 +208,16 @@ describe('addSourceLocations: tag and origin', () => {
     expect(values(code)[0]).toBe(`${file}:2:11 Card.Header library`)
   })
 
-  test('each package of the sources and a folder of the host give `library`', () => {
-    const sources: LibrarySources = { packages: ['@acme/kit', '@acme/icons'], folders: ['../src/ui'] }
+  test('each package of the sources and a folder of the library in the app give `library`', () => {
+    const sources: LibrarySources = { packages: ['@acme/kit', '@acme/icons'], folders: ['src/ui'] }
     const code = [
       "import { Button } from '@acme/kit'",
       "import { StarIcon } from '@acme/icons/star'",
-      "import { Card } from '../../../src/ui/card'",
-      "import { Panel } from '../../../src/ui-old/panel'",
+      "import { Card } from '../../ui/card'",
+      "import { Panel } from '../../ui-old/panel'",
       "import { Row } from '../../parts/row'",
       'const a = <><Button /><StarIcon /><Card /><Panel /><Row /></>',
     ].join('\n')
-    // The screen is `screens/onboarding/welcome.tsx` of a project in
-    // `canvas/` of the host, thus `../../../src/ui` is `src/ui` of the host.
     expect(values(code, sources).map((value) => value.split(' ').slice(1).join(' '))).toEqual([
       'Button library',
       'StarIcon library',
@@ -292,39 +292,35 @@ describe('addSourceLocations: source map', () => {
   })
 })
 
-describe('screenModuleFile', () => {
-  const root = '/project'
+describe('sourceLocationPlugin', () => {
+  // The code of a module after the step of the plugin, or null for no change.
+  function transformed(id: string, code = "import { Card } from '@lib/core'\nexport default () => <Card><i /></Card>\n"): string | null {
+    const settings = { ...defaultSettings, library: ['@lib/core', './src/ui'] }
+    const plugin = sourceLocationPlugin({ settings, root: '/app', base: '/', editor: null })
+    ;(plugin.configResolved as () => void)()
+    const result = (plugin.transform as unknown as (code: string, id: string) => { code: string } | null | undefined)(code, id)
+    return result?.code ?? null
+  }
 
-  test('gives the relative path of a screen file', () => {
-    expect(screenModuleFile('/project/screens/onboarding/welcome.tsx', root, 'screens')).toBe('screens/onboarding/welcome.tsx')
-    expect(screenModuleFile('/project/screens/a.tsx', '/project/', 'screens/')).toBe('screens/a.tsx')
+  test('is only in the dev server: a build has no place in the code', () => {
+    expect(sourceLocationPlugin({ settings: defaultSettings, root: '/app', base: '/', editor: null }).apply).toBe('serve')
   })
 
-  test('gives the relative path of an own component, with the components folder', () => {
-    expect(screenModuleFile('/project/components/Ring.tsx', root, 'components')).toBe('components/Ring.tsx')
-    expect(screenModuleFile('/project/components/Ring.tsx', root, 'screens')).toBeNull()
-    expect(screenModuleFile('/project/components-old/Ring.tsx', root, 'components')).toBeNull()
-    // Only a `.tsx` file gets the locations: the check says so for a `.jsx` own component.
-    expect(screenModuleFile('/project/components/Ring.jsx', root, 'components')).toBeNull()
+  test('a file outside the screens folder gets the places too, with its own path and the origin of each element', () => {
+    for (const path of ['src/screens/a/one.tsx', 'src/Shell.tsx', 'src/parts/Ring.jsx']) {
+      const code = transformed(`/app/${path}`)
+      expect(code, path).toContain(`{"${path}:2:22 Card library"}`)
+      expect(code, path).toContain(`{"${path}:2:28 i host"}`)
+    }
   })
 
-  test('gives null for a .jsx file, which is not a screen', () => {
-    expect(screenModuleFile('/project/screens/a.jsx', root, 'screens')).toBeNull()
+  test('a component that the app imports from a folder of the library has the origin of the library', () => {
+    expect(transformed('/app/src/Shell.tsx', "import { Tag } from './ui/Tag.tsx'\nexport default () => <Tag />\n")).toContain('Tag library"}')
   })
 
-  test('gives null for a module id with a query', () => {
-    expect(screenModuleFile('/project/screens/a.tsx?import', root, 'screens')).toBeNull()
-    expect(screenModuleFile('/project/screens/a.tsx?raw', root, 'screens')).toBeNull()
-  })
-
-  test('gives null for a file outside the screens folder, or of another kind', () => {
-    expect(screenModuleFile('/project/library/provider.tsx', root, 'screens')).toBeNull()
-    expect(screenModuleFile('/project/screens-old/a.tsx', root, 'screens')).toBeNull()
-    expect(screenModuleFile('/project/screens/parts/brand.ts', root, 'screens')).toBeNull()
-    expect(screenModuleFile('/other/screens/a.tsx', root, 'screens')).toBeNull()
-  })
-
-  test('reads a Windows separator as a slash', () => {
-    expect(screenModuleFile('C:\\work\\screens\\a.tsx', 'C:\\work', 'screens')).toBe('screens/a.tsx')
+  test('a file of the library in the app, of a package, of a different folder, and a module with a query stay', () => {
+    for (const id of ['/app/src/ui/Tag.tsx', '/app/node_modules/lib/a.tsx', '/other/src/a.tsx', '/app/src/Shell.tsx?raw', '/app/src/data.ts']) {
+      expect(transformed(id), id).toBeNull()
+    }
   })
 })

@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+import { markedPage } from '../../runtime/marks-fixtures.ts'
 import type { Fiber, Site } from '../locate/fiber.ts'
 import { loc, record } from '../locate/fiber-fixtures.ts'
 import { stylePass, type StylePass } from '../tokens/read-styles.ts'
-import type { LinkNode } from '../../frame/screen-link.ts'
 import {
   brokenLinks,
   collectDelay,
@@ -10,10 +10,13 @@ import {
   innerLocs,
   issueSteps,
   issuesReading,
+  issuesReport,
   issuesWatch,
   placesOf,
+  type LinkNode,
   type Timers,
 } from './collect.ts'
+import { enterFrame } from '../canvas/frame-place.ts'
 import { createScheduler } from './schedule.ts'
 
 function site(line: number, tag: string, origin: Site['origin'] = 'library'): Site {
@@ -91,7 +94,6 @@ type FakeNode = LinkNode & { name: string; parentElement: FakeNode | null; remov
 function node(name: string, parentElement: FakeNode | null = null, href: string | null = null): FakeNode {
   return {
     name,
-    localName: href === null ? 'div' : 'a',
     parentElement,
     getAttribute: (attribute) => (attribute === 'href' ? href : null),
   }
@@ -225,8 +227,9 @@ describe('crossingSites', () => {
 
 // A frame document of plain objects with two screen elements: a `Stack` (a
 // `div`) and a `Chip` (a `span` in it). It has the members that
-// `issueSteps` and `readStyles` read; `styleSheets` can change.
-function issueDocument() {
+// `issueSteps` and `readStyles` read; `styleSheets` can change. `chain` gives
+// other elements, each inside the one before it, and each is a broken link.
+function issueDocument(chain: readonly (readonly [loc: string, tag: string])[] = []) {
   const styleSheets: object[] = []
   const window = {
     getComputedStyle: () => ({ getPropertyValue: () => '', getPropertyPriority: () => '' }),
@@ -239,10 +242,9 @@ function issueDocument() {
   const document = {
     defaultView: window as unknown,
     styleSheets,
-    documentElement: { getAttribute: () => null, scrollWidth: 390, clientWidth: 390 },
+    documentElement: { getAttribute: () => null, hasAttribute: () => false, scrollWidth: 390, clientWidth: 390 },
     body: { getElementsByTagName: () => nodes },
-    getElementById: () => ({ hasChildNodes: () => true }),
-    querySelectorAll: () => [],
+    querySelectorAll: () => (chain.length === 0 ? [] : nodes),
   }
   const host = (tag: string, parent: Fiber, parentNode: Element | null) => {
     const fiber = record(tag, null, parent)
@@ -254,7 +256,7 @@ function issueDocument() {
       ownerDocument: document,
       parentNode,
       parentElement: parentNode,
-      getAttribute: () => null,
+      getAttribute: (name: string) => (chain.length > 0 && name === 'href' ? '#/gone' : null),
       matches: () => false,
       __reactFiber$test: fiber,
     } as unknown as Element
@@ -263,6 +265,14 @@ function issueDocument() {
     return { fiber, node }
   }
   const root = record(null, null, null)
+  if (chain.length > 0) {
+    let [parent, parentNode]: [Fiber, Element | null] = [root, null]
+    for (const [place, tag] of chain) {
+      const inner = host('a', record(function Part() {}, loc(place, tag, 'library'), parent), parentNode)
+      ;[parent, parentNode] = [inner.fiber, inner.node]
+    }
+    return { document: document as unknown as Document, raw: document }
+  }
   const stack = record(function StackRoot() {}, loc('screens/a.tsx:10:5', 'Stack', 'library'), root)
   const div = host('div', stack, null)
   const chip = record(function ChipRoot() {}, loc('screens/a.tsx:12:9', 'Chip', 'library'), div.fiber)
@@ -273,7 +283,7 @@ function issueDocument() {
 describe('issueSteps', () => {
   test('one step before each place and one before the result', () => {
     const { document } = issueDocument()
-    const steps = issueSteps(document, [], [], [], null, stylePass(document))
+    const steps = issueSteps(document, [], [], [], null, stylePass(document), null)
     let count = 0
     let step = steps.next()
     while (!step.done) {
@@ -285,17 +295,51 @@ describe('issueSteps', () => {
     const list = step.value
     expect(list).not.toBeNull()
 
-    const again = issueSteps(document, [], [], [], 'no such base', stylePass(document))
+    const again = issueSteps(document, [], [], [], 'no such base', stylePass(document), null)
     let last = again.next()
     while (!last.done) last = again.next()
     expect(last.value).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'relation' })]))
     expect(last.value?.filter((issue) => issue.kind !== 'relation')).toEqual(list)
   })
 
+  test('with the file of the screen, the shell of the app is left out, and a part inside the screen is not', () => {
+    const { document } = issueDocument([
+      ['src/App.tsx:5:3', 'Shell'],
+      ['src/screens/a.tsx:10:5', 'Stack'],
+      ['src/parts/Badge.tsx:3:3', 'Badge'],
+    ])
+    const linked = (file: string | null) => {
+      const steps = issueSteps(document, [], [], ['a'], null, stylePass(document), file)
+      let last = steps.next()
+      while (!last.done) last = steps.next()
+      return last.value?.flatMap((issue) => (issue.kind === 'broken-link' ? [issue.target.tag] : [])).sort()
+    }
+    expect(linked('src/screens/a.tsx')).toEqual(['Badge', 'Stack'])
+    expect(linked('src/screens/b.tsx')).toEqual([])
+    // An app with its own router has no file of a screen, and `#/gone` is an
+    // address of that router.
+    expect(linked(null)).toEqual([])
+  })
+
+  test('an app with its own router: each element of the page is read', () => {
+    const { document } = issueDocument([
+      ['src/App.tsx:5:3', 'Shell'],
+      ['src/pages/a.tsx:10:5', 'Stack'],
+    ])
+    const steps = (file: string | null) => {
+      const all = issueSteps(document, [], [], ['a'], null, stylePass(document), file)
+      let count = 0
+      while (!all.next().done) count += 1
+      return count
+    }
+    // One step for each element, and one for the result.
+    expect([steps(null), steps('src/pages/a.tsx')]).toEqual([3, 2])
+  })
+
   test('a screen that is not rendered yet gives no list, with no step', () => {
     const { document, raw } = issueDocument()
-    raw.getElementById = () => ({ hasChildNodes: () => false })
-    expect(issueSteps(document, [], [], [], null, stylePass(document)).next()).toEqual({ done: true, value: null })
+    raw.body.getElementsByTagName = () => []
+    expect(issueSteps(document, [], [], [], null, stylePass(document), null).next()).toEqual({ done: true, value: null })
   })
 })
 
@@ -308,12 +352,12 @@ describe('issuesReading', () => {
   test('a frame with no window has nothing to read', () => {
     const { document, raw } = issueDocument()
     raw.defaultView = null
-    expect(issuesReading(document, (pass) => issueSteps(document, [], [], [], null, pass), report().report).begin()).toBeNull()
+    expect(issuesReading(document, (pass) => issueSteps(document, [], [], [], null, pass, null), report().report).begin()).toBeNull()
   })
 
   test('the steps hold while their pass holds, and are not live when the frame lost its window', () => {
     const { document, raw } = issueDocument()
-    const steps = issuesReading(document, (pass) => issueSteps(document, [], [], [], null, pass), report().report).begin()
+    const steps = issuesReading(document, (pass) => issueSteps(document, [], [], [], null, pass, null), report().report).begin()
     if (!steps) throw new Error('no steps')
     // The first element read the stylesheets.
     steps.next()
@@ -336,7 +380,7 @@ describe('issuesReading', () => {
     const { log, report: reported } = report()
     // Each step takes 6 ms: a slice runs two steps.
     const slow = (document: Document) => (pass: StylePass) => {
-      const steps = issueSteps(document, [], [], [], null, pass)
+      const steps = issueSteps(document, [], [], [], null, pass, null)
       return {
         next: () => {
           time += 6
@@ -351,6 +395,64 @@ describe('issuesReading', () => {
     while (tasks.length > 0) tasks.shift()?.()
     expect(log).toHaveLength(1)
     expect(log[0]).toMatch(/^done \[/)
+  })
+})
+
+describe('issuesReport', () => {
+  const setup = (ready: string) => {
+    const page = markedPage()
+    page.prototype()
+    page.ready(ready)
+    const calls: unknown[] = []
+    const report = issuesReport(
+      { documentElement: page.root, location: null } as unknown as Document,
+      { id: 'a/one?state=size%3Alarge', screenId: 'a/one' },
+      (list) => void calls.push(['set', list]),
+      (text) => void calls.push(['fail', text]),
+    )
+    return { calls, report }
+  }
+
+  test('a list goes to the store of its frame, and a screen that is not there yet gives none', () => {
+    const { calls, report } = setup('a/one')
+    report.done([])
+    report.done(null)
+    expect(calls).toEqual([['set', []], ['fail', null], ['fail', null]])
+  })
+
+  test('the list of a different screen in the frame is not the one of its screen', () => {
+    const { calls, report } = setup('a/two')
+    report.done([])
+    expect(calls).toEqual([['fail', null]])
+  })
+
+  test('the list of a different combination, and the error of a different screen, are not of the frame', () => {
+    const page = markedPage()
+    page.prototype()
+    page.ready('a/one')
+    const document = { documentElement: page.root, location: { pathname: '/', search: '?canvas-frame', hash: '#/a/one' } }
+    enterFrame(document, { operating: true, asked: true, last: null, elsewhere: ({ hash }) => hash !== '#/a/one' })
+    const set = vi.fn()
+    const report = issuesReport(document as unknown as Document, { id: 'a/one', screenId: 'a/one' }, set, () => {})
+    document.location.search = '?canvas-frame&state=size%3Alarge'
+    report.done([])
+    page.root.removeAttribute('data-canvas-ready')
+    page.error('Boom')
+    document.location = { pathname: '/', search: '?canvas-frame', hash: '#/a/two' }
+    report.done([])
+    expect(set).not.toHaveBeenCalled()
+    document.location.hash = '#/a/one'
+    report.done([])
+    expect(set).toHaveBeenCalledTimes(1)
+  })
+
+  test('an error names the frame and its cause', () => {
+    const { calls, report } = setup('a/one')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    report.failed(new Error('Boom'))
+    expect(calls).toEqual([['fail', 'Cannot read the issues of a/one?state=size%3Alarge: Boom']])
+    expect(log).toHaveBeenCalledTimes(1)
+    log.mockRestore()
   })
 })
 

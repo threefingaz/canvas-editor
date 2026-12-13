@@ -57,7 +57,7 @@ A main menu is on nearly each site. Use it to say what the product is.
 
 ## Addresses
 
-A screen on the canvas has no address, but when a design names one: the address is read by people, thus it has words and no numeric ids where a name exists, and each part of the path can be removed to get the parent ("…/posts/58" above "…/posts").
+The address of a screen of the prototype is made by the tool. When a design names the address of the product: it is read by people, thus it has words and no numeric ids where a name exists, and each part of the path can be removed to get the parent ("…/posts/58" above "…/posts").
 
 ## What to draw
 

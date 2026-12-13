@@ -1,5 +1,5 @@
 // The record of a running dev server: `.canvas/dev.json` of the project,
-// `{ "port", "pid", "url" }`. `canvas dev` writes it when the server listens
+// `{ "port", "pid", "url" }`. The plugin writes it when the server listens
 // and removes it when the process ends; `canvas status` reads it and says
 // where the dev server runs. A record of a process that is gone (the process
 // was killed) counts as no record.
@@ -9,8 +9,7 @@
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
-import { config } from '../canvas.config.ts'
-import { readText, slashes } from './project.ts'
+import { readText, slashes, workFolder } from './project.ts'
 
 export type DevRecord = { port: number; pid: number; url: string }
 
@@ -18,7 +17,7 @@ export const devRecordName = 'dev.json'
 
 // The path of the record of a project.
 export function devRecordPath(project: string): string {
-  return posix.join(slashes(project), config.work, devRecordName)
+  return posix.join(slashes(project), workFolder, devRecordName)
 }
 
 // The address of a dev server: the local address that Vite resolved, else

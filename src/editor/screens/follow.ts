@@ -1,7 +1,7 @@
 import type { AppliedAction, IdChange, ScreenAction } from '../../requests/api.ts'
 import type { Edit } from '../../requests/format.ts'
 import { sameEdits } from '../requests/sync.ts'
-import { groupMembers, type RelatedScreen } from '../../related/groups.ts'
+import { optionsOf, type RelatedScreen } from '../../related/groups.ts'
 import type { BubbleStore } from '../comments/bubble-store.ts'
 import type { EditsStore } from '../edits/store.ts'
 import type { IssuesStore } from '../issues/store.ts'
@@ -11,8 +11,8 @@ import type { ActionResult, ScreensClient } from './client.ts'
 
 // The editor around a screen action of the tool (`tools/screen-ops.ts`):
 //
-// - Before it: a rename and a delete move the request files of the screen,
-//   its states and its options. The action is off while a save of one of them
+// - Before it: a rename and a delete move the request files of the screen
+//   and its options. The action is off while a save of one of them
 //   is pending or failed, thus no edit is lost, and no late save writes a
 //   file at the old id.
 // - While it runs: the request sync holds the moved screens (`hold`): they
@@ -43,11 +43,11 @@ export function idChanges(screens: readonly IdChange[]): { drop: string[]; load:
 }
 
 // The screens whose request files an action moves: for a rename and a delete,
-// the screen, its states, and the options of these; none for a move in the
+// the screen and its options; none for a move in the
 // row, a new title and a restore.
 export function movedScreens(list: readonly RelatedScreen[], action: ScreenAction): string[] {
   if (action.action !== 'rename' && action.action !== 'delete') return []
-  return [action.screen, ...groupMembers(list, action.screen).map((screen) => screen.id)]
+  return [action.screen, ...optionsOf(list, action.screen).map((screen) => screen.id)]
 }
 
 // The screens whose request files an action moves or changes: the moved

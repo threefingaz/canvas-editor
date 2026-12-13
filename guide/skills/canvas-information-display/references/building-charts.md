@@ -6,7 +6,7 @@ If the project has a chart component, use it, and check its output against the s
 
 ## Each size comes from the data
 
-- **Compute, do not draw by eye.** Keep the values in an array in the screen file. When two or more screens show the same data (two widths, two states), keep the arrays in one plain data file with no markup in the folder of the flow, and read it in each screen; data typed two times drift apart. The height or width of each mark is its value divided by the top of the scale, as a percent of the plot area. A mark whose size is typed by hand is a picture with the shape of a chart.
+- **Compute, do not draw by eye.** Keep the values in an array in the screen file. When two or more screens show the same data, keep the arrays in one plain data file with no markup in the folder of the flow, and read it in each screen; data typed two times drift apart. The height or width of each mark is its value divided by the top of the scale, as a percent of the plot area. A mark whose size is typed by hand is a picture with the shape of a chart.
 - **One scale for the whole chart**, written down one time: its top and its marked values. Charts that the person compares share the scale.
 - **Check each mark against its label** after you write it: the bar for 2,894 on a scale to 3,500 is 83% high.
 - **The data in the file are the data on the screen.** If the text says a total, the values add up to it. A number in a heading or a sentence is computed from the same arrays, or checked against them; a value that cannot be computed from them (a median of the week from medians of days) is one more named value in the data.

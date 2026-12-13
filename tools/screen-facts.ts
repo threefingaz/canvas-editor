@@ -19,22 +19,22 @@
 //   a wrong mark shows a default of the library as a value of the screen, and
 //   a missing mark would hide a deviation;
 // - each number that stands for pixels: a number under a key of a size
-//   (`sizeKeys`: `fontSize`, `borderRadius`, `padding`) that the pack does
-//   not name as a key of a scale of its theme (`scaleKeys` in its manifest).
-//   With no such list in the manifest, only a size of the font counts, and
+//   (`sizeKeys`: `fontSize`, `borderRadius`, `padding`) that the app does
+//   not name as a key of a scale of its theme (the option `scaleKeys`).
+//   With no such list, only a size of the font counts, and
 //   only for the mark of the element, not as a finding;
 // - each literal link to a screen (`href="#/<id>"`);
-// - what a picture of one state must not have: a handler, a hook, a
-//   `className`, an import of the tool or of a module with JSX, a placeholder
-//   text.
+// - each call of `useControl`: a control gives the screen its states;
+// - what the check reads for its findings: a `className`, the imports of the
+//   app and of the tool, a placeholder text, a note of the author.
 //
 // The place of a fact is the place of its element: the `<` of the opening
 // tag, 1-based, as the location attribute and a target of a request have it.
 
 import { parseSync, Visitor } from 'vite'
-import { screenIdFromHash } from '../src/frame/screen-link.ts'
+import { screenIdFromHash } from '../src/runtime/screen-link.ts'
 import type { Origin } from '../src/requests/format.ts'
-import { fragmentNames, importSources, isFragment, moduleSources, originOf, position, type LibrarySources } from './jsx.ts'
+import { fragmentNames, importSources, isFragment, moduleSources, originOf, position, type LibrarySources, type Program } from './jsx.ts'
 
 export type Place = { line: number; column: number }
 
@@ -62,14 +62,12 @@ export type ScreenFacts = {
   links: LinkFact[]
   // The places of the elements that set a value in the file.
   sets: Place[]
-  // The behavior that a picture of one state must not have: a handler
-  // (`onClick`) and a hook (`useState`).
-  behavior: (Place & { text: string })[]
+  // The places of the calls of `useControl` of the runtime.
+  controls: Place[]
   // The elements with a `className` attribute.
   classNames: (Place & { tag: string })[]
-  // The imports, re-exports and `import()` calls of a file of the project (a
-  // relative path) and of a virtual module of the tool. The check decides which of them a screen must not
-  // have (`forbiddenImport` in `check.ts`).
+  // The imports, re-exports and `import()` calls of a file of the app (a
+  // relative path), of the tool, and of a virtual module.
   imports: (Place & { source: string })[]
   // The places of a placeholder text ("Lorem ipsum").
   placeholders: Place[]
@@ -223,15 +221,15 @@ export const sizeKeys: ReadonlySet<string> = new Set([
   'columnGap',
 ])
 
-// With no list of the pack, only a size of the font is taken as pixels: a
+// With no list, only a size of the font is taken as pixels: a
 // number under each other key can be a step of a scale.
 const fontKeys: ReadonlySet<string> = new Set(['fontSize', 'letterSpacing'])
 
 // The keys of the text style whose number is not a count of pixels.
 const textKeys: ReadonlySet<string> = new Set(['lineHeight', 'fontWeight'])
 
-// The keys whose number is a step of a scale of the theme: `scaleKeys` of the
-// manifest of the pack, or null when the pack does not say.
+// The keys whose number is a step of a scale of the theme: the option
+// `scaleKeys` of the plugin, or null when it is not there.
 export type ScaleKeys = ReadonlySet<string> | null
 
 function isPixelKey(key: string, scale: ScaleKeys): boolean {
@@ -321,8 +319,6 @@ export type TagValues = {
   raw: { attribute: string; text: string; number?: true }[]
   // The text literals of the `href` attribute, with their places.
   hrefs: (TextRange & { text: string })[]
-  // The names of the attributes that are a handler (`onClick`).
-  handlers: string[]
   // The element has a `className` attribute.
   className: boolean
   // The element sets a value in the file (see the head of this module).
@@ -335,7 +331,7 @@ export type TagValues = {
 }
 
 export function tagValues(node: { attributes: readonly unknown[] }, code: string, scale: ScaleKeys = null): TagValues {
-  const values: TagValues = { style: false, raw: [], hrefs: [], handlers: [], className: false, sets: false, values: [] }
+  const values: TagValues = { style: false, raw: [], hrefs: [], className: false, sets: false, values: [] }
   const marked = new Set<string>()
   let open = false
   for (const attribute of node.attributes as Node[]) {
@@ -345,7 +341,6 @@ export function tagValues(node: { attributes: readonly unknown[] }, code: string
     literalTexts(attribute.value as Node | null, texts)
     if (name === 'style') values.style = true
     if (name === 'className') values.className = true
-    if (/^on[A-Z]/.test(name) && (attribute.value as Node | null)?.type === 'JSXExpressionContainer') values.handlers.push(name)
     if (name === 'href') values.hrefs.push(...texts.map(({ text, start, end }) => ({ text, start, end })))
     if (noValue.has(name)) continue
     for (const { text, nested } of texts) {
@@ -359,7 +354,7 @@ export function tagValues(node: { attributes: readonly unknown[] }, code: string
     // the name of the override is different in each library.
     const found: Found = { numbers: [], computed: false }
     findNumbers(attribute.value as Node | null, name, scale, false, found)
-    // With no list of the pack a number is not a finding: it only marks its
+    // With no list a number is not a finding: it only marks its
     // element, thus the Issues list of the editor shows its value.
     if (scale !== null) for (const text of found.numbers) values.raw.push({ attribute: name, text, number: true })
     if (found.computed || found.numbers.length > 0) values.sets = true
@@ -388,20 +383,38 @@ export function isAuthorNote(text: string): boolean {
   return authorNote.test(text) || openMark.test(text)
 }
 
+// The module of the runtime, which a screen imports, and the other modules of
+// the tool.
+export const runtimeModule = 'canvas-editor/runtime'
+const isToolModule = (source: string) => source === 'canvas-editor' || source.startsWith('canvas-editor/')
+
+// The local names of `useControl` of the runtime.
+function controlNames(program: Program): Set<string> {
+  const names = new Set<string>()
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || statement.source.value !== runtimeModule) continue
+    for (const specifier of statement.specifiers ?? []) {
+      if (specifier.type === 'ImportSpecifier' && specifier.imported.type === 'Identifier' && specifier.imported.name === 'useControl') names.add(specifier.local.name)
+    }
+  }
+  return names
+}
+
 // Throws with the message of the parser when the code has a syntax error.
 // `library` is the sources of the library, or null when no library
 // is connected: then no element has the origin `library`. `scale` is the list
-// of the scale keys of the pack, or null.
+// of the scale keys of the app, or null.
 export function screenFacts(code: string, file: string, library: LibrarySources | null, scale: ScaleKeys = null): ScreenFacts {
   const { program, errors } = parseSync(file, code)
   if (errors.length > 0) throw new Error(`${file}: ${errors[0].message}`)
 
   const fragments = fragmentNames(program)
   const imports = importSources(program)
-  const facts: ScreenFacts = { elements: [], styles: [], raw: [], links: [], sets: [], behavior: [], classNames: [], imports: [], placeholders: [], authorNotes: [] }
+  const controls = controlNames(program)
+  const facts: ScreenFacts = { elements: [], styles: [], raw: [], links: [], sets: [], controls: [], classNames: [], imports: [], placeholders: [], authorNotes: [] }
 
   for (const { at, source } of moduleSources(program)) {
-    if (source.startsWith('.') || source.startsWith('/') || source.startsWith('virtual:')) facts.imports.push({ ...position(code, at), source })
+    if (source.startsWith('.') || source.startsWith('/') || source.startsWith('virtual:') || isToolModule(source)) facts.imports.push({ ...position(code, at), source })
   }
 
   new Visitor({
@@ -419,7 +432,6 @@ export function screenFacts(code: string, file: string, library: LibrarySources 
       if (values.className) facts.classNames.push({ ...place, tag })
       if (values.sets) facts.sets.push(place)
       for (const raw of values.raw) facts.raw.push({ ...place, tag, ...raw })
-      for (const handler of values.handlers) facts.behavior.push({ ...place, text: `${tag}: the handler \`${handler}\`` })
       for (const { text: href, start, end } of values.hrefs) {
         const id = screenIdFromHash(href)
         if (id !== null) facts.links.push({ ...place, tag, href, id, range: { start, end } })
@@ -437,18 +449,8 @@ export function screenFacts(code: string, file: string, library: LibrarySources 
       if (isAuthorNote(node.value.raw)) facts.authorNotes.push(position(code, node.start))
     },
     CallExpression(node) {
-      // A hook: a screen is a picture of one state.
       const callee = node.callee as unknown as Node
-      // `useState(…)` and `React.useState(…)`; a method of a different object
-      // with such a name, and a computed member (`React[useKey]`), is no hook.
-      const object = callee.type === 'MemberExpression' && callee.computed !== true ? (callee.object as Node) : null
-      const name =
-        callee.type === 'Identifier'
-          ? (callee.name as string)
-          : object?.type === 'Identifier' && object.name === 'React'
-            ? ((callee.property as Node).name as string | undefined)
-            : undefined
-      if (name !== undefined && /^use[A-Z]/.test(name)) facts.behavior.push({ ...position(code, node.start), text: `the hook \`${name}\`` })
+      if (callee.type === 'Identifier' && controls.has(callee.name as string)) facts.controls.push(position(code, node.start))
     },
   }).visit(program)
 

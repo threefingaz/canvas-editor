@@ -107,7 +107,6 @@ describe('the marker in the other readers of a screen file', () => {
     const facts = screenFacts(marked, file, null)
     const plain = screenFacts(marked.replace('{/* canvas-part */}', ''), file, null)
     expect(facts.elements.map((element) => element.tag)).toEqual(plain.elements.map((element) => element.tag))
-    expect(facts.behavior).toEqual([])
     expect(facts.placeholders).toEqual([])
     expect(facts.raw).toEqual([])
   })

@@ -1,7 +1,7 @@
 import type { Token, TokenGroup, TokenMediaValue } from './format.ts'
 
 // The tokens of a stylesheet: each custom property of the root rules
-// (`:root`, `html`, `:host`) becomes a token. A token entry of a pack calls it
+// (`:root`, `html`, `:host`) becomes a token. The token entry of an app calls it
 // with the text of the stylesheet of the library:
 //
 //   tokensFromCss(readFileSync(require.resolve('<library>/styles.css'), 'utf8'))

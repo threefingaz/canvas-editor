@@ -18,7 +18,7 @@ const screens = [
   { id: 'onboarding/welcome', title: 'Welcome' },
   { id: 'onboarding/welcome-option-1', title: 'Welcome, option 1: two columns', optionOf: 'onboarding/welcome' },
   { id: 'onboarding/workspace', title: 'Workspace' },
-  { id: 'onboarding/workspace-email-error', title: 'Workspace, email error', stateOf: 'onboarding/workspace' },
+  { id: 'onboarding/invites', title: 'Invites' },
   { id: 'settings/workspace', title: 'Workspace' },
 ]
 
@@ -32,9 +32,9 @@ const lists: Preset[][] = [
   elementPresets('host', false),
   elementPresets('local', true),
   linkPresets(screens, 'onboarding/welcome'),
-  screenPresets(base, widths, true),
-  screenPresets({ ...base, stateOf: 'onboarding/welcome' }, widths, false),
-  screenPresets({ ...base, optionOf: 'onboarding/welcome' }, widths, false),
+  screenPresets(base, widths),
+  screenPresets({ ...base, optionOf: 'onboarding/welcome' }, widths),
+  screenPresets({ ...base, path: '/workspace' }, widths),
 ]
 
 describe('elementPresets', () => {
@@ -71,7 +71,7 @@ describe('elementPresets', () => {
 
   test('the next state names the form of a state', () => {
     const next = elementPresets('library', false).find((preset) => preset.key === 'next-state')
-    expect(next?.text).toContain('`stateOf`')
+    expect(next?.text).toContain('`useControl`')
   })
 })
 
@@ -79,7 +79,7 @@ describe('linkPresets', () => {
   test('each other screen that is not an option', () => {
     expect(keys(linkPresets(screens, 'onboarding/welcome'))).toEqual([
       'link:onboarding/workspace',
-      'link:onboarding/workspace-email-error',
+      'link:onboarding/invites',
       'link:settings/workspace',
     ])
   })
@@ -89,18 +89,24 @@ describe('linkPresets', () => {
     expect(first.text).toBe('Link this control to the screen `onboarding/workspace`: `href="#/onboarding/workspace"`.')
   })
 
+  test('a screen of an app with its own router is at its address, not at a hash of its id', () => {
+    const [{ text }] = linkPresets([{ id: 'clients/card', title: 'Card', path: '/clients/42' }], 'clients/list')
+    expect(text).toContain('`/clients/42`')
+    expect(text).not.toContain('#/')
+  })
+
   test('two equal titles get their ids', () => {
     const labels = linkPresets(screens, 'onboarding/welcome').map((preset) => preset.label)
     expect(labels).toEqual([
       'Workspace (onboarding/workspace)',
-      'Workspace, email error',
+      'Invites',
       'Workspace (settings/workspace)',
     ])
   })
 
   test('a title that only the screen itself or an option repeats stays plain', () => {
     const labels = linkPresets(screens, 'settings/workspace').map((preset) => preset.label)
-    expect(labels).toEqual(['Welcome', 'Workspace', 'Workspace, email error'])
+    expect(labels).toEqual(['Welcome', 'Workspace', 'Invites'])
   })
 
   test('no screen to link to', () => {
@@ -110,12 +116,12 @@ describe('linkPresets', () => {
 
 describe('screenPresets', () => {
   test('a phone width is named as the mobile width', () => {
-    const labels = screenPresets(base, widths, false).filter((preset) => preset.key.startsWith('width-')).map((preset) => preset.label)
-    expect(labels).toEqual(['Draw at 1024 px', 'Mobile width (390 px)'])
+    const labels = screenPresets(base, widths).filter((preset) => preset.key.startsWith('width-')).map((preset) => preset.label)
+    expect(labels).toEqual(['Fit to 1024 px', 'Mobile width (390 px)'])
   })
 
-  test('a base screen with states', () => {
-    expect(keys(screenPresets(base, widths, true))).toEqual([
+  test('a base screen', () => {
+    expect(keys(screenPresets(base, widths))).toEqual([
       'missing-states',
       'state-empty',
       'state-loading',
@@ -123,7 +129,6 @@ describe('screenPresets', () => {
       'next-screen',
       'width-1024',
       'width-390',
-      'update-states',
       'fix-deviations',
       'design-check',
       'simplify-screen',
@@ -131,28 +136,29 @@ describe('screenPresets', () => {
     ])
   })
 
-  test('a base screen with no states', () => {
-    expect(keys(screenPresets(base, widths, false))).not.toContain('update-states')
-  })
-
   test('the widths leave out the width of the screen', () => {
-    const presets = screenPresets({ ...base, width: 390 }, widths, false)
+    const presets = screenPresets({ ...base, width: 390 }, widths)
     expect(keys(presets).filter((key) => key.startsWith('width-'))).toEqual(['width-1440', 'width-1024'])
     expect(presets.find((preset) => preset.key === 'width-1024')).toEqual({
       key: 'width-1024',
-      label: 'Draw at 1024 px',
-      text: 'Draw this screen for the width 1024 px as a new screen file in the same flow.',
+      label: 'Fit to 1024 px',
+      text: 'Make this screen work at the width 1024 px too, in the same file.',
     })
   })
 
-  test('a state and an option have no states and no second width', () => {
+  test('an option has no states and no second width', () => {
     const rest = ['fix-deviations', 'design-check', 'simplify-screen', 'link-flow']
-    expect(keys(screenPresets({ ...base, stateOf: 'onboarding/welcome' }, widths, true))).toEqual(rest)
-    expect(keys(screenPresets({ ...base, optionOf: 'onboarding/welcome' }, widths, false))).toEqual(rest)
+    expect(keys(screenPresets({ ...base, optionOf: 'onboarding/welcome' }, widths))).toEqual(rest)
+  })
+
+  test('a screen of an app with its own router has the same list, with no screen file and no check of it', () => {
+    const presets = screenPresets({ ...base, path: '/workspace' }, widths)
+    expect(keys(presets)).toEqual(keys(screenPresets(base, widths)))
+    for (const { text } of presets) expect(text).not.toMatch(/canvas check|screen file|in the same file/)
   })
 
   test('the check names the screen', () => {
-    const fix = screenPresets(base, widths, false).find((preset) => preset.key === 'fix-deviations')
+    const fix = screenPresets(base, widths).find((preset) => preset.key === 'fix-deviations')
     expect(fix?.text).toContain('`canvas check -- onboarding/workspace`')
   })
 })
@@ -205,7 +211,7 @@ describe('groupPresets', () => {
 
   test('the screens that each screen of the group can link to', () => {
     const shared = groupPresets([linkPresets(screens, 'onboarding/welcome'), linkPresets(screens, 'onboarding/workspace')])
-    expect(keys(shared)).toEqual(['link:onboarding/workspace-email-error', 'link:settings/workspace'])
+    expect(keys(shared)).toEqual(['link:onboarding/invites', 'link:settings/workspace'])
   })
 
   test('none with no list, and with an element that has no request', () => {

@@ -2,7 +2,7 @@
 
 Motion is each change on a screen that takes time: a panel that opens, a row that goes away, a screen that comes in. This file is about what motion is for and what makes it good.
 
-The rules hold for a screen that operates and for a screen that is a picture of one state (see section 5 of `SKILL.md`). On a screen that operates, build the motion as this file says. On a picture, draw the two states so that a good motion between them is possible, and name the motion in your report.
+Build a motion where the task needs one, with what the library gives, as this file says. Where you leave one out, build the two states so that a good motion between them is possible, and name it in your report.
 
 If the design system has transitions of its own (in its components, or as a scale of durations and curves), use them and add no values of your own.
 
@@ -67,9 +67,9 @@ These four qualities can pull apart. To make a motion coordinated or clean, you 
 - **The same change has the same motion** on each screen of the product.
 - **Look at it slowed down, and at the hundredth time.**
 
-## When the screen is a picture
+## A motion that you did not build
 
-Name each motion in your report, one line for each place:
+Name it in your report, one line for each place:
 
 - which change has a motion, and which of the four purposes it has;
 - what stays in place, what grows or comes in, and from where;
@@ -82,4 +82,4 @@ Name no motion that has no purpose, and none for a thing that the person does ma
 - Two states of one screen with their common parts at the same place and size.
 - A new part with a clear origin: below the row that was pressed, at the edge from which it comes.
 - No state that differs from the one before it in each part.
-- On a screen that operates: short motions that start with the action, and no motion with no purpose.
+- Short motions that start with the action, and no motion with no purpose.

@@ -4,9 +4,10 @@ import { tokenStore } from './token-store.ts'
 
 export { useTokenFile } from './token-store.ts'
 
-// `tokens.json` of the project (`tokens` in `canvas.config.ts`), as the text
-// of `virtual:canvas-tokens` (`tools/tokens-plugin.ts`); null when the project
-// has no file, thus the editor builds and runs without it.
+// `.canvas/tokens.json` of the app, written from its token entry (the option
+// `tokens` of the plugin), as the text of `virtual:canvas-tokens`
+// (`tools/tokens-plugin.ts`); null when the app has no file, thus the editor
+// builds and runs without it.
 
 // The tokens of the editor, for the inspector, the preview and the Issues
 // list. Read them from the store, not once at the start of a module.

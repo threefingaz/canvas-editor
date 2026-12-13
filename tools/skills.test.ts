@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { agentSentence, guidePath, olderAgentSentence } from '../src/editor/requests/agent-sentence.ts'
+import { agentSentence, toolGuidePath, olderAgentSentence } from '../src/editor/requests/agent-sentence.ts'
 
 // The skills of the tool, `guide/skills/<name>/SKILL.md`. An agent loads a
 // skill by its name and its description: the name must be the name of the
@@ -47,7 +47,7 @@ describe('the skills of the tool', () => {
 
   test('the skill of the requests is found by the fixed sentence, also with the guide in a sub folder', () => {
     const description = head('canvas-apply').get('description')
-    expect(description).toContain(agentSentence(guidePath).replace(/\.$/, ''))
+    expect(description).toContain(agentSentence(toolGuidePath).replace(/\.$/, ''))
     expect(description).toContain(agentSentence('canvas/AGENTS.md').replace(/\.$/, ''))
   })
 

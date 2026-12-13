@@ -1,10 +1,7 @@
-// The token entry of a pack imports the types of a token and the helpers that
-// make the tokens (`tokensFromCss`, `variablesFromCss`, `tokensFromObject`) from here, by the
-// name `canvas-editor/tokens`: one alias to this file in the Vite config of
-// the tool (`tools/react-resolve.ts`, `toolAliases`; also for the token
-// script), in `vitest.config.ts`, and in `paths` of `tsconfig.app.json`. A
-// relative path into the tool would not hold for a project in a different
-// folder.
+// The token entry of an app (the option `tokens` of the plugin) imports the
+// types of a token and the helpers that make the tokens (`tokensFromCss`,
+// `variablesFromCss`, `tokensFromObject`) from here, by the name
+// `canvas-editor/tokens` (`tokensAlias` in `tools/tool-aliases.ts`).
 
 export {
   tokenGroups,

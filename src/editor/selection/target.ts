@@ -1,4 +1,5 @@
 import type { Target } from '../../requests/format.ts'
+import { frameEntryOf } from '../canvas/frame-controls.ts'
 import { inLiveFrame } from '../frame-window.ts'
 import { targetOf } from '../inspector/edit.ts'
 import { elementOf, siteOf, type Site } from '../locate/fiber.ts'
@@ -45,7 +46,7 @@ export function groupMembers(
 ): Member[] | null {
   const placed = selected.flatMap((entry, index) => {
     const site = sites[index]
-    const screen = screens.find((item) => item.id === entry.screenId)
+    const screen = frameEntryOf(screens, entry.screenId)
     return site && screen && inLiveFrame(entry.node) ? [{ selected: entry, site, screen }] : []
   })
   if (placed.length !== selected.length) return null

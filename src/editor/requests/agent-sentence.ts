@@ -2,18 +2,19 @@
 // project, the `AGENTS.md` that the agent reads first; the agent finds the
 // rest there: the folder of the request files, the skill `canvas-apply` and
 // the full guide `guide/requests.md`. The path of the guide is relative to the
-// folder where the agent works (`AGENTS.md` when the project is that folder,
-// `canvas/AGENTS.md` in a host). The skill `canvas-apply` has the form in its
-// description (a test checks it).
+// root of the app, where the agent works. The skill `canvas-apply` has the form
+// in its description (a test checks it).
 export function agentSentence(guide: string): string {
   return `Apply the canvas requests as ${guide} says.`
 }
 
-// The path of the guide when the project is the folder where the agent works,
-// as in the tool repository. The dev server gives the editor the path of each
-// project (`guidePathOf` in `tools/project.ts`, `project.guide` of
-// `virtual:canvas-screens`).
-export const guidePath = 'AGENTS.md'
+// The copy of the guide in an app, from its root (`guideHome` and `guideName` of
+// `tools/project.ts`).
+export const guidePath = 'canvas/AGENTS.md'
+
+// The guide in the repository of the tool, as its own `AGENTS.md` writes the
+// sentence; `canvas init` puts `guidePath` in its place.
+export const toolGuidePath = 'AGENTS.md'
 
 // The sentence of an older version of the tool, which named the folder of the
 // requests. A user can still type it, thus the skill `canvas-apply` takes it

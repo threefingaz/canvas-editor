@@ -7,9 +7,12 @@ import {
   SquaresFourIcon,
 } from '@phosphor-icons/react'
 import { Fragment, memo, useMemo, useState, type ReactNode } from 'react'
-import { library, screens, type ScreenEntry } from 'virtual:canvas-screens'
+import { library, screens } from 'virtual:canvas-screens'
+import { takesOptions } from '../../related/groups.ts'
 import type { Edit, Target } from '../../requests/format.ts'
 import { bubble } from '../comments/bubble-store.ts'
+import { frameEntryOf, type FrameEntry } from '../canvas/frame-controls.ts'
+import { stateLabel } from '../canvas/frame-id.ts'
 import { useCopy, type CopyState } from '../copy.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { IssuesPanel } from '../issues/IssuesPanel.tsx'
@@ -114,7 +117,7 @@ type Apply = (build: Build, replaces?: readonly string[]) => void
 // frame of the screen.
 function applyFor(selected: Selected, site: Site): Apply {
   return (build, replaces) => {
-    const width = screens.find((screen) => screen.id === selected.screenId)?.width
+    const width = frameEntryOf(screens, selected.screenId)?.width
     if (width === undefined) return
     const edit = build(selectionTarget(selected, site), width)
     if (edit) edits.apply(selected.screenId, edit, replaces)
@@ -122,10 +125,11 @@ function applyFor(selected: Selected, site: Site): Apply {
 }
 
 type InspectorProps = {
-  // The listed screen: the screen of the last click on a frame, on its title
-  // or on a pin. The Changes tab shows it.
+  // The listed frame: the one of the last click on a frame, on its title or
+  // on a pin. The Changes tab shows the changes of its screen and the issues
+  // of the frame.
   screenId: string | null
-  // The current document of each frame, by screen id.
+  // The current document of each frame, by frame id.
   documents: ReadonlyMap<string, Document>
   // The open tab, and the change of it by a click on a tab.
   tab: Tab
@@ -159,7 +163,7 @@ function InspectorView({
 }: InspectorProps) {
   const list = useSelectionList()
   const selected = list.length === 1 ? list[0] : null
-  const screen = screenId === null ? undefined : screens.find((entry) => entry.id === screenId)
+  const screen = screenId === null ? undefined : frameEntryOf(screens, screenId)
   return (
     <aside className="relative h-full w-[300px] shrink-0" data-inspector="">
       <PanelSurface className="flex h-full flex-col rounded-none border-y-0 border-r-0">
@@ -198,6 +202,7 @@ function InspectorView({
                 screen={screen}
                 document={documents.get(screen.id) ?? null}
                 onShowScreen={onShowScreen}
+                onOpenFrame={onOpenScreen}
                 onShowTitle={onShowTitle}
                 onReveal={onReveal}
               />
@@ -206,7 +211,7 @@ function InspectorView({
             )}
           </TabsContent>
           <TabsContent value="project" className="flex min-h-0 flex-col">
-            <Project listed={screenId} onOpenScreen={onOpenScreen} />
+            <Project listed={screen?.screenId ?? null} onOpenScreen={onOpenScreen} />
           </TabsContent>
         </Tabs>
       </PanelSurface>
@@ -258,15 +263,17 @@ function NoScreen() {
 // The Changes tab of a screen: its title and its file, its Changes list, and
 // its Issues list below it, in one column that scrolls.
 type ScreenChangesProps = {
-  screen: ScreenEntry
+  screen: Omit<FrameEntry, 'kind'>
   document: Document | null
   onShowScreen: (id: string) => void
+  onOpenFrame: (id: string) => void
   onShowTitle: (id: string) => void
   onReveal: () => void
 }
 
-function ScreenChanges({ screen, document, onShowScreen, onShowTitle, onReveal }: ScreenChangesProps) {
+function ScreenChanges({ screen, document, onShowScreen, onOpenFrame, onShowTitle, onReveal }: ScreenChangesProps) {
   const target = { screenId: screen.id, loc: null }
+  const state = stateLabel(screen.state)
   return (
     <PanelContentSurface scrollFadeMode="overflow" data-inspector-changes={screen.id}>
       <header className="flex flex-col gap-1 px-3 pt-3" data-inspector-screen={screen.id}>
@@ -283,7 +290,7 @@ function ScreenChanges({ screen, document, onShowScreen, onShowTitle, onReveal }
               <ChatCircleTextIcon />
             </PanelIconButton>
           </span>
-          {screen.optionOf === undefined && (
+          {takesOptions(screen) && (
             <span className="shrink-0" data-changes-ask-options="">
               <PanelIconButton
                 label="Ask for options of the screen"
@@ -300,12 +307,18 @@ function ScreenChanges({ screen, document, onShowScreen, onShowTitle, onReveal }
         <code className="min-w-0 truncate font-mono text-[11px] text-[color:var(--muted-foreground)]" title={screen.file}>
           {screen.file}
         </code>
+        {state !== '' && (
+          <p className="m-0 truncate text-[11px] text-[color:var(--muted-foreground)]" title={state} data-inspector-state="">
+            {state}
+          </p>
+        )}
       </header>
       <Changes
-        screenId={screen.id}
+        frameId={screen.id}
         document={document}
         empty="No changes in this screen."
         onShowScreen={onShowScreen}
+        onOpenFrame={onOpenFrame}
         onShowTitle={onShowTitle}
         onReveal={onReveal}
       />

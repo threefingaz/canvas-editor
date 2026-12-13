@@ -1,60 +1,33 @@
 import { describe, expect, test } from 'vitest'
-import type { PackState } from './pack.ts'
-import { entryTokens, tokenAction, unknownField, watchedFolders } from './token-state.ts'
-
-const root = '/project'
-const one = { kind: 'one', pack: { name: 'sample', sources: ['sample-ui'], folder: 'packs/sample' } } as const satisfies PackState
-
-describe('tokenAction', () => {
-  test('a pack loads the token entry of the pack', () => {
-    expect(tokenAction(one, root, 'tokens.json')).toEqual({
-      kind: 'load',
-      path: '/project/packs/sample/library/tokens.ts',
-    })
-  })
-
-  test('a root with a trailing slash gives the same path', () => {
-    expect(tokenAction(one, '/project/', 'tokens.json')).toEqual({
-      kind: 'load',
-      path: '/project/packs/sample/library/tokens.ts',
-    })
-  })
-
-  test('no pack writes nothing and says why', () => {
-    expect(tokenAction({ kind: 'none' }, root, 'tokens.json')).toEqual({
-      kind: 'skip',
-      message: 'no library is connected: tokens.json is not written',
-    })
-  })
-
-  test('an error of the pack state stops with its message', () => {
-    const message = 'more than one library pack: packs/a, packs/b'
-    expect(tokenAction({ kind: 'error', message }, root, 'tokens.json')).toEqual({
-      kind: 'fail',
-      message: `tokens.json is not written: ${message}`,
-    })
-  })
-})
+import { defaultSettings, type Settings } from './options.ts'
+import { entryTokens, unknownField, watchedFolders } from './token-state.ts'
 
 describe('watchedFolders', () => {
-  test('a pack gives its library folder, and each folder source in the host', () => {
-    expect(watchedFolders(one.pack, '/h/canvas', '/h')).toEqual(['/h/canvas/packs/sample/library'])
-    const folders = { ...one.pack, sources: ['sample-ui', './src/ui', '/abs/theme'] }
-    expect(watchedFolders(folders, '/h/canvas', '/h')).toEqual(['/h/canvas/packs/sample/library', '/h/src/ui', '/abs/theme'])
+  const settings = (fields: Partial<Settings>): Settings => ({ ...defaultSettings, ...fields })
+
+  test('the folder of the entry, and each folder of the library in the app', () => {
+    expect(watchedFolders(settings({ tokens: 'src/library/tokens.ts' }), '/app')).toEqual(['/app/src/library'])
+    const library = ['sample-ui', './src/ui', '/abs/theme']
+    expect(watchedFolders(settings({ tokens: 'src/library/tokens.ts', library }), '/app')).toEqual(['/app/src/library', '/app/src/ui', '/abs/theme'])
   })
 
-  test('a folder source on a different drive of Windows stays absolute', () => {
-    const windows = { ...one.pack, sources: ['./src/ui', 'D:/theme'] }
-    expect(watchedFolders(windows, 'C:/h/canvas', 'C:/h')).toEqual(['C:/h/canvas/packs/sample/library', 'C:/h/src/ui', 'D:/theme'])
+  test('an entry in the root or in `src` is watched by its own path, not with each file of the app', () => {
+    expect(watchedFolders(settings({ tokens: 'src/tokens.ts' }), '/app')).toEqual(['/app/src/tokens.ts'])
+    expect(watchedFolders(settings({ tokens: 'tokens.ts' }), '/app')).toEqual(['/app/tokens.ts'])
   })
 
-  test('no pack gives no folder', () => {
-    expect(watchedFolders(null, '/h/canvas', '/h')).toEqual([])
+  test('a folder on a different drive of Windows stays absolute', () => {
+    const windows = settings({ tokens: 'src/library/tokens.ts', library: ['./src/ui', 'D:/theme'] })
+    expect(watchedFolders(windows, 'C:/app')).toEqual(['C:/app/src/library', 'C:/app/src/ui', 'D:/theme'])
+  })
+
+  test('no entry gives no folder', () => {
+    expect(watchedFolders(settings({ library: ['./src/ui'] }), '/app')).toEqual([])
   })
 })
 
 describe('entryTokens', () => {
-  const path = '/project/packs/sample/library/tokens.ts'
+  const path = 'src/library/tokens.ts'
 
   test('gives the result of the function tokens of the module', async () => {
     const list = [{ id: 'a' }]

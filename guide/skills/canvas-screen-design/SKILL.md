@@ -1,6 +1,6 @@
 ---
 name: canvas-screen-design
-description: What to put on a screen and what to leave out, when you create or change a screen in `screens/`. Read this skill each time you write a new screen or a flow of screens, add an element, a field, a step, a list, a button, a message or a state to a screen, or when the user asks to make a screen simpler or more convenient. It gives the design decisions (the task, the steps, the fields, the messages, the placement) and holds for each design system; the library skill and `guide/screen-files.md` give the components and how to write them in code.
+description: What to put on a screen and what to leave out, when you create or change a screen of the prototype. Read this skill each time you write a new screen or a flow of screens, add an element, a field, a step, a list, a button, a message or a state to a screen, or when the user asks to make a screen simpler or more convenient. It gives the design decisions (the task, the steps, the fields, the messages, the placement) and holds for each design system; the library skill and `guide/screen-files.md` give the components and how to write them in code.
 ---
 
 # Screen design
@@ -84,7 +84,7 @@ These rules hold for each screen. A simple screen needs only them.
 **The content**
 
 - Real and a little awkward content: a long name, item 138 of 169, an empty result. No placeholder text. Use the real count of items that the task gives. Where a picture is content and there is no picture file, draw a plain block of the correct proportions with no text on it, give it a name in the code that says what the picture shows ("A photo of the apron, front view"), and name it in your report.
-- Only the text of the product. Each text on a screen is a text that the person reads in the product. A note about the picture itself never goes on a screen (see section 5).
+- Only the text of the product. Each text on a screen is a text that the person reads in the product. A note about the prototype itself never goes on a screen (see section 5).
 
 **Habits to question**
 
@@ -123,23 +123,21 @@ The reasons and the border cases (a plain standard answer against an elegant new
 
 ## 5. Behavior: build it, or name it
 
-Much of this skill is about behavior: an undo, a wait, a change between two states, a motion, a hover. The rules for behavior hold in the same way for a screen that operates and for a screen that is a picture of one state.
+Much of this skill is about behavior: an undo, a wait, a change between two states, a motion, a hover. A screen of the prototype works, thus build it as the rules say: a person must be able to do the task, not only to look at it.
 
-- **If the screen can operate, build the behavior** as the rules say.
-- **If the screen is a picture of one state, draw the states** that carry the behavior, each as its own screen file, and name in your report the behavior between them.
-- **A picture builds one behavior: a link to a different screen.** The control that leads to the next state links to the screen file of that state (the send button of a form links to the "sending" state), and the path back links to the screen before it. Write the link as [Screen files](../../screen-files.md) says, on a part of the design system that takes an address; the library skill names those parts. A control whose target you did not draw has no link: name it in your report.
-- **A step that no person takes has no link.** A wait ends by itself, and a picture cannot do that. The control that starts the wait links to the state that the person acts on next (the result), thus the flow can be clicked through; the state during the wait is drawn as a state that no link reaches, and your report names it.
+- **Build the behavior of the task:** what the person types, chooses and presses gives its answer, with the waits, the errors and the undo that the product has. The data is sample data: a send takes a short time and then succeeds.
+- **What does not come by itself is a state of a control.** A failed send, an empty list, a list of two hundred, a slow answer: the person who reviews the screen must be able to choose each one ([Screen files](../../screen-files.md) says how a control is written). Choose the states that change what the person can do or must understand, not each combination.
+- **Each state that the canvas shows must be whole when it is opened directly,** with no click before it: the screen at the value "failed" shows the message, the kept answers and the way on.
+- **Behavior that you did not build** is named in your report, as is each control that does nothing. Do not build a thing that the task does not need (a search that nobody asked for) to make the prototype look complete.
 
-**A screen has only the text of the product.** A note about the picture itself is not a part of the product: what is not drawn, what a block stands for, which values are a sample, what is not decided, what you assumed. Such a note never goes on a screen, in no text style and with no mark: a person who looks at the canvas reads each line as the design, and somebody builds it. It goes into your report. Where the picture leaves a thing out, draw what the product shows at that place, and nothing more:
+**A screen has only the text of the product.** A note about the prototype itself is not a part of the product: what is not built, what a block stands for, which values are a sample, what is not decided, what you assumed. Such a note never goes on a screen, in no text style and with no mark: a person who looks at the canvas reads each line as the design, and somebody builds it. It goes into your report. Where the prototype leaves a thing out, show what the product shows at that place, and nothing more:
 
-- rows that are not drawn: the line or the control that the product itself has for the rest ("Show 142 earlier orders"), or nothing when the rest loads by itself;
+- rows that are not there: the line or the control that the product itself has for the rest ("Show 142 earlier orders"), or nothing when the rest loads by itself;
 - a picture with no file: a plain block of its proportions, with no text on it;
 - a text that is not written yet: a likely text, written as the product would say it;
 - invented data: plausible values, with no line that calls them a sample.
 
 When the user wants a note to stay with a screen, it is a comment of the editor on that screen, not a text in the file.
-
-Do not leave a rule of behavior out because the screen is a picture now. Design each state so that the behavior is possible when the screen operates later.
 
 ## 6. The parts of a screen
 
@@ -150,7 +148,7 @@ Each row names a file and, after the colon, the sections of it that hold the rul
 | a flow of more than one screen | [Flows](./references/flows.md): Which screens exist · Each screen makes sense alone · Answers stay visible |
 | a wait or a loading state | [Flows](./references/flows.md): Waiting · Honest states |
 | a result; a payment, an order, a booking | [Flows](./references/flows.md): Honest states · The result |
-| more than one state of one screen (during a wait, after an action, an open panel) | [Flows](./references/flows.md): Which screens exist · Each state has a defined next step<br>[Motion](./references/motion.md): Natural · When the screen is a picture |
+| more than one state of one screen (during a wait, after an action, an open panel) | [Flows](./references/flows.md): Which screens exist · Each state has a defined next step<br>[Motion](./references/motion.md): Natural |
 | options of a screen or of one part, which the user asked for | [Flows](./references/flows.md): Options of a screen |
 | a field that the person fills | [Forms](./references/forms.md): Ask less · A field · The sequence and the groups · The send button · The error state |
 | radio buttons, a group of checkboxes, a select | [Forms](./references/forms.md): Options<br>[Labels](./references/labels.md): Checkboxes and options read in the sentence |
@@ -212,10 +210,10 @@ Then tell the user, in about 10 lines (the three items of section 1 do not count
 - each place where a simpler screen hides something that the person can want to see;
 - each rule of this skill, default of the design system or rule of its guidance that an explicit instruction of the user broke, with the rule, in one line each;
 - each place where the design system lacks a thing that the screen needs, where you kept its default against a rule of this skill, or where you followed an explicit rule of its guidance against this skill;
-- the behavior that you did not build and that you rely on (an undo, a state during a wait, a hover, a motion), and the states that the screen has in use and that you did not draw, together in one or two lines;
+- the behavior that you did not build and that you rely on (an undo, a state during a wait, a hover, a motion), and the states that the screen has in use and that no control shows, together in one or two lines;
 - for options, each option and its difference, in one line each;
-- the controls that have no link because their target is not drawn, in one line;
-- what the picture leaves out or stands for, in one line each: the rows that are not drawn, a block in the place of a picture, a text that you wrote in the place of one that is not written, invented data. This is the one place for such a note;
+- the controls that do nothing because their target is not built, in one line;
+- what the prototype leaves out or stands for, in one line each: the rows that are not there, a block in the place of a picture, a text that you wrote in the place of one that is not written, invented data. This is the one place for such a note;
 - each finding of the check that stays, with its reason, in one line each.
 
 Give only the items that the user can want to change. Do not list each rule that you followed.

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { requestChangedEvent } from '../../requests/api.ts'
 import { formatVersion, type Edit, type Issue, type IssuesFile, type RequestFile } from '../../requests/format.ts'
 import { edits, type EditsStore, type Screens } from '../edits/store.ts'
-import { issues, type IssuesStore } from '../issues/store.ts'
+import { screenIssues, type IssuesStore } from '../issues/store.ts'
 import { messageOf } from '../../tokens/format.ts'
 import { requestsClient, type IssuesSaved, type RequestsClient } from './client.ts'
 import { fileErrors, type ReportError } from './file-errors.ts'
@@ -584,7 +584,7 @@ export function useRequestSync(list: readonly ScreenRef[]) {
 
   useEffect(() => {
     const requests = createSync({ store: edits, client: requestsClient, listen: listenToServer, report: fileErrors.report })
-    const issuesSync = createIssuesSync({ store: issues, client: requestsClient, report: fileErrors.report })
+    const issuesSync = createIssuesSync({ store: screenIssues, client: requestsClient, report: fileErrors.report })
     const started = [requests, issuesSync]
     sync.current = started
     running = { requests, issues: issuesSync }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { minCropWidth } from './part.ts'
-import { markText, markWidth, partWidth, pinsWidth, presentParts, relationIcon, titleGap, titleMin, titleParts, type TitlePart } from './title.ts'
+import { frameTitle, markText, markWidth, partWidth, pinsWidth, presentParts, relationIcon, titleGap, titleMin, titleParts, type TitlePart } from './title.ts'
 
 // The width that the row needs for these parts, as `titleParts` counts it.
 const need = (parts: readonly TitlePart[], icon = false) =>
@@ -12,10 +12,9 @@ const base: TitlePart[] = ['title', 'width', 'issues', 'actions']
 const all: TitlePart[] = ['mark', 'title', 'options', 'width', 'relation', 'issues', 'pins', 'asked', 'keep', 'whole', 'actions', 'menu']
 
 test('the mark of an option is its number in a row with no room for it', () => {
-  expect(markText('option', 2, markWidth(2))).toBe('Option 2')
-  expect(markText('option', 2, markWidth(2) - 1)).toBe('2')
-  expect(markText('option', undefined, 0)).toBe('Option')
-  expect(markText('state', undefined, 0)).toBe('State')
+  expect(markText(2, markWidth(2))).toBe('Option 2')
+  expect(markText(2, markWidth(2) - 1)).toBe('2')
+  expect(markText(undefined, 0)).toBe('Option')
 })
 
 describe('titleParts', () => {
@@ -114,19 +113,14 @@ describe('titleParts with a width of its own', () => {
 })
 
 describe('markText', () => {
-  test('the mark of a state has no number', () => {
-    expect(markText('state')).toBe('State')
-    expect(markText('state', 2)).toBe('State')
-  })
-
   test('the mark of an option has its number, also with one option', () => {
-    expect(markText('option', 1)).toBe('Option 1')
-    expect(markText('option', 3)).toBe('Option 3')
-    expect(markText('option', 12)).toBe('Option 12')
+    expect(markText(1)).toBe('Option 1')
+    expect(markText(3)).toBe('Option 3')
+    expect(markText(12)).toBe('Option 12')
   })
 
   test('an option with no number is "Option"', () => {
-    expect(markText('option')).toBe('Option')
+    expect(markText()).toBe('Option')
   })
 })
 
@@ -140,7 +134,7 @@ describe('markWidth', () => {
     expect(markWidth(12)).toBe(partWidth.mark + 4 + 14)
   })
 
-  test('the mark with a number goes out at a larger width than the mark of a state', () => {
+  test('the mark with a number goes out at a larger width than the mark with none', () => {
     const parts: TitlePart[] = ['mark', 'title', 'menu']
     const mark = markWidth(3)
     const width = need(['title', 'menu']) + mark + titleGap
@@ -198,5 +192,22 @@ describe('presentParts', () => {
   test('pins and the mark of the asked options only when the frame has them', () => {
     expect(presentParts({ ...none, pins: true })).toEqual(['title', 'width', 'issues', 'pins', 'actions'])
     expect(presentParts({ ...none, asked: true })).toEqual(['title', 'width', 'issues', 'asked', 'actions'])
+  })
+})
+
+describe('frameTitle', () => {
+  const state = { invites: 'wrong email', theme: 'dark' }
+
+  test('the title for the default combination, the combination for each other one', () => {
+    expect(frameTitle({ kind: 'main', state: {}, title: 'Workspace' })).toBe('Workspace')
+    expect(frameTitle({ kind: 'value', state, title: 'Workspace' })).toBe('invites: wrong email, theme: dark')
+  })
+
+  test('a pinned width of the default combination has the title: the row shows the width', () => {
+    expect(frameTitle({ kind: 'pin', state: {}, title: 'Workspace' })).toBe('Workspace')
+  })
+
+  test('the frame of the view of one frame has no main frame next to it: the title and the combination', () => {
+    expect(frameTitle({ kind: 'one', state, title: 'Workspace' })).toBe('Workspace · invites: wrong email, theme: dark')
   })
 })

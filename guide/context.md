@@ -6,7 +6,7 @@ The context is an optional layer of a project. With no `context.md`, do not ask 
 
 ## The file
 
-- **The place is `context.md`**, at the root of the host, next to `openspec/`. In a project of its own (no host), it is in the folder of `AGENTS.md`. The file at that place is the context of the project. Each other path in this file is relative to the folder of `AGENTS.md`, except a Markdown link, which is relative to this file.
+- **The place is `context.md`**, at the root of the app (the folder of its `vite.config.ts`), next to `openspec/`. The file at that place is the context of the project. Each path in this file is relative to that folder, except a Markdown link, which is relative to this file.
 - **Read it first,** before the stories, a screen or a specification: it gives the words that they are written in.
 - **You propose, the user decides.** Change the file only when the user asks for it or accepts the change that you propose.
 - **Each statement names its source, or is marked as an assumption.** The source is in parentheses at the end of the statement, as `(sources/2026-11-30-talk.md)` or `(the user, 2026-12-01)`, as [Input material](./sources.md) says; a statement that nobody said ends with `[assumed]`. A statement with a source needs no status.

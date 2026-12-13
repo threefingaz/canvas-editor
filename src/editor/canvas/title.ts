@@ -1,3 +1,14 @@
+import { stateLabel } from './frame-id.ts'
+import type { FrameEntry } from './frame-controls.ts'
+
+// The text of the title row: the title of the screen for a frame of the default
+// combination, else the combination (the main frame with the title is at its
+// left).
+export function frameTitle({ kind, state, title }: Pick<FrameEntry, 'kind' | 'state' | 'title'>): string {
+  const label = stateLabel(state)
+  return label === '' ? title : kind === 'one' ? `${title} · ${label}` : label
+}
+
 // The parts of the title row of a frame that fit its width on the screen. The
 // row keeps one size at each zoom, thus at a low zoom it has less room than
 // its parts need. The parts then go out one step after the other, in a fixed
@@ -30,16 +41,16 @@ export const titleRowHeight = 24
 export const titleMin = 48
 
 // The width of each part in px on the screen, a little more than its usual
-// content: "State", "3 options", "1440", a count of issues with its icon.
-// `mark` is the width of the mark with no number ("State", "Option"); the
-// mark of an option with its number is wider (`markWidth`).
+// content: "3 options", "1440", a count of issues with its icon.
+// `mark` is the width of the mark of an option with no number ("Option"); with
+// its number it is wider (`markWidth`).
 // `pins` is the width of one pin with no count; the row counts the pins that
 // it has with `pinsWidth`.
 // `relation` is the text of a relation error; its icon is `relationIcon`.
 // `asked` is the mark of the open requests for options ("Options asked: 3").
 // `whole` is the switch of an option with a part ("Show the whole screen").
 // `actions` are up to three icons: "Comment on the screen", "Ask for options"
-// (not for an option) and "Open as a full page". `menu` is the button of the
+// (not for an option) and "Open in the prototype". `menu` is the button of the
 // menu of the screen actions.
 export const partWidth: Record<Exclude<TitlePart, 'title'>, number> = {
   mark: 48,
@@ -81,10 +92,10 @@ const removal: readonly (readonly TitlePart[])[] = [
 // by the scale; for a frame with a crop, the width of its column),
 // `present` the parts that the frame has, in the order of the row. `widths`
 // gives a part a width of its own in place of `partWidth` (the pins, from
-// `pinsWidth`; the mark of an option with its number, from `markWidth`). A part of `stays` never goes out: the mark of an option with
-// its number, because the options of a frame have the same start of the title
-// and only the number tells them apart; the title text then gets what is
-// left. The result keeps the order of `present`.
+// `pinsWidth`; the mark of an option with its number, from `markWidth`). A part
+// of `stays` never goes out: the mark of an option with its number, because the
+// options of a frame have the same start of the title and only the number tells
+// them apart; the title text then gets what is left. The result keeps the order of `present`.
 export function titleParts(
   available: number,
   present: readonly TitlePart[],
@@ -106,14 +117,12 @@ export function titleParts(
   return present.filter((part) => shown.has(part))
 }
 
-// The mark of a state or an option before the title. The mark of an option
-// has its number among the options of its frame ("Option 2"), thus two
-// options differ also when their titles are cut; with no number (an option
-// that the layout gave no place among the options of a frame) it is
-// "Option". In a row with less room than the mark needs, the mark of an
-// option is its number only.
-export function markText(relation: 'state' | 'option', optionNumber?: number, room = Infinity): string {
-  if (relation === 'state') return 'State'
+// The mark of an option before the title. It has its number among the options
+// of its frame ("Option 2"), thus two options differ also when their titles
+// are cut; with no number (an option that the layout gave no place among the
+// options of a frame) it is "Option". In a row with less room than the mark
+// needs, it is its number only.
+export function markText(optionNumber?: number, room = Infinity): string {
   if (optionNumber !== undefined && room < markWidth(optionNumber)) return String(optionNumber)
   return optionNumber === undefined ? 'Option' : `Option ${optionNumber}`
 }
@@ -152,7 +161,7 @@ export function pinsWidth(pins: readonly { number: number; count: number }[]): n
 }
 
 // The parts that the title row of a frame has, in the order of the row: the
-// mark of a state or an option, the title, the count of options, the width,
+// mark of an option, the title, the count of options, the width,
 // the relation error, the count of issues, the pins (comments on the screen,
 // lost comments), the mark of the asked options, "Keep this option", the
 // switch of the whole screen (an option with a part), the actions, and the

@@ -4,8 +4,8 @@
 // stub of each skill: its `name`, its `description`, and one line that sends
 // the agent to the skill in the guide. (A skill of OpenSpec gets a stub too,
 // which leads to it and keeps its permission of the shell.) A stub has no content of its own, thus
-// it does not drift. The instruction file of a host gets one marked block that
-// sends the agent to the guide of the project.
+// it does not drift. The instruction file of an app gets one marked block that
+// sends the agent to the guide in the app.
 // Pure functions; `canvas init`, `canvas sync` and `canvas agents` write the
 // files (`init.ts`).
 
@@ -14,7 +14,7 @@ import { posix } from 'node:path'
 // The folders that agents scan for skills, relative to the root.
 export const skillFolders = ['.agents/skills', '.github/skills', '.claude/skills']
 
-// The instruction files of a host root that get the block. `AGENTS.md` is
+// The instruction files in the root of an app that get the block. `AGENTS.md` is
 // made when it is not there; the other two only get the block when they exist.
 // `agents.ts` has the ones of each other agent.
 export const instructionFiles = ['AGENTS.md', 'CLAUDE.md', '.github/copilot-instructions.md']
@@ -75,7 +75,7 @@ export function isStub(text: string): boolean {
 }
 
 // The stub of each skill in each folder. `guidePath` is the folder of the
-// guide relative to the root (`guide` in the tool, `canvas/guide` in a host).
+// guide relative to the root (`guide` in the tool, `canvas/guide` in an app).
 // Throws when a skill has a name that is not the name of its folder, or a
 // description over the limit: an agent would not load it.
 export function adapterFiles(skills: SkillSource[], folders: string[], guidePath: string): AdapterFile[] {
@@ -91,36 +91,32 @@ export function adapterFiles(skills: SkillSource[], folders: string[], guidePath
       }
       return head
     })
-  const project = posix.dirname(guidePath)
   return folders.flatMap((folder) =>
     heads.map((head) => {
       const path = posix.join(folder, head.name, 'SKILL.md')
-      const described = { ...head, description: rootedDescription(head.description, project) }
+      const described = { ...head, description: rootedDescription(head.description, guidePath) }
       return { path, text: stubOf(described, posix.join(guidePath, 'skills', head.name, 'SKILL.md'), path) }
     }),
   )
 }
 
-// A description with each path of the project in it (`guide/…`, `screens/…`,
-// `stories/…` in back quotes) relative to the root of the stubs: the
-// description of a skill names the paths from the folder of the project, and
-// the stubs of a host are at the host root. `project` is the folder of the
-// project relative to that root (`.` in the tool, `canvas` in a host).
-export function rootedDescription(description: string, project: string): string {
-  if (project === '.' || project === '') return description
-  return description.replace(/`(guide|screens|stories)\//g, (_, folder: string) => `\`${project}/${folder}/`)
+// A description with each path of the guide in it (`guide/…` in back quotes)
+// relative to the root of the stubs. `guidePath` is the folder of the guide
+// relative to that root. Each other path in a description is from the root of
+// the app already.
+export function rootedDescription(description: string, guidePath: string): string {
+  return description.replaceAll('`guide/', `\`${guidePath}/`)
 }
 
 export const blockStart = '<!-- canvas-editor:start -->'
 export const blockEnd = '<!-- canvas-editor:end -->'
 
-// The marked block for an instruction file of the host. `projectPath` is the
-// folder of the project relative to the host root (`canvas`).
-export function hostBlock(projectPath: string): string {
-  const folder = projectPath.replace(/\/+$/, '')
+// The marked block for an instruction file of an app. `guide` is the path of
+// the guide from the root of the app (`canvas/AGENTS.md`).
+export function guideBlock(guide: string): string {
   return [
     blockStart,
-    `This project has a canvas of screen prototypes in \`${folder}/\`. Before any work there, and when the user speaks of the canvas, screens, flows or canvas requests, read \`${folder}/AGENTS.md\` and follow it.`,
+    `This app has a canvas of its screens. Before any work on a screen, and when the user speaks of the canvas, screens, flows or canvas requests, read \`${guide}\` and follow it.`,
     blockEnd,
   ].join('\n')
 }

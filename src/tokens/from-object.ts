@@ -2,7 +2,7 @@ import type { TextStyle, Token, TokenGroup } from './format.ts'
 import { isColorText, isWholeCall, px } from './from-css.ts'
 
 // The tokens of a theme object: a map names, for each group, the paths in the
-// object whose values are tokens. A token entry of a pack calls it with the
+// object whose values are tokens. The token entry of an app calls it with the
 // theme of the library:
 //
 //   tokensFromObject(theme, {

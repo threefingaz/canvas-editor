@@ -2,12 +2,14 @@ import { WarningCircleIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useReducer, useState } from 'react'
 import { project, screens } from 'virtual:canvas-screens'
 import type { Edit } from '../../requests/format.ts'
+import type { FrameEntry } from '../canvas/frame-controls.ts'
 import type { FrameBox } from '../canvas/layout.ts'
 import type { View } from '../canvas/viewport.ts'
+import { stateLabel } from '../canvas/frame-id.ts'
 import { editBlock } from '../edits/keep.ts'
 import { sameComment, type Item } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
-import { replyText } from '../edits/summary.ts'
+import { replyText, waitsText } from '../edits/summary.ts'
 import { commentEdit } from '../inspector/edit.ts'
 import { onPreviewApplied } from '../preview/use-preview.ts'
 import { canvasRectOf } from '../selection/geometry.ts'
@@ -69,7 +71,7 @@ import { QuickRequests } from './QuickRequests.tsx'
 
 type CommentBubbleProps = {
   view: View
-  frames: readonly FrameBox[]
+  frames: readonly FrameBox<FrameEntry>[]
   // The current document of each frame, by screen id.
   documents: ReadonlyMap<string, Document>
   shown: boolean
@@ -113,13 +115,15 @@ export function CommentBubble({ view, frames, documents, shown }: CommentBubbleP
   )
 }
 
-type OpenBubbleProps = { state: CommentsBubble; view: View; box: FrameBox; document: Document | null }
+type OpenBubbleProps = { state: CommentsBubble; view: View; box: FrameBox<FrameEntry>; document: Document | null }
 
 function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
   const screenId = box.screen.id
   const items = useScreenEdits(screenId)
   const selected = useSelection()
-  const comments = commentsOf(state, items)
+  // The comment whose text is open for a change, as it was when it opened.
+  const [editing, setEditing] = useState<Edit | null>(null)
+  const comments = commentsOf(state, items, editing)
   const target = state.target
 
   // The comments of the pin that are left after a change of the list.
@@ -172,8 +176,6 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
     return anchor ?? rowAnchor(titleAnchor(layer, selectors))
   })
 
-  // The comment whose text is open for a change, as it was when it opened.
-  const [editing, setEditing] = useState<Edit | null>(null)
   // A comment that went out (a discard in the Changes tab) or changed (the
   // file, an undo) closes its open text for good: an undo that brings it back
   // does not open it again.
@@ -227,16 +229,12 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
       ? null
       : target.loc === null
         ? {
-            presets: screenPresets(
-              box.screen,
-              project.widths,
-              screens.some((screen) => screen.stateOf === screenId),
-            ),
+            presets: screenPresets(box.screen, project.widths),
             links: [],
           }
         : site && {
             presets: elementPresets(site.origin, box.screen.optionOf !== undefined),
-            links: linkPresets(screens, screenId),
+            links: linkPresets(screens, box.screen.screenId),
           }
 
   const title = lost ? 'Comments whose element is not found' : `Comments on ${name}`
@@ -275,7 +273,7 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
             data-bubble-draft=""
           >
             <WarningCircleIcon className="mt-px size-3.5 shrink-0" aria-hidden />
-            The element is not found in the frame: the screen file changed. Your text is kept: add it as a comment on
+            The element is not found in the frame: the code changed. Your text is kept: add it as a comment on
             the screen, or copy it and select the element again.
           </p>
         )}
@@ -370,10 +368,20 @@ function BubbleComment({ screenId, item, lost, open, onOpen, onClose }: BubbleCo
             {text}
           </button>
         )}
+        {edit.controls && (
+          <span className="px-1.5 text-[11px] text-[color:var(--muted-foreground)]" data-bubble-controls="">
+            {stateLabel(edit.controls)}
+          </span>
+        )}
         {item.stale && (
           <span className="flex items-start gap-1 px-1.5 text-[11px] text-[color:var(--attention)]" data-bubble-stale="">
             <WarningCircleIcon className="mt-px size-3.5 shrink-0" aria-hidden />
             Not found in the code. The element changed or is gone.
+          </span>
+        )}
+        {item.waits && (
+          <span className="px-1.5 text-[11px] text-[color:var(--muted-foreground)]" data-bubble-waits="">
+            {waitsText}
           </span>
         )}
         {edit.reply && (

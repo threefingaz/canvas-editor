@@ -180,7 +180,7 @@ describe('createAgentHandler', () => {
     expect(answer.status).toBe(200)
     expect(JSON.parse(answer.body)).toEqual({
       started: false,
-      reason: 'the command "code" was not found; write its full path as `command` of `agent` in canvas.config.ts',
+      reason: 'the command "code" was not found; write its full path as `command` of the option `agent` in the Vite config of the app',
     })
   })
 

@@ -1,13 +1,9 @@
 // The pure parts of "Send to the agent" (`agent-plugin.ts`): the way that
-// the setting `agent` of the config gives (`agentOf`), the command line that
+// the option `agent` of the plugin gives (`agentOf`), the command line that
 // opens the chat of the agent with the fixed sentence, and the texts for the
 // user when the command did not start.
 
-import type { AgentPreset, AgentSetting } from '../canvas.config.ts'
-
-// The setting as the tool uses it: `null` of an older config is read as
-// `'clipboard'` one time, when the settings are read (`project-config.ts`).
-export type AgentChoice = Exclude<AgentSetting, null>
+import type { AgentPreset, AgentSetting } from './options.ts'
 
 // A command and its first arguments; the sentence comes after them.
 export type AgentLine = { command: string; args: readonly string[] }
@@ -16,15 +12,6 @@ export type AgentLine = { command: string; args: readonly string[] }
 // opens the chat of its agent. The tool looks for its command where VS Code
 // keeps it (`agentCommands`).
 export const vscodeLine: AgentLine = { command: 'code', args: ['chat', '--mode', 'agent', '--reuse-window'] }
-
-export function isPreset(value: unknown): value is AgentPreset {
-  return value === 'vscode'
-}
-
-// The setting of a config: `null` (an older config) is the clipboard.
-export function choiceOf(setting: AgentSetting): AgentChoice {
-  return setting ?? 'clipboard'
-}
 
 // The way that holds: the clipboard (the one button "Copy for the agent"), or
 // a command that the dev server starts, with the name of its preset or null
@@ -41,7 +28,7 @@ export function inCodeTerminal(env: Env): boolean {
 
 // The way of a setting in the environment of the dev server. `'auto'` takes
 // the preset `vscode` in a terminal of VS Code, else the clipboard.
-export function agentOf(setting: AgentChoice, env: Env): AgentWay {
+export function agentOf(setting: AgentSetting, env: Env): AgentWay {
   const vscode: AgentWay = { kind: 'command', line: vscodeLine, preset: 'vscode' }
   if (setting === 'clipboard') return { kind: 'clipboard' }
   if (setting === 'auto') return inCodeTerminal(env) ? vscode : { kind: 'clipboard' }
@@ -57,7 +44,7 @@ export function wayText(way: AgentWay): string {
 }
 
 // The setting in the form of the config, for `canvas status`.
-export function settingText(setting: AgentChoice): string {
+export function settingText(setting: AgentSetting): string {
   if (typeof setting === 'string') return `'${setting}'`
   return '{ command, args }'
 }
@@ -67,7 +54,7 @@ export type AgentCommand = { command: string; args: string[]; shell: boolean }
 
 // The reason when the way is the clipboard and the editor asks for a start
 // all the same.
-export const noCommand = 'canvas.config.ts sets no command for the agent: Copy for the agent copies the sentence'
+export const noCommand = 'the option `agent` names no command: Copy for the agent copies the sentence'
 
 // A character that a shell line reads as more than text, also in double
 // quotes (in the sentence, and in the path of the command): the end of the quotes, a variable, a second command, a redirect.
@@ -195,9 +182,9 @@ export function startFailure(failures: readonly { command: string; reason: strin
 // names no code editor, only the setting.
 export function failedReason(way: Extract<AgentWay, { kind: 'command' }>, reason: string): string {
   const notFound = reason.endsWith('was not found')
-  if (way.preset === null) return notFound ? `${reason}; write its full path as \`command\` of \`agent\` in canvas.config.ts` : reason
+  if (way.preset === null) return notFound ? `${reason}; write its full path as \`command\` of the option \`agent\` in the Vite config of the app` : reason
   const text = `the preset ${way.preset}: ${reason}`
   if (!notFound) return text
   const searched = way.line.command === codeCommand ? ', also not in the folder of VS Code' : ''
-  return `${text}${searched}; set \`agent\` in canvas.config.ts to \`{ command, args }\` with the full path of the command, or to 'clipboard'`
+  return `${text}${searched}; set the option \`agent\` in the Vite config of the app to \`{ command, args }\` with the full path of the command, or to 'clipboard'`
 }

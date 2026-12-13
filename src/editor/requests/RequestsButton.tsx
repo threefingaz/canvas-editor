@@ -1,11 +1,10 @@
 import { CheckIcon, ClipboardTextIcon, PaperPlaneTiltIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import { project } from 'virtual:canvas-screens'
 import { failedDelay, sentenceCopyLabels, useCopy, type CopyState } from '../copy.ts'
 import { repliedCount } from '../edits/model.ts'
 import { useEditScreens } from '../edits/store.ts'
 import { Badge, Button, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
-import { agentSentence } from './agent-sentence.ts'
+import { agentSentence, guidePath } from './agent-sentence.ts'
 import type { AgentWayAnswer } from '../../requests/api.ts'
 import {
   agentWayOnce,
@@ -45,11 +44,8 @@ import {
 // changes that the agent did not apply (the items with a reply,
 // `repliedCount`): such an item has no preview, thus with no badge the
 // toolbar looks the same as for a change that is not sent yet.
-//
-// The sentence names the guide of the project relative to the folder where
-// the agent works (`project.guide` of the list of screens).
 
-const sentence = agentSentence(project.guide)
+const sentence = agentSentence(guidePath)
 const copyLabels = sentenceCopyLabels(sentence)
 
 export function RequestsButton() {
