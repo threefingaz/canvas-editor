@@ -113,6 +113,11 @@ describe('the guide', () => {
     expect(read(join(root, name))).toContain(`${workFolder}/requests/<screen id>.json`)
   })
 
+  // A file search of an agent can leave out the ignored work folder.
+  test.each(['AGENTS.md', 'guide/requests.md', 'guide/skills/canvas-apply/SKILL.md'])('%s names the command that lists the requests', (name) => {
+    expect(read(join(root, name))).toContain('`canvas requests`')
+  })
+
   test('guide/requests.md has the fixed sentence', () => {
     expect(read(join(root, 'guide/requests.md'))).toContain(agentSentence(toolGuidePath))
   })

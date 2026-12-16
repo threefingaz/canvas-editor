@@ -1,7 +1,7 @@
 {
   "name": "canvas-editor",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "engines": {
     "node": ">=22.20"
@@ -55,6 +55,7 @@
     "tokens": "node bin/canvas.js tokens --project sample",
     "check": "node bin/canvas.js check --project sample",
     "status": "node bin/canvas.js status --project sample",
+    "requests": "node bin/canvas.js requests --project sample",
     "init": "node bin/canvas.js init --project sample",
     "sync": "node bin/canvas.js sync --project sample",
     "openspec": "node bin/canvas.js openspec --project sample",

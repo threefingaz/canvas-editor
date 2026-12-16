@@ -32,7 +32,7 @@ describe('commandOf', () => {
   test('an unknown command is an error that lists the commands', () => {
     const parsed = commandOf(['serve'])
     expect(parsed.kind).toBe('error')
-    if (parsed.kind === 'error') expect(parsed.message).toContain('check, tokens, status, init, sync, agents, openspec, restart, export')
+    if (parsed.kind === 'error') expect(parsed.message).toContain('check, tokens, status, requests, init, sync, agents, openspec, restart, export')
   })
 
   test('--project, as two arguments and with =', () => {

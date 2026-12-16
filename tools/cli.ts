@@ -5,8 +5,9 @@
 // The app itself runs with its own scripts (`vite`, `vite build`): the plugin
 // of the tool is in its Vite config. The command has what is not the server.
 //
-// `commandOf` reads the arguments (pure). `init`, `sync`, `agents`, `status`
-// and `restart` are functions (`init.ts`, `status.ts`, `restart.ts`). `check`,
+// `commandOf` reads the arguments (pure). `init`, `sync`, `agents`, `status`,
+// `requests` and `restart` are functions (`init.ts`, `status.ts`,
+// `request-list.ts`, `restart.ts`). `check`,
 // `tokens` and `export` are scripts that do their work when they load: `main`
 // loads each one through the module runner, with the arguments of the command
 // in `process.argv`. `openspec` starts the bin of the OpenSpec package as a
@@ -26,11 +27,12 @@ import { diskOf } from './disk.ts'
 import { agentsCommand, initCommand, syncCommand, writeStubs } from './init.ts'
 import { openspecCall, openspecPackage, rewriteSkills, skillTimes, type OpenspecCall, type OpenspecPlace } from './openspec.ts'
 import { diskCase, folderProblem, hostProblem, isFolder, isInside, isInstalled, noProjectText, projectRoot, projectVariable, samePath, shellProblem, slashes, toolRoot, type Exists } from './project.ts'
+import { requestsCommand } from './request-list.ts'
 import { restartCommand } from './restart.ts'
 import { statusCommand } from './status.ts'
 import { tokensAlias } from './tool-aliases.ts'
 
-export const commands = ['check', 'tokens', 'status', 'init', 'sync', 'agents', 'openspec', 'restart', 'export'] as const
+export const commands = ['check', 'tokens', 'status', 'requests', 'init', 'sync', 'agents', 'openspec', 'restart', 'export'] as const
 export type CommandName = (typeof commands)[number]
 
 // One command: its name, the project folder of `--project` (null with none),
@@ -136,6 +138,8 @@ Commands:
   status                the state of the project: the plugin, the library, the
                         tokens, the screens, the stories, OpenSpec, the check,
                         the guide, and the next step
+  requests              list the request files with the open changes, with the
+                        folder that it read
   check [<screen>…]     check the screen files; with no screen, all
   tokens [<entry>]      write .canvas/tokens.json from the token entry; with
                         no entry, the one of the plugin in the Vite config
@@ -276,6 +280,8 @@ export async function main(args: readonly string[]): Promise<number> {
       return initCommand(toolRoot, project, command.library, await readAppSettings(project), command.agents)
     case 'status':
       return statusCommand(project, toolRoot)
+    case 'requests':
+      return requestsCommand(project)
     case 'sync':
       return syncCommand(toolRoot, project)
     case 'agents':

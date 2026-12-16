@@ -65,6 +65,18 @@ describe('canvas tokens', () => {
   }, 120_000)
 })
 
+describe('canvas requests', () => {
+  test('lists a request that Git ignores, also with a Vite config that cannot be read', () => {
+    const file = '.canvas/requests/a/one.json'
+    const change = { kind: 'comment', text: 'Shorter' }
+    const request = { version: 1, screen: 'a/one', file: 'src/screens/a/one.tsx', edits: [{ id: 'c', target: null, width: 1440, change }] }
+    app = temporaryApp({ 'vite.config.js': 'throw new Error()\n', '.gitignore': '.canvas/\n', [file]: JSON.stringify(request) })
+    const result = canvas('requests')
+    expect(result).toMatchObject({ status: 0, stderr: '' })
+    expect(result.stdout).toContain(`${file}: 1 change`)
+  }, 60_000)
+})
+
 describe('canvas check', () => {
   test('fails with a finding, and not with none', () => {
     app = temporaryApp({ 'vite.config.js': configCode('{}'), 'src/screens/a/one.tsx': screenCode('One') })

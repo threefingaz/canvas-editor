@@ -275,6 +275,7 @@ This version has a new structure and reads no project of an older one: there is 
 
 - `canvas init`: set up the app (see "Install by hand").
 - `canvas status`: the state of the project and the next step of the setup.
+- `canvas requests`: the request files with the open changes, and the folder that it read. The agent starts with it, because a file search can leave out `.canvas/`.
 - `canvas check`: check the screen files against the library, with no browser. It finds an element that is not from the library, an inline `style`, a `className`, a raw value (`'13px'`, `'#667085'`), a number that stands for pixels (`fontSize: 14`, with the option `scaleKeys`), a placeholder text, a note of the author in a text, a link to a screen that does not exist, and a file that is not a valid screen. It prints each with its file and line, and exits with 1 when it finds one. `canvas check onboarding/welcome` checks one screen. A component of the app is a note, not a finding, and so is a screen with no control.
 - `canvas tokens [<entry>]`: write `.canvas/tokens.json` from the token entry; with no entry, the one of the plugin in the Vite config. The dev server does it too.
 - `canvas sync`: write the copy of the guide, the stubs and the block again, after an update of the tool.

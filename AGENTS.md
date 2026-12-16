@@ -69,6 +69,7 @@ The guide writes each command of the tool as `canvas <command>`. Here, `canvas <
 
 - `canvas check -- <screen>…`: checks the named screen files with no browser, and prints each finding with its file, line and kind, the screens that it checked, and its notes (a screen with no control, the block of an option, the components of the app). With no screen, it checks all. Run it after each change of a screen.
 - `canvas status`: the state of the project: the library and its level, the tokens by group, the library skill, the screens, the stories, OpenSpec, the input material (`sources/`), the context (`context.md`), the newest handoff, the findings of the check, the address of a dev server that runs, and the next step of the setup. Run it first when you are not sure what is set up.
+- `canvas requests`: lists the request files with the count of their changes, and the folder that it read. Use it, not a file search: many searches leave out `.canvas/`, because Git ignores it.
 - `canvas tokens`: writes `.canvas/tokens.json` from the token entry. The dev server does it too.
 - `canvas init`: sets up an app: this guide in `canvas/`, the skills for the agents, a first screen, OpenSpec, two lines in `.gitignore`, and it prints what to add to `vite.config.ts` and to the entry of the app. `--library <package or folder>` names the library, `--agent <name, folder or file>` sets it up for one more coding agent.
 - `canvas sync`: writes the copy of the guide again, after an update of the tool.
