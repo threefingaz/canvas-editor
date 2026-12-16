@@ -162,11 +162,6 @@ export function dragAfter(state: Drag, event: DragEvent): DragResult {
   }
 }
 
-// True when `point` is in `rect`, its edges too.
-export function pointIn(rect: Rect, point: Point): boolean {
-  return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height
-}
-
 // The box of the line of the drop on the screen: `line` is a line with no
 // thickness in canvas coordinates (`dropLine` after `canvasRectOf`), and the
 // box is `thickness` px wide across it, with the line in its middle.

@@ -15,6 +15,7 @@ import { defaultSettings, type CanvasOptions, type Settings } from './options.ts
 import { canvasPlugins } from './plugin.ts'
 import { foldsCase, toolRoot } from './project.ts'
 import { changedScreens } from './prototype-plugin.ts'
+import { readScreenList } from './screen-files.ts'
 
 // No server of these tests looks for packages to prepare while it runs: no test
 // needs it, and a close of Vite does not wait for that work. It then writes into
@@ -23,6 +24,12 @@ vi.mock('vite', async (original) => {
   const vite = await original<typeof import('vite')>()
   const createServer = (config: InlineConfig) => vite.createServer(vite.mergeConfig(config, { optimizeDeps: { noDiscovery: true } }))
   return { ...vite, createServer }
+})
+
+// Each read of the list of the screens from the disk, for the test of a save.
+vi.mock('./screen-files.ts', async (original) => {
+  const files = await original<typeof import('./screen-files.ts')>()
+  return { ...files, readScreenList: vi.fn(files.readScreenList) }
 })
 
 describe('the addresses', () => {
@@ -63,6 +70,28 @@ test('the watcher of the editor sees the files of the editor only, also with an 
   }
   // With no tokens, no code of the app.
   expect(seen(`${root}/src/theme/base.css`, defaultSettings)).toBe(false)
+})
+
+test('of the work folder, the watcher sees only the request files and the token file', () => {
+  const root = '/elsewhere/app'
+  const seen = (path: string) => !ignoresFile({ root, settings: defaultSettings }, `${root}/dist`)(path)
+  // The folder itself, to go into it, and the parts that a listener reads.
+  for (const path of [`${root}/.canvas`, `${root}/.canvas/requests`, `${root}/.canvas/requests/onboarding/welcome.json`, `${root}/.canvas/tokens.json`]) {
+    expect(seen(path), path).toBe(true)
+  }
+  const others = [
+    `${root}/.canvas/issues/onboarding/welcome.json`,
+    `${root}/.canvas/trash/onboarding/welcome/welcome.tsx`,
+    `${root}/.canvas/tmp/write-1.json`,
+    `${root}/.canvas/dev.json`,
+    `${root}/.canvas/vite-editor/deps/a.js`,
+    `${root}/.canvas/openspec`,
+    `${root}/.canvas/openspec/config/openspec/config.json`,
+    // A name that only begins as a part that is seen.
+    `${root}/.canvas/requests-old/a.json`,
+    `${root}/.canvas/tokens.json.tmp`,
+  ]
+  for (const path of others) expect(seen(path), path).toBe(false)
 })
 
 test('the editor answers the hosts of the app, and each host of a server with HTTPS', () => {
@@ -125,7 +154,7 @@ async function runningApp(options: CanvasOptions = {}, config: InlineConfig = {}
       configFile: false,
       root: app.root,
       logLevel: 'silent',
-      plugins: [canvasPlugins({ agent: 'clipboard', ...options })],
+      plugins: [canvasPlugins(options)],
       ...config,
       server: { port: 0, host: '127.0.0.1', ...config.server },
     })
@@ -140,11 +169,12 @@ async function runningApp(options: CanvasOptions = {}, config: InlineConfig = {}
   return { app, server, origin, close, get: (path, init) => fetch(`${origin}${path}`, { redirect: 'manual', ...init }) }
 }
 
-// The messages of the editor server to a page of the editor.
-async function editorSocket({ origin, get }: RunningApp) {
-  const client = await (await get('/__canvas/@vite/client')).text()
+// The messages of the editor server to a page of the editor, or with the base
+// `/` of the server of the app to a page of the app.
+async function editorSocket({ origin, get }: RunningApp, base = editorBase) {
+  const client = await (await get(`${base}@vite/client`)).text()
   const token = /wsToken = "([^"]+)"/.exec(client)![1]
-  const socket = new WebSocket(`${origin.replace('http', 'ws')}/__canvas/?token=${token}`, 'vite-hmr')
+  const socket = new WebSocket(`${origin.replace('http', 'ws')}${base}?token=${token}`, 'vite-hmr')
   const messages: { type: string; event?: string; data?: unknown }[] = []
   socket.addEventListener('message', ({ data }) => messages.push(JSON.parse(String(data))))
   // The data of the first message of an event.
@@ -194,6 +224,30 @@ describe('in the server of an app', () => {
     expect(await mount.text()).toContain('src/runtime/mount.ts')
   })
 
+  test('the app serves the comment layer that the panel loads, and each module of the tool that it reaches', async () => {
+    // The addresses that a module imports, as the dev server rewrote them.
+    const importsOf = (code: string) => [...code.matchAll(/(?:from |import |import\()"([^"]+)"/g)].map((match) => match[1])
+    // The script of the page that adds the panel (`virtual:canvas-mount`).
+    const html = await (await get('/')).text()
+    const script = /src="(\/index\.html\?html-proxy[^"]+)"/.exec(html)![1].replaceAll('&amp;', '&')
+    const reached = new Map<string, number>()
+    const queue = [script]
+    while (queue.length > 0) {
+      const address = queue.pop()!
+      if (reached.has(address)) continue
+      const answer = await get(address)
+      reached.set(address, answer.status)
+      const code = await answer.text()
+      // The modules of the tool, not the client of Vite or a prepared package.
+      queue.push(...importsOf(code).filter((next) => /\/src\/(runtime|editor|requests|related|tokens)\/|\/src\/words\.ts/.test(next)))
+    }
+    const paths = [...reached.keys()].map((address) => address.replace(/\?.*$/, ''))
+    for (const end of ['src/runtime/panel.ts', 'src/runtime/comment/index.ts', 'src/runtime/comment/requests-client.ts', 'src/runtime/comment/agent-copy.ts', 'src/runtime/comment/layer.ts', 'src/editor/selection/pick.ts']) {
+      expect(paths.some((path) => path.endsWith(end)), end).toBe(true)
+    }
+    expect([...reached].filter(([, status]) => status !== 200)).toEqual([])
+  })
+
   test('the editor has its page and its modules below `/__canvas/`', async () => {
     const page = await get('/__canvas/', { headers: { accept: 'text/html' } })
     expect(page.status).toBe(200)
@@ -227,7 +281,9 @@ describe('in the server of an app', () => {
     expect(await request.json()).toEqual({ version: 1, screen: 'a/one', file: 'src/screens/a/one.tsx', edits: [] })
     expect((await get('/__canvas/requests/a%2Fgone')).status).toBe(404)
     expect((await get('/__canvas/trash', { headers: { origin: 'https://other.example' } })).status).toBe(403)
-    expect(await (await get('/__canvas/agent')).json()).toEqual({ way: 'clipboard' })
+    // "Send to the agent" is gone, and its address with it.
+    expect((await get('/__canvas/agent')).status).toBe(404)
+    expect((await get('/__canvas/agent', { method: 'POST' })).status).toBe(404)
   })
 
   test('an address below the prefix that the editor does not have is 404, not the page of the app', async () => {
@@ -253,6 +309,18 @@ describe('in the server of an app', () => {
   })
 })
 
+test('a config with the option `agent`, which is gone, starts, and the server says so in one line', async () => {
+  const warned: string[] = []
+  const customLogger = { ...createLogger('silent'), warn: (message: string) => void warned.push(message) }
+  const running = await runningApp({ agent: 'clipboard' }, { customLogger })
+  try {
+    expect((await running.get('/')).status).toBe(200)
+    expect(warned).toEqual([expect.stringMatching(/^canvas: the option `agent` does nothing since version 0\.5\.0/)])
+  } finally {
+    await running.close()
+  }
+}, 60_000)
+
 test('a change of a screen goes to the editor over the port of the app, and the close of the app closes the two', async () => {
   const running = await runningApp()
   try {
@@ -268,6 +336,48 @@ test('a change of a screen goes to the editor over the port of the app, and the 
     await expect(get('/__canvas/')).rejects.toThrow()
     await expect(get('/')).rejects.toThrow()
     expect(existsSync(join(app.root, '.canvas/dev.json'))).toBe(false)
+  } finally {
+    await running.close()
+  }
+}, 60_000)
+
+test('a save of a component of the app reads no list; a save of a screen reads it', async () => {
+  const running = await runningApp()
+  try {
+    const { app, get } = running
+    const { first } = await editorSocket(running)
+    // The editor has loaded its list: a refresh reloads it.
+    expect(await (await get('/__canvas/@id/__x00__virtual:canvas-screens')).text()).toContain('"One"')
+    const reads = vi.mocked(readScreenList)
+    reads.mockClear()
+    // A file that no screen imports gives no event: the test lets the
+    // watcher settle. A late event of it would read no list either.
+    app.write('src/parts/Card.tsx', 'export const Card = () => null\n')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(reads).not.toHaveBeenCalled()
+    app.write('src/screens/a/one.tsx', screenCode('Uno'))
+    expect(await first(framesChangedEvent)).toEqual({ ids: ['a/one'], file: 'src/screens/a/one.tsx' })
+    // The watcher of the system can send an event twice: at least one read.
+    expect(reads).toHaveBeenCalled()
+    expect(await (await get('/__canvas/@id/__x00__virtual:canvas-screens')).text()).toContain('"Uno"')
+  } finally {
+    await running.close()
+  }
+}, 60_000)
+
+test('a change of a request file goes to the editor and to the page of the app; the list of the page has the widths', async () => {
+  const running = await runningApp()
+  try {
+    const { app, get } = running
+    const editor = await editorSocket(running)
+    const page = await editorSocket(running, '/')
+    app.write('.canvas/requests/a/one.json', '{}')
+    expect(await editor.first(requestChangedEvent)).toEqual({ id: 'a/one' })
+    expect(await page.first(requestChangedEvent)).toEqual({ id: 'a/one' })
+    // The page gets no reload for it.
+    expect(page.messages.filter(({ type }) => type === 'full-reload')).toEqual([])
+    expect(await (await get('/@id/__x00__virtual:canvas-prototype')).text()).toContain('"width": 1440')
+    expect(await (await get('/__canvas/requests')).json()).toEqual({ changes: 0, replied: 0 })
   } finally {
     await running.close()
   }

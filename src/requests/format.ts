@@ -83,11 +83,31 @@ export type RemoveChange = { kind: 'remove' }
 
 // A task for the agent in the words of the user ("make this a table"). It has
 // no preview. Its edit has the target `null` when it is about the whole
-// screen.
-export type CommentChange = { kind: 'comment'; text: string }
+// screen. `quote` is a part of the text of the element that the user selected
+// on the page: the comment is about that part. It has `quoteLimit`
+// characters or less, with one space for each run of white space (`quoteOf`).
+export type CommentChange = { kind: 'comment'; text: string; quote?: string }
 
 // The most characters of the text of a comment.
 export const commentLimit = 2000
+
+// The most characters of the quote of a comment.
+export const quoteLimit = 500
+
+// A selected text as the quote of a comment: one space for each run of white
+// space, no space at the ends, and `quoteLimit` characters or less. A
+// character of two code units is not cut in two. An empty text gives
+// undefined: a comment then has no quote.
+export function quoteOf(text: string): string | undefined {
+  let quote = text.replace(/\s+/g, ' ').trim()
+  if (quote.length > quoteLimit) {
+    quote = quote.slice(0, quoteLimit)
+    const last = quote.charCodeAt(quote.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) quote = quote.slice(0, -1)
+    quote = quote.trimEnd()
+  }
+  return quote === '' ? undefined : quote
+}
 
 // A task for the agent: write `count` options of the screen, each as a screen
 // file with `optionOf`. On an element, each option changes that element and
@@ -148,6 +168,11 @@ export type Reply = { status: (typeof replyStatuses)[number]; text: string }
 // and always for a `keep` edit. `controls` has the values of the controls of
 // the screen where the user made the edit; none for the default combination.
 export type Edit = { id: string; target: Target | null; width: number; controls?: State; change: Change; reply?: Reply }
+
+// True for an edit with a reply of the agent: an edit that it did not apply.
+export function hasReply(edit: Edit): boolean {
+  return edit.reply !== undefined
+}
 
 export type RequestFile = { version: typeof formatVersion; screen: string; file: string; edits: Edit[] }
 
@@ -343,7 +368,11 @@ function parseChange(raw: unknown, outer: Fail): Change {
       const comment = text(value.text, 'text', fail, true)
       if (comment.trim() === '') fail('has an empty text')
       if (comment.length > commentLimit) fail(`has a text of more than ${commentLimit} characters`)
-      return { kind, text: comment }
+      if (value.quote === undefined) return { kind, text: comment }
+      const quote = text(value.quote, 'quote', fail)
+      if (quote.trim() === '') fail('has an empty quote')
+      if (quote.length > quoteLimit) fail(`has a quote of more than ${quoteLimit} characters`)
+      return { kind, text: comment, quote }
     }
     case 'options': {
       const { count } = value

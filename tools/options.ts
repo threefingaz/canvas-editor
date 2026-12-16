@@ -7,17 +7,11 @@ import { isRecord } from '../src/tokens/format.ts'
 import { flowProblem } from '../src/related/names.ts'
 import { guideHome } from './project.ts'
 
-// The name of the preset of `agent` (`vscodeLine` in `tools/agent.ts`).
-export type AgentPreset = 'vscode'
-
-// The way of "Send to the agent" (`tools/agent.ts`, `agentOf`):
-// - `'auto'`: the preset `vscode` when the dev server runs in a terminal of
-//   VS Code, else the clipboard. The default.
-// - `'clipboard'`: the toolbar has one button, "Copy for the agent".
-// - the name of a preset (`'vscode'`).
-// - `{ command, args }`: a command of the user, which the dev server starts
-//   on this machine with the fixed sentence as the last argument.
-export type AgentSetting = 'auto' | 'clipboard' | AgentPreset | { command: string; args: readonly string[] }
+// The values that the option `agent` took up to version 0.4.0, for "Send to
+// the agent", which is gone. The option is read and does nothing; the dev
+// server says so in one line (`optionNotes`), thus a config of 0.4.0 still
+// starts.
+export type AgentSetting = 'auto' | 'clipboard' | 'vscode' | { command: string; args: readonly string[] }
 
 // A screen of an app with its own router: the id (`<flow>/<name>`), the title
 // on the canvas, the address in the app, and the width of its frame.
@@ -40,6 +34,7 @@ export type CanvasOptions = {
   screens?: string | readonly ScreenOption[]
   // The widths that a frame can have, in px. The first is the default.
   widths?: readonly number[]
+  /** @deprecated It does nothing since version 0.5.0: take it out. */
   agent?: AgentSetting
   // The build writes one HTML file with each script, stylesheet and asset in
   // it.
@@ -57,7 +52,6 @@ export type Settings = {
   scaleKeys: readonly string[] | null
   screens: Screens
   widths: readonly number[]
-  agent: AgentSetting
   singleFile: boolean
 }
 
@@ -67,7 +61,6 @@ export const defaultSettings: Settings = {
   scaleKeys: null,
   screens: { kind: 'folder', folder: 'src/screens' },
   widths: [1440, 1024, 390],
-  agent: 'auto',
   singleFile: false,
 }
 
@@ -85,6 +78,16 @@ export function flowsFolder(settings: Settings): string {
 
 // The names of the options, for the message of an unknown one.
 const names = Object.keys(defaultSettings)
+
+// The option `agent` is gone and still read: a config of an older version
+// still starts, and the dev server prints this line.
+const agentNote =
+  'canvas: the option `agent` does nothing since version 0.5.0: "Send to the agent" is gone, and "Copy for the agent" gives the sentence. Take the option out of the Vite config.'
+
+// The lines that the dev server prints for the options that are gone.
+export function optionNotes(options: unknown = {}): string[] {
+  return isRecord(options) && options.agent !== undefined ? [agentNote] : []
+}
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText)
@@ -138,14 +141,6 @@ function screensOf(value: unknown, width: number, problems: string[]): Screens |
   return { kind: 'list', list }
 }
 
-function agentOf(value: unknown): AgentSetting | null {
-  if (value === 'auto' || value === 'clipboard' || value === 'vscode') return value
-  if (isRecord(value) && isText(value.command) && Array.isArray(value.args) && value.args.every((arg) => typeof arg === 'string')) {
-    return { command: value.command, args: value.args as string[] }
-  }
-  return null
-}
-
 export type OptionsResult = { settings: Settings } | { problems: string[] }
 
 // The settings of the options, or each problem. `undefined` is an option that
@@ -155,9 +150,9 @@ export function optionsOf(options: unknown = {}): OptionsResult {
   const problems: string[] = []
   const settings = { ...defaultSettings }
   for (const name of Object.keys(options)) {
-    if (!names.includes(name)) problems.push(`there is no option \`${name}\`: the options are ${names.join(', ')}`)
+    if (!names.includes(name) && name !== 'agent') problems.push(`there is no option \`${name}\`: the options are ${names.join(', ')}`)
   }
-  const { library, tokens, scaleKeys, screens, widths, agent, singleFile } = options
+  const { library, tokens, scaleKeys, screens, widths, singleFile } = options
 
   if (library !== undefined) {
     if (isText(library)) settings.library = [library]
@@ -178,11 +173,6 @@ export function optionsOf(options: unknown = {}): OptionsResult {
     else problems.push('`widths` must be a list of whole numbers of px, with one or more')
   }
   if (screens !== undefined) settings.screens = screensOf(screens, settings.widths[0], problems) ?? settings.screens
-  if (agent !== undefined) {
-    const setting = agentOf(agent)
-    if (setting === null) problems.push("`agent` must be 'auto', 'clipboard', 'vscode', or `{ command, args }` with a text and a list of texts")
-    else settings.agent = setting
-  }
   if (singleFile !== undefined) {
     if (typeof singleFile === 'boolean') settings.singleFile = singleFile
     else problems.push('`singleFile` must be true or false')

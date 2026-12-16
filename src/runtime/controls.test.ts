@@ -97,6 +97,21 @@ describe('the store of the controls', () => {
     expect(store.state()).toEqual({ later: 'x' })
   })
 
+  test('unset takes a value out of the state, also of a control that is not mounted, and writes the address', () => {
+    const write = vi.fn()
+    const store = createControls({ size: 'large', later: 'x' }, write)
+    const listener = vi.fn()
+    store.subscribe(listener)
+    store.unset('later')
+    expect(store.state()).toEqual({ size: 'large' })
+    expect(write.mock.calls).toEqual([[{ size: 'large' }]])
+    expect(listener).toHaveBeenCalledTimes(1)
+    // A value that is not there is no change.
+    store.unset('later')
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
   test('an unknown value gives the default', () => {
     const store = createControls({ size: 'huge' })
     expect(store.value('size', small.values)).toBe('small')

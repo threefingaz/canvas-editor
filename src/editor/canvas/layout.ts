@@ -101,8 +101,8 @@ export function layoutFrames<S extends LayoutScreen>(
     let x = 0
     let rowHeight = 0
     // The frames of each screen. The first one leads: the main frame, which has
-    // the id of its screen, else the first one in the list (the view of one
-    // frame has no main frame). The others stand next to it.
+    // the id of its screen, else the first one in the list. The others stand
+    // next to it.
     const leads: S[] = []
     const others = new Map<string, S[]>()
     for (const [screenId, items] of groupBy(row, (item) => item.screenId)) {
@@ -205,8 +205,7 @@ const growRounds = 4
 // `scrollers` for the parts that hide content (`hidingParts`), and
 // `probedHeight` gives the height that shows all of their content.
 //
-// `leastHeight` is the least height: the one of the layout, or the height of
-// the window for the one frame that fills it.
+// `leastHeight` is the least height of the frame.
 export function measureHeight(
   frame: MeasuredFrame,
   scrollers?: () => readonly Scroller[],
@@ -292,7 +291,7 @@ function probedHeight(frame: MeasuredFrame, parts: readonly Scroller[], base: nu
   return measured
 }
 
-// The selector of the elements that the measure reads for `hidingParts`.
+// The selector of the elements that the measure reads for `scrollCandidates`.
 // `rootOverflowY` is the computed `overflow-y` of the root element. With
 // `visible` there, the overflow of the body goes to the viewport: the
 // document scrolls, its scroll height already has the content, and the body
@@ -302,17 +301,26 @@ export function partsSelector(rootOverflowY: string): string {
   return rootOverflowY === 'visible' ? 'body *' : 'body, body *'
 }
 
-// The elements of a frame document that hide content below their edge now
-// and that a person can scroll: their content is taller than they are, and
-// their `overflow-y` is `auto`, `scroll` or `overlay`. A part that clips
-// (`hidden`, `clip`) hides its content on purpose (a sheet below the edge),
-// and stays as it is. `styleOf` is the `getComputedStyle` of the frame
-// window.
-export function hidingParts<E extends Scroller>(elements: Iterable<E>, styleOf: (element: E) => { overflowY: string }): E[] {
+// The elements that a person can scroll: their `overflow-y` is `auto`,
+// `scroll` or `overlay`. A part that clips (`hidden`, `clip`) hides its
+// content on purpose (a sheet below the edge), and stays as it is. These are
+// the candidates of `hidingParts`, whether their content fits now or not: a
+// pane that fits now can grow later through a text, an image or a font, and
+// its overflow does not change with that. `styleOf` is the
+// `getComputedStyle` of the frame window.
+export function scrollCandidates<E>(elements: Iterable<E>, styleOf: (element: E) => { overflowY: string }): E[] {
+  const candidates: E[] = []
+  for (const element of elements) if (scrollValues.has(styleOf(element).overflowY)) candidates.push(element)
+  return candidates
+}
+
+// The candidates (`scrollCandidates`) that hide content below their edge
+// now: their content is taller than they are, by one px or more.
+export function hidingParts<E extends Scroller>(candidates: Iterable<E>): E[] {
   const parts: E[] = []
-  for (const element of elements) {
-    if (element.scrollHeight - element.clientHeight < 1 || element.clientHeight === 0) continue
-    if (scrollValues.has(styleOf(element).overflowY)) parts.push(element)
+  for (const element of candidates) {
+    if (element.clientHeight === 0 || element.scrollHeight - element.clientHeight < 1) continue
+    parts.push(element)
   }
   return parts
 }

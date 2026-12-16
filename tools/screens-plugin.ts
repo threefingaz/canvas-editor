@@ -42,6 +42,8 @@ export function screensPlugin({ root, settings, base }: CanvasContext): ScreensP
     const tokens = readTokenList(posix.join(root, tokensFile))
     return screensModuleCode(screens, libraryInfo(settings, tokens?.length ?? null), errors, { widths: settings.widths, base })
   }
+  // The load that the reload brings reads the list again: the list keeps
+  // each file that did not change (`screenList`), thus that is cheap.
   const refresh = (server: ViteDevServer) => {
     const client = server.environments.client
     const module = client.moduleGraph.getModuleById(resolvedId)

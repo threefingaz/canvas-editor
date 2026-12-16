@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { FrameBox } from '../canvas/layout.ts'
 import { inCrop } from '../canvas/part.ts'
-import { overlayStrips, type Point, type Rect, type Size, type Strips, type View } from '../canvas/viewport.ts'
+import { overlayStrips, toScreen, type Point, type Rect, type Size, type Strips, type View } from '../canvas/viewport.ts'
 import { clamp } from '../clamp.ts'
 import type { Item } from '../edits/model.ts'
 import { inLiveFrame } from '../frame-window.ts'
 import { elementOf, siteOf, type Site } from '../locate/fiber.ts'
 import { hiddenIn } from '../preview/css.ts'
-import { canvasCropOf, canvasRectOf } from '../selection/geometry.ts'
+import { canvasCropOf, projectedRect } from '../selection/geometry.ts'
 import { nodesAt, type FrameDocument } from '../selection/pick.ts'
 import type { Selected } from '../selection/store.ts'
 import type { BubbleTarget } from './bubble.ts'
@@ -65,8 +65,10 @@ export function targetSite(
 // the element, at its top right corner (`pinPoint`), and the rectangle of
 // the element, which the panel does not cover when it has room (`panelPlace`).
 // `elementRect` is the rectangle of the pin's element when the pins know it,
-// else null, and then the node of the panel is measured; null when neither
-// is known: the panel is then at its button in the title row. In a frame
+// else null, and then `frameRect` is used: the rectangle of the node of the
+// panel in the coordinates of its frame document, kept by the caller
+// (`frameRectOf`), thus a pan reads no frame; null when neither is known:
+// the panel is then at its button in the title row. In a frame
 // with a crop (an option with a part) the rectangle is the part that the
 // crop shows (`inCrop`), and an element out of the crop has no anchor. A
 // node with no size (`display: none`) has no anchor either: its rectangle is
@@ -75,14 +77,12 @@ export type ElementAnchor = { anchor: Rect; element: Rect }
 
 export function elementAnchor(
   elementRect: Rect | null,
-  node: Element | null,
+  frameRect: Rect | null,
   view: View,
   box: FrameBox,
 ): ElementAnchor | null {
-  const measured = elementRect === null && node && inLiveFrame(node) ? node.getBoundingClientRect() : null
-  const sized = measured && (measured.width > 0 || measured.height > 0) ? measured : null
-  const whole = elementRect ?? (sized ? canvasRectOf(view, box, sized) : null)
-  const rect = whole && inCrop(whole, canvasCropOf(view, box))
+  const sized = frameRect && (frameRect.width > 0 || frameRect.height > 0) ? frameRect : null
+  const rect = elementRect ? inCrop(elementRect, canvasCropOf(view, box)) : projectedRect(view, box, sized)
   return rect ? { anchor: { ...pinPoint(rect, pinSize), width: pinSize, height: pinSize }, element: rect } : null
 }
 
@@ -90,14 +90,64 @@ export function elementAnchor(
 // the layer: the first node of the editor document that one of the selectors
 // finds, in their order; null when none of them is in the document.
 export function titleAnchor(layer: Element, selectors: readonly string[]): Rect | null {
-  const origin = layer.getBoundingClientRect()
   for (const selector of selectors) {
     const node = window.document.querySelector(selector)
     if (!node) continue
+    const origin = layer.getBoundingClientRect()
     const rect = node.getBoundingClientRect()
     return { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height }
   }
   return null
+}
+
+// An anchor of the title row of a frame, kept by what can move it in the
+// row: `key` (the selectors, the frame box, the scale, the size of the
+// layer, and what the row shows). With the same key the anchor keeps its
+// distance from the corner of its frame on the screen (`corner`), thus a
+// pan moves it with no read; a new key reads it again (`read`). An anchor
+// that is not found is not kept: the next call looks for it again.
+export type KeptAnchor = { key: readonly unknown[]; offset: Rect }
+
+export function anchorAt(
+  kept: KeptAnchor | null,
+  key: readonly unknown[],
+  corner: Point,
+  read: () => Rect | null,
+): { kept: KeptAnchor | null; rect: Rect | null } {
+  if (kept && sameKey(kept.key, key)) {
+    return { kept, rect: { ...kept.offset, x: kept.offset.x + corner.x, y: kept.offset.y + corner.y } }
+  }
+  const rect = read()
+  return { kept: rect && { key, offset: { ...rect, x: rect.x - corner.x, y: rect.y - corner.y } }, rect }
+}
+
+function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((part, index) => Object.is(part, b[index]))
+}
+
+// The anchor of a panel in the title row of the frame `box` (`titleAnchor`),
+// kept by `anchorAt`: it is read again only for a new frame box, a new
+// scale, a new size of the layer, or a change of the nodes, the texts or the
+// classes of the row (`data-frame-row`: new pins, a mark, the count of the
+// issues when its reading ends, a part that goes out). The result is a
+// function of the layer and its size for `usePanelPlace`.
+export function useTitleAnchor(selectors: readonly string[], box: FrameBox, view: View) {
+  const kept = useRef<KeptAnchor | null>(null)
+  const [rowVersion, rowChanged] = useReducer((count: number) => count + 1, 0)
+  const screenId = box.screen.id
+  useEffect(() => {
+    const row = window.document.querySelector(`[data-frame-row="${CSS.escape(screenId)}"]`)
+    if (!row) return
+    const observer = new MutationObserver(rowChanged)
+    observer.observe(row, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] })
+    return () => observer.disconnect()
+  }, [screenId])
+  return (layer: Element, canvas: Size): Rect | null => {
+    const key = [selectors.join('\n'), box, view.scale, canvas.width, canvas.height, rowVersion]
+    const next = anchorAt(kept.current, key, toScreen(view, box), () => titleAnchor(layer, selectors))
+    kept.current = next.kept
+    return next.rect
+  }
 }
 
 // The top left corner of a floating panel next to its anchor (a pin, the
@@ -145,9 +195,12 @@ export function panelPlace(
 
 // Places a floating node of the canvas, after each render (a new view, a new
 // list) and after a new size of the node or of its layer (the canvas): its
-// parent. `placeOf` gets the size of the node and of the layer and gives the
-// top left corner in the coordinates of the layer, or null while the node has
-// no place (it stays hidden). The place is written to the node, which starts
+// parent. The two sizes are read when the node mounts and when its observer
+// says that one changed (a new content of the node, a new size of the
+// canvas), not at each render: a pan reads no size. `placeOf` gets the size
+// of the node and of the layer and gives the top left corner in the
+// coordinates of the layer, or null while the node has no place (it stays
+// hidden). The place is written to the node, which starts
 // hidden (the class `invisible`): an anchor in the title row is read from the
 // document. `placeOf` is called at each place. The result is the ref of the
 // node; the node can mount later than the caller.
@@ -160,15 +213,23 @@ export function useFloatingPlace(placeOf: (self: Size, canvas: Size, layer: Elem
     ref.current = node
     setMounted(node)
   }, [])
-  const place = () => {
+  // The sizes of the node and of its layer, kept for the node: a render with
+  // a new view only places it again with the same sizes.
+  const sizes = useRef<{ node: object; self: Size; canvas: Size } | null>(null)
+  const place = (resized = false) => {
     const self = ref.current
     const layer = self?.parentElement
     if (!self || !layer) return
-    const point = placeOf(
-      { width: self.offsetWidth, height: self.offsetHeight },
-      { width: layer.clientWidth, height: layer.clientHeight },
-      layer,
-    )
+    const kept =
+      !resized && sizes.current?.node === self
+        ? sizes.current
+        : {
+            node: self,
+            self: { width: self.offsetWidth, height: self.offsetHeight },
+            canvas: { width: layer.clientWidth, height: layer.clientHeight },
+          }
+    sizes.current = kept
+    const point = placeOf(kept.self, kept.canvas, layer)
     if (!point) {
       self.style.visibility = ''
       return
@@ -185,7 +246,7 @@ export function useFloatingPlace(placeOf: (self: Size, canvas: Size, layer: Elem
   useEffect(() => {
     const layer = mounted?.parentElement
     if (!mounted || !layer) return
-    const observer = new ResizeObserver(() => latest.current())
+    const observer = new ResizeObserver(() => latest.current(true))
     observer.observe(mounted)
     observer.observe(layer)
     return () => observer.disconnect()
@@ -198,9 +259,9 @@ export function useFloatingPlace(placeOf: (self: Size, canvas: Size, layer: Elem
 // in the coordinates of the layer, with the element that the panel does not
 // cover (`elementAnchor`) or with none (an anchor of the title row), or null
 // while it has none.
-export function usePanelPlace(anchor: (layer: Element) => { anchor: Rect; element: Rect | null } | null) {
+export function usePanelPlace(anchor: (layer: Element, canvas: Size) => { anchor: Rect; element: Rect | null } | null) {
   return useFloatingPlace((self, canvas, layer) => {
-    const place = anchor(layer)
+    const place = anchor(layer, canvas)
     return place && panelPlace(place.anchor, self, canvas, floatingGap, overlayStrips, place.element)
   })
 }

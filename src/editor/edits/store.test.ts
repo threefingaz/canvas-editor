@@ -366,12 +366,12 @@ describe('an edit of a frame', () => {
 
   test('the values are the ones that the frame really shows', () => {
     const store = createEditsStore(() => ({ invites: 'wrong email' }))
-    store.apply(frameIdOf(welcome, { ...error, other: 'x' }, { one: true }), edit('e1'))
+    store.apply(frameIdOf(welcome, { ...error, other: 'x' }), edit('e1'))
     expect(store.get(welcome)[0].edit.controls).toEqual(error)
   })
 
   test('each action from a frame is about the list of the screen', () => {
-    const frame = frameIdOf(welcome, error, { width: 390 })
+    const frame = frameIdOf(welcome, error, 390)
     const comment = (id: string, text: string): Edit => ({ id, target: null, width: 390, change: { kind: 'comment', text } })
     const store = createEditsStore()
     const ids = () => store.get(welcome).map((item) => item.edit.id)
@@ -393,7 +393,7 @@ describe('an edit of a frame', () => {
 
   test('a pinned width adds no values', () => {
     const store = createEditsStore()
-    store.apply(frameIdOf(welcome, {}, { width: 390 }), edit('e1'))
+    store.apply(frameIdOf(welcome, {}, 390), edit('e1'))
     expect(store.get(welcome)[0].edit).toEqual(edit('e1'))
   })
 })

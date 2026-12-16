@@ -5,13 +5,8 @@
 // fail on it. `tools/declared-types.test.ts` compares them with the code
 // (`tools/options.ts`).
 
-// What "Send to the agent" does:
-// - `'auto'`: as `'vscode'` when the dev server runs in a terminal of VS Code,
-//   else as `'clipboard'`. The default.
-// - `'clipboard'`: the toolbar has one button, "Copy for the agent".
-// - `'vscode'`: opens the chat of VS Code.
-// - `{ command, args }`: a command of yours, which the dev server starts on
-//   this machine with the fixed sentence as the last argument.
+// The values that the option `agent` took up to version 0.4.0. It does
+// nothing since version 0.5.0: take it out of the config.
 export type AgentSetting = 'auto' | 'clipboard' | 'vscode' | { command: string; args: readonly string[] }
 
 // A screen of an app with its own router: the id (`<flow>/<name>`), the title
@@ -34,6 +29,7 @@ export type CanvasOptions = {
   screens?: string | readonly ScreenOption[]
   // The widths that a frame can have, in px. The first is the default.
   widths?: readonly number[]
+  /** @deprecated It does nothing since version 0.5.0: take it out. */
   agent?: AgentSetting
   // The build writes one HTML file with each script, stylesheet and asset in
   // it.

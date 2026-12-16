@@ -3,9 +3,9 @@ import type { Change, Edit, Target } from '../../requests/format.ts'
 import type { Control } from '../../runtime/controls.ts'
 import type { State } from '../../runtime/state.ts'
 import type { FramePin } from '../../related/pins.ts'
-import { framesOf, knownControls, oneFrame, showsEdit } from '../canvas/frame-controls.ts'
+import { framesOf, knownControls, showsEdit } from '../canvas/frame-controls.ts'
 import { frameIdOf, framePartsOf } from '../canvas/frame-id.ts'
-import { noVisits, withEditStates } from '../canvas/view-mode.ts'
+import { noVisits, withEditStates } from '../canvas/canvas-place.ts'
 import type { ScreenElement } from '../edits/anchor.ts'
 import { statesOfEdits } from '../edits/edit-states.ts'
 import { isPlaced } from '../edits/model.ts'
@@ -38,9 +38,9 @@ const none = (lines = 0) => [
   element(34 + lines, 'Button', 'Add order'),
 ]
 
-// The editor with the frames of one screen: `show` mounts the frames of a view
-// and takes the others out, as a switch of the state or of the view does, and
-// `change` is a change of the file by the agent.
+// The editor with the frames of one screen: `show` mounts the frames of the
+// combinations and takes the others out, and `change` is a change of the file
+// by the agent.
 function editor() {
   const store = createEditsStore()
   const check = createEditCheck<object>(store, () => undefined)
@@ -64,8 +64,8 @@ function editor() {
   }
   return {
     store,
-    show: (...frames: { state: State; one: boolean }[]) => {
-      const next = new Map(frames.map(({ state, one }) => [frameIdOf(screen, state, { one }), state]))
+    show: (...states: State[]) => {
+      const next = new Map(states.map((state) => [frameIdOf(screen, state), state]))
       for (const id of [...shown.keys()]) if (!next.has(id)) check.detach(screen, id)
       for (const id of next.keys()) if (!shown.has(id)) check.mount(screen, id, 1440)
       shown.clear()
@@ -83,21 +83,17 @@ function editor() {
   }
 }
 
-const one = (state: State = {}) => ({ state, one: true })
-const canvas = [
-  { state: {}, one: false },
-  { state: empty, one: false },
-]
+const canvas = [{}, empty]
 
 describe('the open edits of a screen over its frames', () => {
-  test('one frame: a comment of the default state, a different state, a change of the file, and back', () => {
+  test('a single frame: a comment of the default state, a different state, a change of the file, and back', () => {
     const { store, show, change, load, items } = editor()
-    show(one())
+    show({})
     store.apply(screen, editOf('button', element(20, 'Button', 'Add order')))
     store.apply(screen, editOf('icon', element(14, 'IconButton', '')))
     load()
     // The other branch has the same button at line 34.
-    show(one(empty))
+    show(empty)
     const before = store.get(screen)
     load()
     expect(store.get(screen)).toBe(before)
@@ -115,7 +111,7 @@ describe('the open edits of a screen over its frames', () => {
       ['other', 36, 'ok'],
     ])
     change(5)
-    show(one())
+    show({})
     expect(items()).toEqual([
       ['button', 25, 'ok'],
       ['icon', 19, 'ok'],
@@ -123,13 +119,13 @@ describe('the open edits of a screen over its frames', () => {
     ])
   })
 
-  test('one frame: after the change the canvas shows each state, and each comment is on its element', () => {
+  test('a single frame: after the change the canvas shows each state, and each comment is on its element', () => {
     const { store, show, change, load, items } = editor()
-    show(one())
+    show({})
     store.apply(screen, editOf('button', element(20, 'Button', 'Add order')))
     store.apply(screen, editOf('icon', element(14, 'IconButton', '')))
     load()
-    show(one(empty))
+    show(empty)
     change(3)
     show(...canvas)
     expect(items()).toEqual([
@@ -138,13 +134,13 @@ describe('the open edits of a screen over its frames', () => {
     ])
   })
 
-  test('the canvas, then one frame in a different state, a change, and the canvas again', () => {
+  test('the canvas, then a single frame in a different state, a change, and the canvas again', () => {
     const { store, show, change, load, items } = editor()
     show(...canvas)
     store.apply(screen, editOf('button', element(20, 'Button', 'Add order')))
     store.apply(screen, editOf('other', element(34, 'Button', 'Add order'), empty))
     load()
-    show(one(empty))
+    show(empty)
     change(1)
     expect(items()).toEqual([
       ['button', 20, 'waits'],
@@ -161,21 +157,21 @@ describe('the open edits of a screen over its frames', () => {
     const { store, show, items } = editor()
     // The place is an old one.
     store.replace(screen, [editOf('button', element(18, 'Button', 'Add order'))])
-    show(one(empty))
+    show(empty)
     expect(items()).toEqual([['button', 18, 'waits']])
-    show(one())
+    show({})
     expect(items()).toEqual([['button', 20, 'ok']])
   })
 
   test('an edit whose element the agent removed while a different state shows is stale only when its own shows', () => {
     const { store, show, change, load, items } = editor()
-    show(one())
+    show({})
     store.apply(screen, editOf('gone', element(24, 'Text', 'Three orders')))
     load()
-    show(one(empty))
+    show(empty)
     change(6, { without: 'Three orders' })
     expect(items()).toEqual([['gone', 24, 'waits']])
-    show(one())
+    show({})
     expect(items()).toEqual([['gone', 24, 'stale']])
   })
 
@@ -200,10 +196,10 @@ describe('the open edits of a screen over its frames', () => {
   test('an edit that waits does not merge with a new edit at its old place', () => {
     const { store, show, change, load } = editor()
     const text = (after: string): Change => ({ kind: 'text', before: 'Add order', after })
-    show(one())
+    show({})
     store.apply(screen, editOf('button', element(20, 'Button', 'Add order'), undefined, text('New')))
     load()
-    show(one(empty))
+    show(empty)
     change(-14)
     // Line 20 is the button of the other branch now.
     store.apply(screen, editOf('other', element(20, 'Button', 'Add order'), empty, text('First')))
@@ -224,7 +220,7 @@ function bench(...edits: Edit[]) {
   return {
     store,
     mount: (state: State = {}, width = 1440) => {
-      const id = frameIdOf(screen, state, width === 1440 ? {} : { width })
+      const id = frameIdOf(screen, state, width === 1440 ? null : width)
       widths.set(id, width)
       check.mount(screen, id, width)
       check.attach(screen, id, {})
@@ -524,9 +520,8 @@ describe('what is certain in one version of the code', () => {
   })
 })
 
-// What the editor shows of the screen: the canvas, or the one frame in a
-// combination. `width` is the one of the `meta`.
-type Shows = { width: number; pins: readonly FramePin[]; one: State | null }
+// What the canvas shows of the screen. `width` is the one of the `meta`.
+type Shows = { width: number; pins: readonly FramePin[] }
 
 const known = knownControls([
   { state: {}, controls: [list] },
@@ -534,16 +529,15 @@ const known = knownControls([
 ])
 
 // The frames that the editor has then, as `App.tsx` makes them.
-function framesFor({ width, pins, one: single }: Shows, store: EditsStore) {
+function framesFor({ width, pins }: Shows, store: EditsStore) {
   const entry = { id: screen, title: 'One', file, flow: 'a', name: 'one', links: [], width, pins: [...pins] }
-  if (single) return [oneFrame(entry, single)]
   return framesOf(entry, known, withEditStates(noVisits, [entry], statesOfEdits(store.screens())).get(screen))
 }
 
 // Each open edit with a place that has no frame of its combination and its
 // width on the canvas: with one, the check can always decide it.
 const withoutFrame = (shows: Shows, store: EditsStore) => {
-  const frames = framesFor({ ...shows, one: null }, store)
+  const frames = framesFor(shows, store)
   return store.get(screen).flatMap(({ edit }) =>
     !isPlaced(edit) || frames.some((frame) => frame.width === edit.width && showsEdit(edit, frame.id, undefined, known)) ? [] : [edit.id],
   )
@@ -596,7 +590,7 @@ describe('the canvas has a frame that can decide each open edit', () => {
   const at = (id: string, line: number, width: number, controls?: State): Edit => ({ ...editOf(id, element(line, 'Button', 'Add order'), controls), width })
 
   test('after a change of the width in the meta: a frame of the old width, until the edit goes', () => {
-    const { store, shows, load, change, items, ids } = studio({ width: 1440, pins: [], one: null })
+    const { store, shows, load, change, items, ids } = studio({ width: 1440, pins: [] })
     load(0)
     store.apply(screen, at('a', 20, 1440))
     load(0)
@@ -606,7 +600,7 @@ describe('the canvas has a frame that can decide each open edit', () => {
       expect(items()).toEqual([['a', 20 + lines, 'ok']])
     }
     expect(withoutFrame(shows, store)).toEqual([])
-    expect(ids()).toContain(frameIdOf(screen, {}, { width: 1440 }))
+    expect(ids()).toContain(frameIdOf(screen, {}, 1440))
     change(4, {}, true)
     expect(items()).toEqual([['a', 23, 'stale']])
     store.discard(screen, 'a')
@@ -615,8 +609,8 @@ describe('the canvas has a frame that can decide each open edit', () => {
 
   test('after the user takes out the frame of a width, and for an edit of the request file at a width with no frame', () => {
     const phone = { state: {}, width: 390 }
-    const narrow = frameIdOf(screen, {}, { width: 390 })
-    const { store, load, change, items, ids } = studio({ width: 1440, pins: [phone], one: null })
+    const narrow = frameIdOf(screen, {}, 390)
+    const { store, load, change, items, ids } = studio({ width: 1440, pins: [phone] })
     load(0)
     store.apply(screen, at('a', 30, 390))
     load(0)
@@ -630,29 +624,12 @@ describe('the canvas has a frame that can decide each open edit', () => {
     expect(ids()).not.toContain(narrow)
   })
 
-  test('an edit of the view of one frame is at its element there and on the canvas, for a wide screen and for a phone', () => {
-    for (const [width, line] of [
-      [1440, 20],
-      [390, 30],
-    ]) {
-      // The window has a different width than the screen.
-      const { store, load, change, items, ids } = studio({ width, pins: [], one: {} })
-      store.replace(screen, [at('a', line, width)])
-      load(0)
-      expect(items()).toEqual([['a', line, 'ok']])
-      change(5)
-      change(5, { one: null })
-      expect(items()).toEqual([['a', line + 5, 'ok']])
-      expect(ids()).toEqual([screen, frameIdOf(screen, empty)])
-    }
-  })
-
   test('a frame that gets a new width with its old document still has the code before the change', () => {
     const dividers = (lines: number) => [element(14 + lines, 'Divider', ''), element(20 + lines, 'Text', 'Name'), element(26 + lines, 'Divider', '')]
     const store = createEditsStore()
     const check = createEditCheck<object>(store, () => known)
     const page = { state: {}, controls: [list] }
-    const pinned = frameIdOf(screen, {}, { width: 1280 })
+    const pinned = frameIdOf(screen, {}, 1280)
     const old = {}
     const read = (id: string, elements: readonly ScreenElement[]) => {
       let ready = false
@@ -714,10 +691,9 @@ describe('random sequences', () => {
   // `fromFile`: the edits come from the request file too. The look of such an
   // edit is its only proof until a frame has it, thus a change then takes away
   // no element that a second one looks like.
-  // `ofEditor`: the frames are the ones that the editor makes from the pins, the
-  // width of the screen and the open edits (`framesFor`), on the canvas and in
-  // the view of one frame; else each combination and width comes and goes by
-  // itself.
+  // `ofEditor`: the frames are the ones that the canvas makes from the pins, the
+  // width of the screen and the open edits (`framesFor`); else each combination
+  // and width comes and goes by itself.
   function run(seed: number, fromFile: boolean, ofEditor: boolean) {
     const random = randomOf(seed)
     const store = createEditsStore()
@@ -732,7 +708,7 @@ describe('random sequences', () => {
 
     // Each frame with a document that it read runs again after each change of
     // the edits, as its effect does.
-    const shows: Shows = { width: 1440, pins: [], one: null }
+    const shows: Shows = { width: 1440, pins: [] }
     // The frames of now. A frame with a new width keeps its document.
     const place = () => {
       const next = framesFor(shows, store)
@@ -772,14 +748,11 @@ describe('random sequences', () => {
 
     const events: (() => string | undefined)[] = [
       function mount() {
-        if (ofEditor) {
-          // The switch of the view, or of the state in the view of one frame.
-          shows.one = random(2) === 0 ? null : states[random(2)]
-          return `show ${shows.one ? `one frame, ${shows.one.list ?? 'full'}` : 'the canvas'}`
-        }
+        // The canvas makes its frames itself (`place`).
+        if (ofEditor) return undefined
         const state = states[random(2)]
         const width = [1440, 390][random(2)]
-        const id = frameIdOf(screen, state, width === 1440 ? {} : { width })
+        const id = frameIdOf(screen, state, width === 1440 ? null : width)
         if (frames.has(id)) return undefined
         frames.set(id, { id, width, state, code: null, read: false, document: {} })
         check.mount(screen, id, width)
@@ -893,7 +866,6 @@ describe('random sequences', () => {
     if (ofEditor) {
       // The canvas with each frame read decides each edit. A page with no
       // element says nothing.
-      shows.one = null
       place()
       for (const frame of frames.values()) load(frame, true)
       log.push('the canvas, all read')

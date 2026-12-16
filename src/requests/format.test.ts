@@ -20,6 +20,8 @@ import {
   type Target,
   commentLimit,
   optionCounts,
+  quoteLimit,
+  quoteOf,
 } from './format.ts'
 
 const target: Target = {
@@ -127,6 +129,24 @@ describe('labelOf', () => {
   })
 })
 
+describe('quoteOf', () => {
+  test('makes one space of each run of white space and trims the ends', () => {
+    expect(quoteOf('  Get\n\n  started\t now ')).toBe('Get started now')
+  })
+
+  test('an empty text or white space only is no quote', () => {
+    expect(quoteOf('')).toBeUndefined()
+    expect(quoteOf(' \n\t ')).toBeUndefined()
+  })
+
+  test('cuts at the limit, and does not cut a character in two', () => {
+    expect(quoteOf('a'.repeat(quoteLimit + 20))).toBe('a'.repeat(quoteLimit))
+    expect(quoteOf(`${'a'.repeat(quoteLimit - 1)}😀`)).toBe('a'.repeat(quoteLimit - 1))
+    expect(quoteOf('word '.repeat(200))!.length).toBeLessThanOrEqual(quoteLimit)
+    expect(quoteOf('word '.repeat(200))!.endsWith(' ')).toBe(false)
+  })
+})
+
 describe('tokenRef', () => {
   test('keeps the id, the name and the code of the token', () => {
     const token = { id: 'spacing.4', name: '4', group: 'spacing' as const, value: '32px', code: 4 }
@@ -170,6 +190,22 @@ describe('parseRequest', () => {
       ;(edit.change as Record<string, unknown>).text = 'a'.repeat(commentLimit + 1)
     })
     expect(() => parseRequest(file)).toThrow(new RegExp(`edit 7 "e7".*more than ${commentLimit}`))
+  })
+
+  test('accepts a comment with a quote, and keeps the quote', () => {
+    const file = requestWith(5, (edit) => ((edit.change as Record<string, unknown>).quote = 'Get started'))
+    expect(parseRequest(file).edits[5].change).toEqual({ kind: 'comment', text: 'Make this a link.', quote: 'Get started' })
+    const most = requestWith(5, (edit) => ((edit.change as Record<string, unknown>).quote = 'a'.repeat(quoteLimit)))
+    expect(parseRequest(most).edits[5].change).toMatchObject({ quote: 'a'.repeat(quoteLimit) })
+  })
+
+  test('rejects a quote that is empty, not a text, or longer than the limit', () => {
+    for (const value of ['', '  ', 3, null]) {
+      const file = requestWith(5, (edit) => ((edit.change as Record<string, unknown>).quote = value))
+      expect(() => parseRequest(file), String(value)).toThrow(/edit 6 "e6".*quote/)
+    }
+    const long = requestWith(5, (edit) => ((edit.change as Record<string, unknown>).quote = 'a'.repeat(quoteLimit + 1)))
+    expect(() => parseRequest(long)).toThrow(new RegExp(`edit 6 "e6".*quote of more than ${quoteLimit}`))
   })
 
   test('rejects the target null for a kind that is not a comment', () => {

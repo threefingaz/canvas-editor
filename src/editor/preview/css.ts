@@ -7,6 +7,21 @@ import { previewTextStyle } from '../tokens/match.ts'
 // the ids of its edits, separated by spaces.
 export const editAttribute = 'data-canvas-edit'
 
+// The attribute of the style element of the preview.
+export const previewAttribute = 'data-canvas-preview'
+
+// The parts of a record of a mutation observer that `elementsStale` of
+// `document-walk.ts` and the watch of the height (`candidatesStale`) read.
+export type ChangeRecord = { type: string; target?: unknown; attributeName?: string | null }
+
+// The style element of the preview: a new text of it is a `childList` record
+// of the element itself. The target of a record can be the document or a
+// text node, which have no `getAttribute`.
+export function isPreviewStyle(target: unknown): boolean {
+  const element = target as { getAttribute?: (name: string) => string | null } | null | undefined
+  return typeof element?.getAttribute === 'function' && element.getAttribute(previewAttribute) !== null
+}
+
 export type PreviewRules = {
   // One CSS rule for each edit that has a rule.
   rules: string[]

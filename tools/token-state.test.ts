@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { defaultSettings, type Settings } from './options.ts'
-import { entryTokens, unknownField, watchedFolders } from './token-state.ts'
+import { entryTokens, tokenEntry, unknownField, watchedFolders } from './token-state.ts'
 
 describe('watchedFolders', () => {
   const settings = (fields: Partial<Settings>): Settings => ({ ...defaultSettings, ...fields })
@@ -23,6 +23,34 @@ describe('watchedFolders', () => {
 
   test('no entry gives no folder', () => {
     expect(watchedFolders(settings({ library: ['./src/ui'] }), '/app')).toEqual([])
+  })
+})
+
+describe('tokenEntry', () => {
+  // A reader of the config that counts its calls.
+  const reader = (tokens: string | null) => {
+    const read = { calls: 0, settings: async () => (read.calls++, { tokens }) }
+    return read
+  }
+
+  test('an entry given as the argument does not read the config', async () => {
+    const read = reader('./src/other.ts')
+    expect(await tokenEntry(['./src/library/tokens.ts'], read.settings)).toBe('./src/library/tokens.ts')
+    expect(read.calls).toBe(0)
+  })
+
+  test('with no argument, the entry of the config, or null with none', async () => {
+    const read = reader('./src/library/tokens.ts')
+    expect(await tokenEntry([], read.settings)).toBe('./src/library/tokens.ts')
+    expect(read.calls).toBe(1)
+    expect(await tokenEntry([], reader(null).settings)).toBeNull()
+  })
+
+  test('two entries, or an empty one, are an error, and the config is not read', async () => {
+    const read = reader('./src/library/tokens.ts')
+    await expect(tokenEntry(['a.ts', 'b.ts'], read.settings)).rejects.toThrow('one token entry at most')
+    await expect(tokenEntry([''], read.settings)).rejects.toThrow('is empty')
+    expect(read.calls).toBe(0)
   })
 })
 

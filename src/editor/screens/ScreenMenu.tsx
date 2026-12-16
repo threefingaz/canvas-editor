@@ -1,5 +1,5 @@
 import { DotsThreeIcon } from '@phosphor-icons/react'
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import { screens } from 'virtual:canvas-screens'
 import type { ScreenAction } from '../../requests/api.ts'
 import { messageOf } from '../../tokens/format.ts'
@@ -53,7 +53,12 @@ async function applyAction(action: ScreenAction, onApplied: OnApplied | null): P
 // list before the first one, thus it waits for the end of the first.
 let moving = false
 
-export function ScreenMenu({ frame }: { frame: FrameEntry }) {
+// Memoized: a zoom renders the title row of each frame for its new scale,
+// and the menu, which does not draw with the scale, stays as it is. A new
+// list of screens refreshes this module, which renders it again.
+export const ScreenMenu = memo(ScreenMenuView)
+
+function ScreenMenuView({ frame }: { frame: FrameEntry }) {
   const { screenId } = frame
   const choose = (action: MenuAction) => {
     if (action === 'left' || action === 'right') {

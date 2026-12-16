@@ -2,7 +2,7 @@
 
 ## What this project is
 
-A prototype that works, and a canvas of its screens. The prototype is an ordinary app (Vite, React, TypeScript), built from the parts of one React component library. A person opens it and does the task; a panel on it switches the states of each screen. The canvas is a view of the same app: it shows each screen, in each of its states, as a frame. A person selects elements there, changes them and writes comments; the tool saves each as a request, and you, the agent, write each request into the code. Code is the source of truth: you create the screens, you make them work, you apply the requests, and you keep each screen within the library, except where the user asks for a part that the library lacks or brings a screen of an application as it is: the canvas then marks what is not from the library.
+A prototype that works, and a canvas of its screens. The prototype is an ordinary app (Vite, React, TypeScript), built from the parts of one React component library. A person opens it and does the task; a panel on it switches the states of each screen, and in the dev server a person writes comments on the page itself. The canvas is a view of the same app: it shows each screen, in each of its states, as a frame. A person selects elements there, changes them and writes comments; the tool saves each as a request, and you, the agent, write each request into the code. Code is the source of truth: you create the screens, you make them work, you apply the requests, and you keep each screen within the library, except where the user asks for a part that the library lacks or brings a screen of an application as it is: the canvas then marks what is not from the library.
 
 Read this file first, and then `context.md` when it is there. Then read only the file of your job, as the table below says. Each path in this file is relative to the root of the app (the folder of its `vite.config.ts`), except the links, which are relative to this file.
 
@@ -12,7 +12,7 @@ Read this file first, and then `context.md` when it is there. Then read only the
 |---|---|
 | `src/screens/<flow>/<name>.tsx` | The screens, one file for each: working code, with its states as controls. One folder is one flow and one row on the canvas. The option `screens` of the plugin can name a different folder, or the routes of an app with its own router. |
 | `src/` | The rest of the app: its entry with the providers of the library, its components, its data. You change it as the work needs. |
-| `vite.config.ts` | The config of the app, with the plugin `canvas(…)`: its options name the library, the token entry, the screens, the widths and the agent. Change it only for the setup, or when the user asks. |
+| `vite.config.ts` | The config of the app, with the plugin `canvas(…)`: its options name the library, the token entry, the screens and the widths. Change it only for the setup, or when the user asks. |
 | `stories/<flow>.md` | The stories of a flow: what the people do in their work, and why. Optional. [guide/stories.md](guide/stories.md) has their form. |
 | `openspec/` | The specifications: what the system does, and why it was decided. Optional. [guide/specs.md](guide/specs.md) has the border between a specification and a screen. |
 | `sources/` | The input material: talks, notes, documents, feedback. Optional. Read it; never change a file in it. [guide/sources.md](guide/sources.md) says what a material proves. |
@@ -20,7 +20,7 @@ Read this file first, and then `context.md` when it is there. Then read only the
 | `handoff/<yyyymmdd>.md` | The handoff to the developers, written on request: a record of its day. Optional. |
 | `canvas/` | This guide (`canvas/AGENTS.md`, `canvas/guide/`), a copy that the tool writes: do not change it by hand. In an app with its own router, `canvas/flows/` is the project's own: the pinned frames of each flow (`flow.json`). Never delete it with the copy. |
 | `canvas/library/` | What you must know about the component library: `AGENTS.md` (its packages, its breakpoints, how an edit is written with it) and the library skill that it links. The project's own. |
-| `.canvas/requests/` | The request files that the editor writes, one for each screen with open edits. |
+| `.canvas/requests/` | The request files that the editor and the page of the prototype write, one for each screen with open edits. |
 | `.canvas/issues/` | The Issues list of each screen, written by the editor while it is open. Read it; do not change it. A `keep` deletes the file of each option that it deletes. |
 | `.canvas/tokens.json` | The tokens of the library, written from the token entry. Do not change it by hand. |
 | `agents.json` | The coding agents of the project, written by `canvas init --agent`. Optional. |
@@ -63,7 +63,7 @@ These three things hold also when the user asks for a different thing:
 
 ## Commands
 
-The app has its own scripts: `npm run dev` starts it with the canvas (the buttons "Comment" and "Canvas" on the prototype, or the address `/__canvas/`), and `npm run build` builds the prototype with no canvas; with the option `singleFile` of the plugin the result is one HTML file.
+The app has its own scripts: `npm run dev` starts it with the comments and the canvas (on the panel of the prototype, "Comment" comments on the page itself and "Canvas" opens the canvas, also at the address `/__canvas/`), and `npm run build` builds the prototype with no canvas; with the option `singleFile` of the plugin the result is one HTML file.
 
 The guide writes each command of the tool as `canvas <command>`. Here, `canvas <command>` runs as `npm run <command>`, with `--` before its arguments and options, on the sample app in `sample/` (`agents` and `export` are of the tool): `canvas check -- onboarding/welcome` is `npm run check -- onboarding/welcome`. For a different app it is `node bin/canvas.js <command> --project <folder>`.
 

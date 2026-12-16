@@ -1,4 +1,4 @@
-import { isTask, type Change, type Edit, type EditValue, type TaskChange, type Target } from '../../requests/format.ts'
+import { hasReply, isTask, type Change, type Edit, type EditValue, type TaskChange, type Target } from '../../requests/format.ts'
 
 // The list of edits of one screen, in the sequence the user made them.
 //
@@ -60,7 +60,7 @@ export function isLive(item: Item): item is PreviewItem {
 
 // An item that the agent did not apply: it has a reply of the agent.
 export function isReplied(item: Item): boolean {
-  return item.edit.reply !== undefined
+  return hasReply(item.edit)
 }
 
 // The count of the items with a reply of the agent in the lists of the
@@ -268,7 +268,7 @@ export function sameComment(a: Edit, b: Edit): boolean {
 }
 
 // A new text for the comment with the id. The comment keeps its id, its
-// combination and its place in the list; a reply of the agent goes out, because the user asks
+// combination, its quote and its place in the list; a reply of the agent goes out, because the user asks
 // again. An empty text discards the comment. It gives the same list when the
 // list has no comment with the id or the text is the same.
 export function replaceComment(list: Item[], id: string, text: string): Item[] {
@@ -281,6 +281,6 @@ export function replaceComment(list: Item[], id: string, text: string): Item[] {
   if (change.text === text && !item.edit.reply) return list
   const { reply: _, ...edit } = item.edit
   const next = [...list]
-  next[index] = { ...item, edit: { ...edit, change: { kind: 'comment', text } } }
+  next[index] = { ...item, edit: { ...edit, change: { ...change, text } } }
   return next
 }

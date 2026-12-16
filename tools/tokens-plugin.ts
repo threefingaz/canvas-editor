@@ -65,9 +65,12 @@ export function tokensPlugin(
   let current: Run | null = null
 
   const start = (finish: (result: RunResult) => void) => {
-    if (closed) return finish({ output: '' })
+    const entry = settings.tokens
+    if (closed || entry === null) return finish({ output: '' })
     let output = ''
-    const child = startProcess(process.execPath, [command, 'tokens', '--project', root], { cwd: root })
+    // The entry of the option goes as the argument, thus the script does not
+    // load the Vite config of the app again (`tokenEntry`).
+    const child = startProcess(process.execPath, [command, 'tokens', '--project', root, '--', entry], { cwd: root })
     current = child
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))

@@ -21,6 +21,13 @@ export function createOperateStore(): OperateStore {
   return { get, toggle: () => set(!get()), subscribe }
 }
 
+// The words of the Preview button of the toolbar, which shows an icon only:
+// its label for a screen reader and its tooltip. The icon and the pressed look
+// say the state.
+export function previewLabel(on: boolean): string {
+  return on ? 'Stop' : 'Use the app in the frames'
+}
+
 // The Preview switch of the editor.
 export const operate = createOperateStore()
 

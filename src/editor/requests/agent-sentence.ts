@@ -12,6 +12,10 @@ export function agentSentence(guide: string): string {
 // `tools/project.ts`).
 export const guidePath = 'canvas/AGENTS.md'
 
+// The sentence of an app, which "Copy for the agent" copies: on the canvas and
+// on the panel of the page of the prototype.
+export const appSentence = agentSentence(guidePath)
+
 // The guide in the repository of the tool, as its own `AGENTS.md` writes the
 // sentence; `canvas init` puts `guidePath` in its place.
 export const toolGuidePath = 'AGENTS.md'

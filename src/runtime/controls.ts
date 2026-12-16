@@ -38,6 +38,10 @@ export type ControlStore = {
   value: <T extends string>(name: string, values: readonly T[]) => T
   // Sets one value. The default of the mounted control leaves the state.
   set: (name: string, value: string) => void
+  // Takes the value of a control out of the state: the control has its
+  // default, also one that is not mounted now, whose default the store does
+  // not know.
+  unset: (name: string) => void
   // Takes a new state from the address (a way back in the history).
   replace: (state: State) => void
   // Adds a control; the result takes it out again. Two components can declare
@@ -76,6 +80,19 @@ export function createControls(initial: State, write: (state: State) => void = (
     notify()
   }
 
+  // A new state from `set` or `unset`, and its address.
+  const commit = (next: State) => {
+    if (stateText(next) === stateText(state)) return
+    state = next
+    try {
+      write(state)
+    } catch {
+      // The browser refuses a new address (a page in a sandbox, too many
+      // changes in a short time): the value holds in the page only.
+    }
+    notify()
+  }
+
   return {
     controls: () => list,
     state: () => state,
@@ -87,16 +104,11 @@ export function createControls(initial: State, write: (state: State) => void = (
     set(name, value) {
       const { [name]: _, ...rest } = state
       const isDefault = list.find((control) => control.name === name)?.values[0] === value
-      const next: State = isDefault ? rest : { ...rest, [name]: value }
-      if (stateText(next) === stateText(state)) return
-      state = next
-      try {
-        write(state)
-      } catch {
-        // The browser refuses a new address (a page in a sandbox, too many
-        // changes in a short time): the value holds in the page only.
-      }
-      notify()
+      commit(isDefault ? rest : { ...rest, [name]: value })
+    },
+    unset(name) {
+      const { [name]: _, ...rest } = state
+      commit(rest)
     },
     replace(next) {
       if (stateText(next) === stateText(state)) return

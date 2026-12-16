@@ -1,23 +1,24 @@
-import { useEffect, useMemo, useReducer, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useSyncExternalStore } from 'react'
 import type { FrameBox } from '../canvas/layout.ts'
-import { inCrop } from '../canvas/part.ts'
 import type { Rect, View } from '../canvas/viewport.ts'
 import { bubble, moveGroupDrafts } from '../comments/bubble-store.ts'
 import { followPlace } from '../edits/anchor.ts'
 import { edits } from '../edits/store.ts'
-import { frameWindowOf, inLiveFrame } from '../frame-window.ts'
+import { frameRectOf, frameWindowOf } from '../frame-window.ts'
 import { groupBy } from '../lists.ts'
 import { hiddenIn } from '../preview/css.ts'
-import { onPreviewApplied, screenElementsOf, usePreviewRemeasure } from '../preview/use-preview.ts'
+import { screenElementsOf } from '../preview/document-walk.ts'
+import { onPreviewApplied, usePreviewRemeasure } from '../preview/use-preview.ts'
 import { moveDrag } from './drag-store.ts'
 import { applyFollow, followChange, goneChange, type FollowChange } from './follow.ts'
-import { canvasCropOf, canvasRectOf } from './geometry.ts'
+import { projectedRect } from './geometry.ts'
 import { uncutNode } from './marquee.ts'
 import { marquee } from './marquee-store.ts'
 import { hover } from './hover-store.ts'
 import { refindAll } from './pick.ts'
 import { GroupBar, SelectionBar } from './SelectionBar.tsx'
 import { isGroup, selection, selectionKey, useSelectionList, type Selected } from './store.ts'
+import { useFrameChanges } from './use-frame-rect.ts'
 
 // The layer above the frames that draws the outline of the element below the
 // pointer, the frame of the selected element, and the bar of the selection
@@ -30,10 +31,12 @@ import { isGroup, selection, selectionKey, useSelectionList, type Selected } fro
 // `App.tsx`). It also draws the rectangle of a selection while the user drags
 // one (`marquee-store.ts`; the canvas sends its events).
 //
-// The rectangles are in canvas coordinates and are measured at each render,
-// thus they follow pan and zoom (a new view), a new frame height (a new
-// layout), a new size of the selected node (an observer here), and each
-// application of the preview, which can move a node and not change its size.
+// The rectangles are measured in the coordinates of their frame document and
+// kept (`frameRectOf`): again for a new list, a new document, a new layout
+// (a frame height), a new size of a selected node or a load of a font (an
+// observer here), and each application of the preview, which can move a node
+// and not change its size. Each render projects them into canvas
+// coordinates (`projectedRect`), thus a pan or a zoom reads no frame.
 //
 // A screen edit reloads its frame. The selection then finds each element at
 // the place that the anchor pass gives it (`followPlace`: the same place when
@@ -74,22 +77,40 @@ export function SelectionOverlay({ view, frames, documents, shown }: SelectionOv
   // itself is a child of its own (`MarqueeRect`), thus a move of the pointer
   // during it does not render the frames of the selection again.
   const drawing = useSyncExternalStore(marquee.subscribe, () => marquee.get().rect !== null)
-  const [, remeasure] = useReducer((count: number) => count + 1, 0)
+  const [tick, remeasure] = useReducer((count: number) => count + 1, 0)
 
-  const boxes = new Map(frames.map((box) => [box.screen.id, box]))
+  const boxes = useMemo(() => new Map(frames.map((box) => [box.screen.id, box])), [frames])
 
-  // A preview can move a node: measure again, while the layer shows.
-  usePreviewRemeasure(remeasure, shown)
+  // A preview of a screen of the selection can move a node: measure again,
+  // while the layer shows.
+  usePreviewRemeasure(
+    remeasure,
+    shown,
+    groups.map(([screenId]) => screenId),
+  )
 
-  // The rectangle of a node of a frame in canvas coordinates; null when the
-  // node is not in the current document of its frame. In a frame with a crop
-  // it is the part of the node that the crop shows (`inCrop`): the outline
-  // of an element that is larger than the crop ends at the crop, and an
-  // element that the crop does not show has no outline.
-  const rectOf = (screenId: string, node: Element): Rect | null => {
+  // The rectangle of a node of a frame in the coordinates of its document;
+  // null when the node is not in the current document of its frame, and
+  // while the layer is hidden. A new function (a new layout, a new document,
+  // a measure again, the layer that shows again) reads again.
+  const measure = useCallback(
+    (screenId: string, node: Element): Rect | null => {
+      // The tick of `remeasure`: a new function measures again.
+      void tick
+      return shown && boxes.has(screenId) ? frameRectOf(node, documents.get(screenId)) : null
+    },
+    [boxes, documents, tick, shown],
+  )
+  // The kept rectangle of each selected element.
+  const frameRects = useMemo(() => list.map((entry) => measure(entry.screenId, entry.node)), [list, measure])
+
+  // A kept rectangle in canvas coordinates. In a frame with a crop it is the
+  // part of the node that the crop shows (`inCrop`): the outline of an
+  // element that is larger than the crop ends at the crop, and an element
+  // that the crop does not show has no outline.
+  const project = (screenId: string, rect: Rect | null): Rect | null => {
     const box = boxes.get(screenId)
-    if (!box || node.ownerDocument !== documents.get(screenId) || !inLiveFrame(node)) return null
-    return inCrop(canvasRectOf(view, box, node.getBoundingClientRect()), canvasCropOf(view, box))
+    return box ? projectedRect(view, box, rect) : null
   }
 
   // True for a node that its frame shows whole (`uncutNode`), as a candidate
@@ -116,13 +137,13 @@ export function SelectionOverlay({ view, frames, documents, shown }: SelectionOv
   })
   if (!shown) return <>{follows}</>
 
-  const rects = list.map((entry) => rectOf(entry.screenId, entry.node))
+  const rects = list.map((entry, index) => project(entry.screenId, frameRects[index] ?? null))
   const selectedRect = selected && rects[0]
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-clip" data-selection-layer="">
       {follows}
-      {!dragging && !drawing && <HoverOutline selected={list} rectOf={rectOf} />}
+      {!dragging && !drawing && <HoverOutline selected={list} measure={measure} project={project} />}
       {list.map(
         (entry, index) =>
           rects[index] && (
@@ -154,15 +175,21 @@ export function SelectionOverlay({ view, frames, documents, shown }: SelectionOv
 // The outline of the element below the pointer (`hover`), not of a selected
 // one. A child of its own reads the store, thus a new element below the
 // pointer renders only the outline again.
+// The rectangle of the node is kept as the ones of the selection: a new
+// node below the pointer or a new `measure` reads it, a pan only projects it.
 function HoverOutline({
   selected,
-  rectOf,
+  measure,
+  project,
 }: {
   selected: readonly Selected[]
-  rectOf: (screenId: string, node: Element) => Rect | null
+  measure: (screenId: string, node: Element) => Rect | null
+  project: (screenId: string, rect: Rect | null) => Rect | null
 }) {
   const hovered = useSyncExternalStore(hover.subscribe, hover.get)
-  const rect = hovered && !selected.some((entry) => entry.node === hovered.node) ? rectOf(hovered.screenId, hovered.node) : null
+  const shown = hovered && !selected.some((entry) => entry.node === hovered.node) ? hovered : null
+  const frameRect = useMemo(() => (shown ? measure(shown.screenId, shown.node) : null), [shown, measure])
+  const rect = shown && project(shown.screenId, frameRect)
   if (!rect) return null
   return <div className="absolute border border-[color:var(--link)]" data-hover-outline="" style={placement(rect)} />
 }
@@ -253,8 +280,13 @@ function Follow({ screenId, selected, screenGone, frameDocument, onResize }: Fol
       if (gone.length > 0) selection.replaceAll(gone.map((entry) => [entry, null]))
     }
     check()
-    return onPreviewApplied(check)
+    return onPreviewApplied(screenId, check)
   }, [screenId, selected])
+
+  // The app can move a node with no new size of it (the content above it
+  // grows, a list fills, an animation): measure again after a change of the
+  // frame document.
+  useFrameChanges(frameDocument, onResize)
 
   // A new size of a selected node, with no new frame height.
   useEffect(() => {

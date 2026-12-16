@@ -1,20 +1,21 @@
-import { WarningCircleIcon, XIcon } from '@phosphor-icons/react'
-import { useEffect, useReducer, useState } from 'react'
+import { TrashIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { useEffect, useState } from 'react'
 import { project, screens } from 'virtual:canvas-screens'
 import type { Edit } from '../../requests/format.ts'
+import { stateLabel } from '../../runtime/state.ts'
 import type { FrameEntry } from '../canvas/frame-controls.ts'
 import type { FrameBox } from '../canvas/layout.ts'
 import type { View } from '../canvas/viewport.ts'
-import { stateLabel } from '../canvas/frame-id.ts'
+import { mutedDiscard } from '../discard.ts'
 import { editBlock } from '../edits/keep.ts'
 import { sameComment, type Item } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
-import { replyText, waitsText } from '../edits/summary.ts'
+import { quoteText, replyText, waitsText } from '../edits/summary.ts'
 import { commentEdit } from '../inspector/edit.ts'
-import { onPreviewApplied } from '../preview/use-preview.ts'
 import { canvasRectOf } from '../selection/geometry.ts'
 import { useSelection } from '../selection/store.ts'
 import { selectionTarget } from '../selection/target.ts'
+import { useFrameRect } from '../selection/use-frame-rect.ts'
 import { Button, PanelSurface } from '../ui'
 import { bubble, useBubble } from './bubble-store.ts'
 import {
@@ -31,12 +32,13 @@ import {
 import { CommentBox } from './CommentBox.tsx'
 import { FloatingHeader } from './FloatingHeader.tsx'
 import { GroupPanel } from './GroupPanel.tsx'
-import { elementAnchor, rowAnchor, targetSite, titleAnchor, usePanelPlace } from './floating.ts'
+import { elementAnchor, rowAnchor, targetSite, usePanelPlace, useTitleAnchor } from './floating.ts'
 import { OptionsPanel } from './OptionsPanel.tsx'
 import { lostPin, screenPin } from './pins.ts'
 import { elementPresets, linkPresets, screenPresets } from './presets.ts'
 import { pinsSourceOf, useScreenPins } from './use-pins.ts'
 import { QuickRequests } from './QuickRequests.tsx'
+import { QuoteLine } from './QuoteLine.tsx'
 
 // The bubble of the comments: one floating panel in the overlay of the canvas,
 // above the pins and the selection. It lists the comments of one place (a
@@ -148,15 +150,17 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
   // detached bubble, whose element the agent took out of the screen file.
   const { node, site } = targetSite(liveTarget(state), document, selected, items)
 
-  // A preview can move the element (an edit of the inspector while the
-  // bubble is open): the anchor is read again after it, as in the options
-  // panel. A pin moves with the measure of its layer.
-  const [, remeasure] = useReducer((count: number) => count + 1, 0)
-  useEffect(() => onPreviewApplied(remeasure), [])
+  // The rectangle of the element in its frame document, kept for a pan: read
+  // again for a new node, a new layout, after a preview (an edit of the
+  // inspector while the bubble is open) and after a change of the frame, and
+  // only while the pins do not know the element. A pin moves with the measure
+  // of its layer.
+  const pinned = pin?.rect !== undefined
+  const nodeRect = useFrameRect(screenId, node, box, !pinned)
 
   // The anchor on the canvas: the pin of the element, or the place of that
   // pin at the top right corner of the element. Null: the title row.
-  const anchor = elementAnchor(pin?.rect ?? null, node, view, box)
+  const anchor = elementAnchor(pin?.rect ?? null, nodeRect, view, box)
   const pinKey =
     state.kind === 'pin'
       ? (pin?.key ?? (target === null ? lostPin : target.loc === null ? screenPin : null))
@@ -166,15 +170,19 @@ function OpenBubble({ state, view, box, document }: OpenBubbleProps) {
 
   // The anchor in the title row: the pin of the row, the button "Comment on
   // the screen", or the title.
-  const panel = usePanelPlace((layer) => {
-    const id = CSS.escape(screenId)
-    const selectors = [
+  // The anchor is kept for a pan (`useTitleAnchor`), and read again when the
+  // row changes.
+  const id = CSS.escape(screenId)
+  const rowRect = useTitleAnchor(
+    [
       ...(pinKey === null ? [] : [`[data-frame-pins="${id}"] [data-pin="${CSS.escape(pinKey)}"]`]),
       `[data-frame-comment="${id}"]`,
       `[data-frame-title="${id}"]`,
-    ]
-    return anchor ?? rowAnchor(titleAnchor(layer, selectors))
-  })
+    ],
+    box,
+    view,
+  )
+  const panel = usePanelPlace((layer, canvas) => anchor ?? rowAnchor(rowRect(layer, canvas)))
 
   // A comment that went out (a discard in the Changes tab) or changed (the
   // file, an undo) closes its open text for good: an undo that brings it back
@@ -333,13 +341,19 @@ type BubbleCommentProps = {
 function BubbleComment({ screenId, item, lost, open, onOpen, onClose }: BubbleCommentProps) {
   const { edit } = item
   const text = edit.change.kind === 'comment' ? edit.change.text : ''
+  const quote = quoteText(edit)
   return (
-    <li className="flex items-start gap-1 px-1.5 py-0.5" data-bubble-comment={edit.id}>
+    <li className="group flex items-start gap-1 px-1.5 py-0.5" data-bubble-comment={edit.id}>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {lost && edit.target && (
           <span className="px-1.5 pt-1 text-[11px] font-medium text-[color:var(--muted-foreground)]">
             {edit.target.tag}, line {edit.target.line}
           </span>
+        )}
+        {quote !== null && (
+          <QuoteLine lines={3} className="mx-1.5 mt-1" data-bubble-quote="">
+            {quote}
+          </QuoteLine>
         )}
         {open ? (
           <CommentBox
@@ -395,7 +409,7 @@ function BubbleComment({ screenId, item, lost, open, onOpen, onClose }: BubbleCo
           size="icon-xs"
           variant="ghost"
           aria-label="Discard the comment"
-          className="mt-0.5"
+          className={`mt-0.5 ${mutedDiscard}`}
           onClick={() => {
             edits.discard(screenId, edit.id)
             // An undo of the discard does not open the text again.
@@ -403,7 +417,7 @@ function BubbleComment({ screenId, item, lost, open, onOpen, onClose }: BubbleCo
           }}
           data-bubble-discard=""
         >
-          <XIcon />
+          <TrashIcon />
         </Button>
       </span>
     </li>

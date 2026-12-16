@@ -266,6 +266,17 @@ describe('siteOf', () => {
     expect(siteOf(record('div'))).toBeNull()
   })
 
+  test('reads the props again when a render gives the record a new props object', () => {
+    const button = record(Button, loc('screens/a.tsx:4:7', 'Button', 'library'))
+    expect(siteOf(button)).toMatchObject({ loc: 'screens/a.tsx:4:7' })
+    // The same object: the sites that were read.
+    expect(siteOf(button)).toBe(siteOf(button))
+    button.memoizedProps = loc('screens/a.tsx:9:3', 'Button', 'library')
+    expect(siteOf(button)).toMatchObject({ loc: 'screens/a.tsx:9:3' })
+    button.memoizedProps = {}
+    expect(siteOf(button)).toBeNull()
+  })
+
   test('a text record, whose props are its text, carries no location', () => {
     const card = record(Card, loc('screens/a.tsx:2:3', 'Card', 'library'))
     const text = record(null, null, card)

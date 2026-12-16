@@ -1,8 +1,8 @@
 import { WarningCircleIcon } from '@phosphor-icons/react'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import type { LinkPair } from '../../related/links.ts'
 import { rowGap } from './layout.ts'
-import { flowArrows, flowFrames, flowLabels, flowLinks, headHalf, headLength, type FlowBox, type FlowFocus } from './flow.ts'
+import { arrowsAt, flowFrames, flowLabels, headHalf, headLength, type FlowBox, type FlowFocus } from './flow.ts'
 import { linkRects } from './link-rects.ts'
 import { titleRowHeight } from './title.ts'
 import type { View } from './viewport.ts'
@@ -61,39 +61,40 @@ type FlowLayerProps = {
 export function FlowLayer({ view, frames, pairs, arrows, listed, flowErrors }: FlowLayerProps) {
   const rects = useSyncExternalStore(linkRects.subscribe, linkRects.get, linkRects.get)
   const placed = flowFrames(frames, view)
-  // The room for the arcs above a row: the space between two rows less the
-  // title row, and a little less, thus an arc does not touch the row above.
-  const room = rowGap * view.scale - clearance - 4
-  const drawn = arrows ? flowArrows(placed, pairs, clearance, room, flowLinks(frames, view, rects), listed) : []
-  // The arrows of the listed screen are drawn last, above the weak ones.
-  const ordered = [...drawn.filter((arrow) => arrow.focus === null || arrow.focus === 'off'), ...drawn.filter((arrow) => arrow.focus === 'out' || arrow.focus === 'in')]
+  // The arrows are computed with the view at the origin, at its scale, and
+  // the group is translated by the view: a pan only moves the group, and
+  // computes no arrow (`arrowsAt`).
+  const { scale } = view
+  const ordered = useMemo(() => (arrows ? arrowsAt(frames, pairs, rects, scale, listed, clearance, rowGap) : []), [arrows, frames, pairs, rects, scale, listed])
   return (
     <div className="pointer-events-none absolute inset-0 overflow-clip" data-flow-layer="">
       {arrows && (
         <svg className="absolute inset-0 size-full" aria-hidden>
-          {ordered.map((arrow) => {
-            const look = looks[arrow.focus ?? 'none']
-            const focus = arrow.focus === 'out' || arrow.focus === 'in' ? arrow.focus : undefined
-            return (
-              <g key={`${arrow.from} ${arrow.to}`} opacity={look.opacity} data-flow-arrow={`${arrow.from} ${arrow.to}`} data-flow-focus={focus}>
-                {arrow.stem !== null && <path d={arrow.stem} fill="none" stroke="var(--accent)" strokeWidth={1} strokeLinecap="round" data-flow-stem="" />}
-                {arrow.dot !== null && <circle cx={arrow.dot.x} cy={arrow.dot.y} r={dotRadius} fill="var(--accent)" data-flow-dot="" />}
-                <path
-                  d={arrow.d}
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth={look.width}
-                  strokeLinecap="round"
-                  strokeDasharray={look.dash}
-                />
-                <path
-                  d={`M 0 0 L ${-headHalf} ${-headLength} L ${headHalf} ${-headLength} Z`}
-                  fill="var(--accent)"
-                  transform={`translate(${arrow.tip.x} ${arrow.tip.y}) rotate(${arrow.angle})`}
-                />
-              </g>
-            )
-          })}
+          <g transform={`translate(${view.x} ${view.y})`} data-flow-arrows="">
+            {ordered.map((arrow) => {
+              const look = looks[arrow.focus ?? 'none']
+              const focus = arrow.focus === 'out' || arrow.focus === 'in' ? arrow.focus : undefined
+              return (
+                <g key={`${arrow.from} ${arrow.to}`} opacity={look.opacity} data-flow-arrow={`${arrow.from} ${arrow.to}`} data-flow-focus={focus}>
+                  {arrow.stem !== null && <path d={arrow.stem} fill="none" stroke="var(--accent)" strokeWidth={1} strokeLinecap="round" data-flow-stem="" />}
+                  {arrow.dot !== null && <circle cx={arrow.dot.x} cy={arrow.dot.y} r={dotRadius} fill="var(--accent)" data-flow-dot="" />}
+                  <path
+                    d={arrow.d}
+                    fill="none"
+                    stroke="var(--accent)"
+                    strokeWidth={look.width}
+                    strokeLinecap="round"
+                    strokeDasharray={look.dash}
+                  />
+                  <path
+                    d={`M 0 0 L ${-headHalf} ${-headLength} L ${headHalf} ${-headLength} Z`}
+                    fill="var(--accent)"
+                    transform={`translate(${arrow.tip.x} ${arrow.tip.y}) rotate(${arrow.angle})`}
+                  />
+                </g>
+              )
+            })}
+          </g>
         </svg>
       )}
       {flowLabels(placed, titleRowHeight, labelGap, flowErrors).map((label) => (

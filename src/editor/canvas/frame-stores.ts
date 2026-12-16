@@ -19,9 +19,8 @@ export function useShownFrames(): readonly FrameEntry[] {
   return useSyncExternalStore(shownFrames.subscribe, shownFrames.get, shownFrames.get)
 }
 
-// The controls of each screen, by the id of the screen: each frame, also the
-// one of the view of one frame, reports the ones that its combination has
-// (`watchControls`).
+// The controls of each screen, by the id of the screen: each frame of the
+// canvas reports the ones that its combination has (`watchControls`).
 export type ControlsStore = {
   get: () => ScreenControls
   report: (screenId: string, state: State, controls: readonly Control[]) => void

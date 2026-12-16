@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
+  arcMargin,
+  arrowsAt,
   flowArrows,
   flowFocus,
   flowFrames,
@@ -13,6 +15,7 @@ import {
   readLinksShown,
   rowLifts,
   writeLinksShown,
+  type FlowArrow,
   type FlowFrame,
 } from './flow.ts'
 
@@ -379,5 +382,70 @@ describe('readLinksShown and writeLinksShown', () => {
     writeLinksShown(true)
     expect(data.size).toBe(0)
     expect(readLinksShown()).toBe(true)
+  })
+})
+
+describe('the arrows at the origin, translated by the view', () => {
+  // The layer computes the arrows with the view at the origin and translates
+  // their group by the view (`FlowLayer.tsx`): each point is then the point
+  // of the arrows at that view.
+  const boxes = [
+    { screen: { id: 'a/one', flow: 'a' }, x: 0, y: 0, width: 400, height: 900 },
+    { screen: { id: 'a/two', flow: 'a' }, x: 600, y: 0, width: 400, height: 900 },
+    { screen: { id: 'a/three', flow: 'a' }, x: 1200, y: 0, width: 400, height: 900 },
+    { screen: { id: 'b/low', flow: 'b' }, x: 0, y: 1400, width: 400, height: 900 },
+  ]
+  const pairs = [
+    { from: 'a/one', to: 'a/two' },
+    { from: 'a/three', to: 'a/one' },
+    { from: 'a/two', to: 'b/low' },
+    { from: 'b/low', to: 'a/three' },
+  ]
+  const rects = new Map([['a/one', new Map([['a/two', { x: 40, y: 60, width: 100, height: 20 }]])]])
+  const gap = 360
+  // The arrows at a view, as `arrowsAt` computes them at the origin.
+  const arrowsAtView = (view: { x: number; y: number; scale: number }, listed: string | null) =>
+    flowArrows(flowFrames(boxes, view), pairs, clearance, gap * view.scale - clearance - arcMargin, flowLinks(boxes, view, rects), listed)
+  const ordered = (arrows: FlowArrow[]) => [
+    ...arrows.filter((arrow) => arrow.focus !== 'out' && arrow.focus !== 'in'),
+    ...arrows.filter((arrow) => arrow.focus === 'out' || arrow.focus === 'in'),
+  ]
+
+  test('arrowsAt: at the origin, with the room of the rows, the arrows of the listed screen last', () => {
+    const drawn = arrowsAt(boxes, pairs, rects, 0.5, 'a/two', clearance, gap)
+    expect(drawn).toEqual(ordered(arrowsAtView({ x: 0, y: 0, scale: 0.5 }, 'a/two')))
+    expect(drawn.map((arrow) => arrow.focus)).toEqual(['off', 'off', 'in', 'out'])
+    // With no listed screen the order is the one of the pairs.
+    expect(arrowsAt(boxes, pairs, rects, 1, null, clearance, gap).map((arrow) => [arrow.from, arrow.to])).toEqual(
+      pairs.map((pair) => [pair.from, pair.to]),
+    )
+  })
+
+  test.each([
+    [{ x: 37, y: -120, scale: 1 }, null],
+    [{ x: -812.4, y: 55.3, scale: 0.35 }, 'a/two'],
+    [{ x: 1500, y: 900, scale: 2 }, 'b/low'],
+  ])('at %o', (view, listed) => {
+    const atView = ordered(arrowsAtView(view, listed))
+    const atOrigin = arrowsAt(boxes, pairs, rects, view.scale, listed, clearance, gap)
+    expect(atOrigin.map((arrow) => [arrow.from, arrow.to, arrow.angle, arrow.focus])).toEqual(
+      atView.map((arrow) => [arrow.from, arrow.to, arrow.angle, arrow.focus]),
+    )
+    // The rounding of each number is to 0.1 px, thus the two differ by 0.1
+    // at most.
+    const near = (a: number[], b: number[]) => {
+      expect(a.length).toBe(b.length)
+      a.forEach((value, index) => expect(Math.abs(value - b[index])).toBeLessThanOrEqual(0.1 + 1e-9))
+    }
+    // The pairs of numbers of a path: x then y.
+    const shifted = (numbers: number[]) => numbers.map((value, index) => value + (index % 2 === 0 ? view.x : view.y))
+    atOrigin.forEach((arrow, index) => {
+      const other = atView[index]
+      near(shifted(points(arrow.d)), points(other.d))
+      near(shifted([arrow.tip.x, arrow.tip.y]), [other.tip.x, other.tip.y])
+      expect(arrow.dot === null).toBe(other.dot === null)
+      if (arrow.dot && other.dot) near(shifted([arrow.dot.x, arrow.dot.y]), [other.dot.x, other.dot.y])
+      if (arrow.stem && other.stem) near(shifted(points(arrow.stem)), points(other.stem))
+    })
   })
 })

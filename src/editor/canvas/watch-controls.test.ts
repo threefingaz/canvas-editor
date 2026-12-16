@@ -3,7 +3,7 @@ import { controlsKey, createControls, type Control } from '../../runtime/control
 import { markedPage } from '../../runtime/marks-fixtures.ts'
 import type { State } from '../../runtime/state.ts'
 import { enterFrame } from './frame-place.ts'
-import { appPlace, pageState, watchControls, watchPage, watchPlace } from './watch-controls.ts'
+import { pageState, watchControls, watchPage } from './watch-controls.ts'
 
 const list: Control = { name: 'list', values: ['full', 'empty'] }
 
@@ -269,94 +269,5 @@ describe('pageState', () => {
 
   test('with no store it is the one of the address', () => {
     expect(pageState(frame({ store: false }).window)).toEqual({ list: 'empty' })
-  })
-})
-
-describe('watchPlace', () => {
-  const screens = [{ id: 'a/one' }, { id: 'a/two' }]
-
-  // A frame whose window has an address and events.
-  const opened = () => {
-    const made = frame()
-    const listeners = new Map<string, () => void>()
-    const location = {
-      pathname: '/',
-      search: '',
-      hash: '#/a/one',
-      get href() {
-        return `${this.pathname}${this.search}${this.hash}`
-      },
-    }
-    Object.assign(made.window, {
-      location,
-      requestAnimationFrame: (run: () => void) => setTimeout(run, 16),
-      addEventListener: (type: string, listener: () => void, { signal }: { signal: AbortSignal }) => {
-        listeners.set(type, listener)
-        signal.addEventListener('abort', () => listeners.delete(type))
-      },
-    })
-    const report = vi.fn()
-    return { ...made, location, listeners, report, watch: () => watchPlace(made.document, (view) => appPlace(view, screens, '/'), report) }
-  }
-
-  test('gives the screen and the combination of the app after each change, one time', async () => {
-    const { location, listeners, page, store, report, watch, change } = opened()
-    page.prototype()
-    page.ready('a/one')
-    store.declare('list', list.values)
-    watch()
-    await taskEnd()
-    store.set('list', 'empty')
-    await taskEnd()
-    listeners.get('popstate')!()
-    await taskEnd()
-    expect(report.mock.calls).toEqual([[{ screen: 'a/one', state: {} }], [{ screen: 'a/one', state: { list: 'empty' } }]])
-    location.hash = '#/a/two'
-    // The mark is still the one of the screen before.
-    listeners.get('hashchange')!()
-    await taskEnd()
-    expect(report).toHaveBeenCalledTimes(2)
-    // The new screen is a change of the nodes.
-    page.ready('a/two')
-    change()
-    await taskEnd()
-    expect(report.mock.calls[2]).toEqual([{ screen: 'a/two', state: { list: 'empty' } }])
-    // A page that is no screen of the list: the last screen holds.
-    location.hash = '#/'
-    listeners.get('hashchange')!()
-    await taskEnd()
-    expect(report).toHaveBeenCalledTimes(3)
-  })
-
-  test('a router that changes the address with no event: the new nodes say it', async () => {
-    const { location, nodes, report, watch, change } = opened()
-    nodes.push({ __reactFiber$test: {} })
-    watch()
-    await taskEnd()
-    location.hash = '#/a/two'
-    change()
-    await taskEnd()
-    expect(report.mock.calls.map(([place]) => place.screen)).toEqual(['a/one', 'a/two'])
-  })
-
-  test('a router that changes only the address: the event of the Navigation API says it', async () => {
-    const { window, location, nodes, report, watch } = opened()
-    let changed = () => {}
-    const navigation = { oncurrententrychange: null, addEventListener: (_type: string, listener: () => void) => void (changed = listener) }
-    Object.assign(window, { navigation })
-    nodes.push({ __reactFiber$test: {} })
-    watch()
-    await taskEnd()
-    location.hash = '#/a/two'
-    changed()
-    await taskEnd()
-    expect(report.mock.calls.map(([place]) => place.screen)).toEqual(['a/one', 'a/two'])
-  })
-
-  test('a stop ends each listener', async () => {
-    const { listeners, observers, report, watch } = opened()
-    watch()()
-    await taskEnd()
-    expect([listeners.size, observers.size, report.mock.calls.length]).toEqual([0, 0, 0])
   })
 })

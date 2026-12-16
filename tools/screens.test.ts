@@ -1,8 +1,9 @@
 import { parseSync } from 'vite'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { readFlows } from './flow.ts'
 import { defaultSettings, type Settings } from './options.ts'
 import {
+  createScreenFileCache,
   folderPrefix,
   idInFolder,
   inFolder,
@@ -15,6 +16,13 @@ import {
   screensModuleCode,
   type ScreenEntry,
 } from './screens.ts'
+
+// Each parse of a file, for the test of the cache of `screenList`.
+const parsed = vi.hoisted(() => [] as string[])
+vi.mock('vite', async (original) => {
+  const vite = await original<typeof import('vite')>()
+  return { ...vite, parseSync: (file: string, ...rest: [string]) => (parsed.push(file), vite.parseSync(file, ...rest)) }
+})
 
 const file = 'src/screens/onboarding/welcome.tsx'
 const widths = [1440, 1024, 390]
@@ -230,6 +238,67 @@ describe('screenList', () => {
     )
     // The file of `b` is not valid: the row has the sequence by name.
     expect(list.map((entry) => entry.id)).toEqual(['a/beta', 'a/beta-option-1', 'a/alpha', 'b/one', 'b/two'])
+  })
+
+  test('parses a file again only when its text, the widths or the folder changed', () => {
+    const meta = (title: string) => screen(`export const meta = { title: '${title}', width: 1440 }`)
+    const one = { file: 'src/screens/cache/one.tsx', code: meta('One') }
+    const two = { file: 'src/screens/cache/two.tsx', code: meta('Two') }
+    const cache = createScreenFileCache()
+    const parses = (files: { file: string; code: string }[], settings: Settings = defaultSettings) => {
+      parsed.length = 0
+      const list = screenList(files, settings, [], cache)
+      return { list, files: [...new Set(parsed)].sort() }
+    }
+    const first = parses([one, two])
+    expect(first.files).toEqual([one.file, two.file])
+    // The same texts: nothing is parsed, and the list is the same.
+    const again = parses([one, two])
+    expect(again.files).toEqual([])
+    expect(again.list).toEqual(first.list)
+    // A new text of one file parses that file only.
+    const changed = parses([{ ...one, code: meta('Uno') }, two])
+    expect(changed.files).toEqual([one.file])
+    expect(changed.list.map((entry) => entry.title)).toEqual(['Uno', 'Two'])
+    // New widths read each file again: the width of a file can be wrong now.
+    const narrow = parses([{ ...one, code: meta('Uno') }, two], { ...defaultSettings, widths: [390] })
+    expect(narrow.files).toEqual([one.file, two.file])
+    expect(narrow.list.every((entry) => entry.error !== undefined)).toBe(true)
+    // A different folder reads each file again too.
+    const folder = parses([{ ...one, code: meta('Uno') }, two], { ...defaultSettings, screens: { kind: 'folder', folder: 'src' } })
+    expect(folder.files).toEqual([one.file, two.file])
+    expect(folder.list.map((entry) => entry.id)).toEqual(['screens/cache/one', 'screens/cache/two'])
+  })
+
+  test('keeps a file with an error with its text, and forgets a file that left the list', () => {
+    const cache = createScreenFileCache()
+    const parses = (files: { file: string; code: string }[]) => {
+      parsed.length = 0
+      const list = screenList(files, defaultSettings, [], cache)
+      return { list, files: [...new Set(parsed)].sort() }
+    }
+    const broken = { file: 'src/screens/cache/broken.tsx', code: screen('') }
+    const kept = { file: 'src/screens/cache/kept.tsx', code: screen(`export const meta = { title: 'Kept', width: 1440 }`) }
+    const first = parses([broken, kept])
+    expect(first.files).toEqual([broken.file, kept.file])
+    expect(first.list[0].error).toBeDefined()
+    // The same text of the file with the error: it is not parsed again.
+    const again = parses([broken, kept])
+    expect(again.files).toEqual([])
+    expect(again.list[0].error).toBe(first.list[0].error)
+    // A file that left the list is forgotten: when it comes back with the
+    // same text, it is parsed again.
+    expect(parses([kept]).files).toEqual([])
+    expect(parses([broken, kept]).files).toEqual([broken.file])
+  })
+
+  test('a list from the cache is a copy: a change of it changes no later list', () => {
+    const files = [{ file: 'src/screens/copy.tsx', code: screen(`export const meta = { title: 'Copy', width: 1440 }`) }]
+    const cache = createScreenFileCache()
+    const first = screenList(files, defaultSettings, [], cache)
+    first[0].links.push('changed')
+    first[0].title = 'Changed'
+    expect(screenList(files, defaultSettings, [], cache)[0]).toMatchObject({ title: 'Copy', links: [] })
   })
 
   test('gives the links of a file, each one time, in the order of the code', () => {

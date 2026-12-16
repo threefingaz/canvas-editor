@@ -8,7 +8,6 @@ import {
   dropPosition,
   idleDrag,
   lineBox,
-  pointIn,
   type Drag,
   type DragEvent,
 } from './move-drag.ts'
@@ -269,21 +268,6 @@ describe('dragAfter', () => {
     const dragging = run([press(), move(10, 2)]).state
     expect(dragAfter(dragging, move(30, 2)).state).toBe(dragging)
     expect(dragAfter(dragging, press()).state).toBe(dragging)
-  })
-})
-
-describe('pointIn', () => {
-  const rect = { x: 10, y: 20, width: 30, height: 40 }
-
-  test('a point inside and on the edges is in the rectangle', () => {
-    expect(pointIn(rect, { x: 20, y: 30 })).toBe(true)
-    expect(pointIn(rect, { x: 10, y: 20 })).toBe(true)
-    expect(pointIn(rect, { x: 40, y: 60 })).toBe(true)
-  })
-
-  test('a point outside is not', () => {
-    expect(pointIn(rect, { x: 9, y: 30 })).toBe(false)
-    expect(pointIn(rect, { x: 20, y: 61 })).toBe(false)
   })
 })
 

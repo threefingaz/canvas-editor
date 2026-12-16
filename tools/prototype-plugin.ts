@@ -24,12 +24,21 @@ export const mountModuleId = 'virtual:canvas-mount'
 const resolvedId = `\0${prototypeModuleId}`
 
 // The text of `virtual:canvas-prototype`. It goes into the shared build, thus
-// it has the titles and the addresses only, nothing of the files. A file with
-// an error is in the list: its module shows the error. `modules` is built with
-// `Object.fromEntries`, thus each id is an own key, also a name such as
-// `__proto__`.
-export function prototypeCode(entries: readonly ScreenEntry[], root: string, base: string): string {
-  const screens = entries.map(({ id, flow, title, path, optionOf }) => ({ id, flow, title, path, optionOf }))
+// it has the titles and the addresses only, nothing of the files. In the dev
+// server (`dev`) each screen also has its own width, which a comment of the
+// page of the prototype gets: a build has no comments, and its list does not
+// grow. A file with an error is in the list: its module shows the error.
+// `modules` is built with `Object.fromEntries`, thus each id is an own key,
+// also a name such as `__proto__`.
+export function prototypeCode(entries: readonly ScreenEntry[], root: string, base: string, dev = false): string {
+  const screens = entries.map(({ id, flow, title, path, optionOf, width }) => ({
+    id,
+    flow,
+    title,
+    path,
+    optionOf,
+    ...(dev ? { width } : {}),
+  }))
   const loaders = entries
     .filter((entry) => entry.path === undefined)
     .map(({ id, file }) => `  [${JSON.stringify(id)}, () => import(${JSON.stringify(posix.join(root, file))})],`)
@@ -83,7 +92,9 @@ export function scanEntries(settings: Settings): string[] {
 export function prototypePlugin(context: CanvasContext): Plugin {
   const { settings } = context
   let lastCode: string | undefined
-  const moduleCode = () => prototypeCode(readScreenList(context.root, settings).screens, context.root, context.base)
+  // True in the dev server, after the config is resolved.
+  let dev = false
+  const moduleCode = () => prototypeCode(readScreenList(context.root, settings).screens, context.root, context.base, dev)
 
   return {
     name: 'canvas-prototype',
@@ -96,6 +107,9 @@ export function prototypePlugin(context: CanvasContext): Plugin {
       // The work files of the tool are no change of the app.
       server: { watch: { ignored: [`**/${workFolder}/**`] } },
     }),
+    configResolved(config) {
+      dev = config.command === 'serve'
+    },
     resolveId(id) {
       if (id === prototypeModuleId) return resolvedId
       if (id === mountModuleId) return posix.join(toolRoot, 'src/runtime/mount.ts')
@@ -135,7 +149,7 @@ export function prototypePlugin(context: CanvasContext): Plugin {
           graph.invalidateModule(listModule, seen, timestamp, true)
           result = [...modules, listModule]
         }
-        context.editor?.appChanged(ids, path)
+        context.editor?.appChanged(ids, path, inList)
         return result
       },
     },

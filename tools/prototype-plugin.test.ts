@@ -40,6 +40,15 @@ describe('prototypeCode', () => {
     ])
   })
 
+  test('the dev server gives each screen its own width; a build does not', () => {
+    const entries = [entry('a/one', { width: 390 }), entry('clients/card', { path: '/clients/42', file: '/clients/42' })]
+    expect(evaluated(prototypeCode(entries, '/app', '/', true)).screens).toEqual([
+      { id: 'a/one', flow: 'a', title: 'one', width: 390 },
+      { id: 'clients/card', flow: 'clients', title: 'card', path: '/clients/42', width: 1440 },
+    ])
+    for (const screen of evaluated(prototypeCode(entries, '/app', '/')).screens) expect(screen).not.toHaveProperty('width')
+  })
+
   test('a screen with an address in the app has no loader', () => {
     const { screens, modules } = evaluated(prototypeCode([entry('clients/card', { path: '/clients/42', file: '/clients/42' })], '/app', '/'))
     expect(screens).toEqual([{ id: 'clients/card', flow: 'clients', title: 'card', path: '/clients/42' }])
@@ -136,14 +145,16 @@ describe('prototypePlugin', () => {
     write('src/screens/a/one.tsx', code('One'))
     const changes: (string[] | null)[] = []
     const files: string[] = []
+    const lists: boolean[] = []
     const context: CanvasContext = {
       settings,
       root,
       base: '/base/',
       editor: {
-        appChanged: (ids, file) => {
+        appChanged: (ids, file, inList) => {
           changes.push(ids)
           files.push(file)
+          lists.push(inList)
         },
         close: () => Promise.resolve(),
       },
@@ -164,17 +175,26 @@ describe('prototypePlugin', () => {
         },
         { file: join(root, path), modules, timestamp: 1 },
       )
-    return { plugin, changes, files, load, resolve, listModule, invalidated, update }
+    return { plugin, changes, files, lists, load, resolve, listModule, invalidated, update }
   }
 
   test('serves the list of the app with its base, and the module of the panel', () => {
     const { load, resolve } = setup()
     const { base, screens } = evaluated(load(resolve(prototypeModuleId)!)!)
     expect(base).toBe('/base/')
-    expect(screens).toMatchObject([{ id: 'a/one', title: 'One' }])
+    expect(screens).toEqual([{ id: 'a/one', flow: 'a', title: 'One' }])
     expect(resolve(mountModuleId)).toMatch(/src\/runtime\/mount\.ts$/)
     expect(resolve('react')).toBeUndefined()
     expect(load('\0other')).toBeUndefined()
+  })
+
+  test('the list has the width of each screen in the dev server, and none in a build', () => {
+    const { plugin, load, resolve } = setup()
+    const resolved = plugin.configResolved as unknown as (config: { command: string }) => void
+    resolved({ command: 'serve' })
+    expect(evaluated(load(resolve(prototypeModuleId)!)!).screens).toEqual([{ id: 'a/one', flow: 'a', title: 'One', width: 1440 }])
+    resolved({ command: 'build' })
+    expect(evaluated(load(resolve(prototypeModuleId)!)!).screens).toEqual([{ id: 'a/one', flow: 'a', title: 'One' }])
   })
 
   test('a change of the body of a screen tells the editor, and keeps the list', () => {
@@ -189,6 +209,15 @@ describe('prototypePlugin', () => {
     // The frames load again at once: the old code is out of the graph.
     expect(invalidated).toEqual([module])
     expect(invalidated).not.toContain(listModule)
+  })
+
+  test('the editor learns whether the file is one of the list: a screen file and a `flow.json`, not a component', () => {
+    const { update, lists } = setup()
+    update('src/screens/a/one.tsx')
+    update('src/screens/a/flow.json')
+    update('src/parts/Card.tsx')
+    update('src/theme.css')
+    expect(lists).toEqual([true, true, false, false])
   })
 
   test('a new title and a new screen update the list too', () => {

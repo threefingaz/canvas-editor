@@ -164,11 +164,55 @@ describe('createRequestsHandler', () => {
     expect(JSON.parse(readFileSync(issuesPath(), 'utf8'))).toEqual(issues)
   })
 
-  test('a screen that goes while the body comes in is 404, and no file is written', async () => {
-    // The first look at the list (the address) has the screen; the look after
-    // the body has not: a delete ran in between.
+  test('the counts of the open changes of each screen of the list, same origin only', async () => {
+    const counts = async (headers: Record<string, string> = {}) => {
+      const answer = await call('GET', '/__canvas/requests', { headers })
+      return [answer.status, answer.status === 200 ? JSON.parse(answer.body) : answer.body]
+    }
+    expect(await counts()).toEqual([200, { changes: 0, replied: 0 }])
+    const replied = { ...request.edits[0], id: 'e2', reply: { status: 'conflict' as const, text: 'The library has no such size.' } }
+    await put(JSON.stringify({ ...request, edits: [...request.edits, replied] }), ifMatch(emptyRequest(id, defaultSettings)))
+    // A file of a screen that is not in the list does not count.
+    mkdirSync(join(root, workFolder, 'requests'), { recursive: true })
+    writeFileSync(join(root, workFolder, 'requests', 'gone.json'), formatRequest({ ...request, screen: 'gone' }))
+    expect(await counts()).toEqual([200, { changes: 2, replied: 1 }])
+    expect(await counts({ origin: 'http://localhost:5173' })).toEqual([200, { changes: 2, replied: 1 }])
+    const other = await counts({ origin: 'https://other.example' })
+    expect(other[0]).toBe(403)
+  })
+
+  test('takes the comments of the page of the prototype: a quote, the controls, and a target of a component of the app', async () => {
+    const own = { ...request.edits[0].target!, file: 'src/components/Avatar.tsx', line: 3, tag: 'img', origin: 'local' as const, element: 'img', label: '' }
+    // As `pageComments` of the layer writes them: one for each place, with the
+    // own width of the screen, the controls and the quote.
+    const comment = (edit: string, target: NonNullable<RequestFile['edits'][number]['target']>) => ({
+      id: edit,
+      target,
+      width: 1440,
+      controls: { invites: 'wrong email' },
+      change: { kind: 'comment' as const, text: 'Shorter', quote: 'Get started' },
+    })
+    const edits = [comment('p1', request.edits[0].target!), comment('p2', own)]
+    const file = { ...request, edits }
+    const answer = await put(formatRequest(file), ifMatch(emptyRequest(id, defaultSettings)))
+    expect(answer.status).toBe(200)
+    expect(JSON.parse(readFileSync(requestPath(), 'utf8'))).toEqual(file)
+    // A target out of the app is refused, as for an edit of the canvas.
+    const outside = { ...file, edits: [{ ...edits[0], target: { ...own, file: '../elsewhere/Avatar.tsx' } }] }
+    expect((await put(formatRequest(outside), ifMatch(formatRequest(file)))).status).toBe(400)
+  })
+
+  test('a PUT reads the list of the screens once, after the body', async () => {
     let looks = 0
-    handle = createRequestsHandler({ root, settings: defaultSettings, screenIds: () => (looks++ === 0 ? [id] : []) })
+    handle = createRequestsHandler({ root, settings: defaultSettings, screenIds: () => (looks++, [id]) })
+    const answer = await call('PUT', `/__canvas/issues/${encodeURIComponent(id)}`, { body: JSON.stringify(issues), headers: json })
+    expect(answer.status).toBe(200)
+    expect(looks).toBe(1)
+  })
+
+  test('a screen that is gone when the body is in is 404, and no file is written', async () => {
+    // A delete ran while the body came in: the list after the body has no screen.
+    handle = createRequestsHandler({ root, settings: defaultSettings, screenIds: () => [] })
     const answer = await call('PUT', `/__canvas/issues/${encodeURIComponent(id)}`, { body: JSON.stringify(issues), headers: json })
     expect(answer.status).toBe(404)
     expect(existsSync(issuesPath())).toBe(false)

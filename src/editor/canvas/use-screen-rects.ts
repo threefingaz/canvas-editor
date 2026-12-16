@@ -5,8 +5,9 @@ import { useScreenEdits } from '../edits/store.ts'
 import { frameWindowOf, inLiveFrame } from '../frame-window.ts'
 import { screenLinkSelector } from '../issues/collect.ts'
 import { hiddenIn } from '../preview/css.ts'
+import { documentChanges, dropWalk, elementsStale, walkOf } from '../preview/document-walk.ts'
 import { onPreviewApplied } from '../preview/use-preview.ts'
-import { nodesByLoc, screenRendered } from '../selection/pick.ts'
+import { screenRendered } from '../selection/pick.ts'
 import { linkRects, linkRectsOf } from './link-rects.ts'
 import { screenMarkers } from './marker-rects.ts'
 import { markerLabels, markerRects } from './markers.ts'
@@ -95,8 +96,9 @@ export function useMeasureRects(
     const hidden = hiddenIn(items)
     const linkNodes = () => (linked ? Array.from(document.querySelectorAll(screenLinkSelector)) : [])
     // The nodes of each place, in one walk of the document for the targets,
-    // the part and the markers; none while the screen is not rendered.
-    const placesOf = () => (screenRendered(document) ? nodesByLoc(document) : null)
+    // the part and the markers, the walk that the preview made when it is
+    // there (`walkOf`); none while the screen is not rendered.
+    const placesOf = () => (screenRendered(document) ? walkOf(document).places() : null)
     // The nodes of the part: each copy of its place.
     const partNodes = (places: ReadonlyMap<string, Element[]> | null) => (parted ? (places?.get(part) ?? []) : [])
     // The nodes of the markers: each copy of each place with a marker.
@@ -174,11 +176,15 @@ export function useMeasureRects(
       })
     }
     const mutations = new frameWindow.MutationObserver((records) => {
-      schedule(records.some((record) => record.type === 'childList'))
+      // The preview drops the walk too, but its observer can be made again
+      // after this one: each reader drops it for itself.
+      const stale = elementsStale(records)
+      if (stale) dropWalk(document)
+      schedule(stale)
     })
-    mutations.observe(document, { childList: true, subtree: true, attributes: true, characterData: true })
+    mutations.observe(document, documentChanges)
     // A preview can move or hide a node.
-    const stopPreview = onPreviewApplied(() => schedule(false))
+    const stopPreview = onPreviewApplied(screenId, () => schedule(false))
     // A font or an image that loads later moves the nodes after it.
     const loaded = () => schedule(false)
     document.addEventListener('load', loaded, true)

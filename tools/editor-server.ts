@@ -16,10 +16,9 @@ import type { Server as HttpServer } from 'node:http'
 import { posix, resolve } from 'node:path'
 import { createServer, type InlineConfig, type Plugin, type ServerOptions, type ViteDevServer } from 'vite'
 import { editorBase } from '../src/runtime/route.ts'
-import { framesChangedEvent } from '../src/requests/api.ts'
-import { agentPlugin } from './agent-plugin.ts'
+import { framesChangedEvent, requestChangedEvent } from '../src/requests/api.ts'
 import type { CanvasContext, EditorLink } from './plugin.ts'
-import { isInside, samePath, slashes, toolRoot, workFolder } from './project.ts'
+import { isInside, samePath, slashes, tokensFile, toolRoot, workFolder } from './project.ts'
 import { requestsPlugin } from './requests-plugin.ts'
 import { screensPlugin } from './screens-plugin.ts'
 import { watchedFolders } from './token-state.ts'
@@ -50,16 +49,22 @@ export function editorHosts({ allowedHosts, https }: Pick<ServerOptions, 'allowe
 // in it (the sample): Vite reloads each page of a server after a change of any
 // `.html` file that it watches, thus a build of the app would reload the editor,
 // and the undo history would be lost. The editor has its code (`index.html`,
-// `src/`), the work folder of the app with no caches (the dependency step
-// writes many files there), and the folders of the tokens, but not the files
-// that a build of the app writes there.
+// `src/`), two parts of the work folder of the app, and the folders of the
+// tokens, but not the files that a build of the app writes there. Of the work
+// folder, only what a listener reads: the request files (`requests-plugin.ts`)
+// and the token file (`tokens-plugin.ts`); the others (the cache of the
+// dependency step, `openspec/`, `tmp/`, the issues, the trash) can get many
+// writes that no one waits for.
 export function ignoresFile({ root, settings }: Pick<CanvasContext, 'root' | 'settings'>, outDir: string): (path: string) => boolean {
   const work = posix.join(root, workFolder)
-  const cache = editorCache(root)
+  const requests = posix.join(work, 'requests')
+  const tokenFile = posix.join(root, tokensFile)
   const tokens = watchedFolders(settings, root)
   return (path) => {
-    if (isInside(path, cache)) return true
-    if (isInside(path, work) || isInside(path, posix.join(toolRoot, 'src')) || samePath(path, posix.join(toolRoot, 'index.html'))) return false
+    // The work folder itself: the watcher goes into it from there.
+    if (samePath(path, work) || isInside(path, requests) || samePath(path, tokenFile)) return false
+    if (isInside(path, work)) return true
+    if (isInside(path, posix.join(toolRoot, 'src')) || samePath(path, posix.join(toolRoot, 'index.html'))) return false
     // The folder itself: the watcher starts there.
     if (samePath(path, toolRoot)) return false
     return path.endsWith('.html') || isInside(path, outDir) || !tokens.some((folder) => isInside(path, folder))
@@ -116,8 +121,13 @@ export async function mountEditor(app: ViteDevServer, context: CanvasContext): P
       context,
       [
         screens,
-        agentPlugin({ root: context.root, agent: context.settings.agent }),
-        requestsPlugin({ root: context.root, settings: context.settings }),
+        requestsPlugin({
+          root: context.root,
+          settings: context.settings,
+          // The page of the app shows the comments of its screen: it gets the
+          // event on the socket of the app server.
+          onRequestChanged: (id) => app.environments.client.hot.send(requestChangedEvent, { id }),
+        }),
         tokensPlugin(context, refresh),
       ],
       upgrades,
@@ -154,8 +164,10 @@ export async function mountEditor(app: ViteDevServer, context: CanvasContext): P
   })
 
   return {
-    appChanged(screenIds, file) {
-      refresh()
+    appChanged(screenIds, file, inList) {
+      // A different file of the app (a component, a style) does not change
+      // the list: it is not read for it.
+      if (inList) refresh()
       const message = framesChange(screenIds, posix.relative(context.root, file))
       if (message !== null) editor.environments.client.hot.send(framesChangedEvent, message)
     },

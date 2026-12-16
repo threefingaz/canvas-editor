@@ -7,7 +7,7 @@ import type { Plugin } from 'vite'
 import { devUrl, removeDevRecord, writeDevRecord } from './dev-record.ts'
 import { mountEditor } from './editor-server.ts'
 import { diskCase, slashes } from './project.ts'
-import { optionsErrorText, optionsOf, type CanvasOptions, type Settings } from './options.ts'
+import { optionNotes, optionsErrorText, optionsOf, type CanvasOptions, type Settings } from './options.ts'
 import { prototypePlugin } from './prototype-plugin.ts'
 import { singleFilePlugin } from './single-file.ts'
 import { sourceLocationPlugin } from './source-location-plugin.ts'
@@ -28,8 +28,10 @@ function settingsOrThrow(options?: CanvasOptions): Settings {
 
 // The editor server, as the server of the app sees it. `appChanged` tells it
 // that a file of the app changed, with the ids of the screens whose frames
-// must load again (null for each screen).
-export type EditorLink = { appChanged: (screenIds: string[] | null, file: string) => void; close: () => Promise<void> }
+// must load again (null for each screen), and whether the file is one of the
+// list of the screens (`inList`: a screen file or a `flow.json`), the only
+// files that can change the list of the editor.
+export type EditorLink = { appChanged: (screenIds: string[] | null, file: string, inList: boolean) => void; close: () => Promise<void> }
 
 // What each part of the plugin reads: the settings, the root of the app and
 // its base, and the editor server. The root and the base are known when Vite
@@ -56,6 +58,8 @@ export function canvasPlugins(options?: CanvasOptions): Plugin[] {
       async configureServer(server) {
         // A test runner starts the server of an app for its modules only.
         if (process.env.VITEST) return
+        // An option that is gone: one line, and the server starts.
+        for (const note of optionNotes(options)) server.config.logger.warn(note)
         const editor = await mountEditor(server, context)
         context.editor = editor
         // `canvas status` says where the server runs.

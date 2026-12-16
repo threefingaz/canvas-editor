@@ -1,6 +1,7 @@
 import { ClipboardTextIcon } from '@phosphor-icons/react'
 import { connectSentence, tokensSentence } from '../../library-setup.ts'
-import { sentenceCopyLabels, useCopy } from '../copy.ts'
+import { sentenceCopyLabels } from '../copy-state.ts'
+import { useCopy } from '../copy.ts'
 import { Button, PanelSurface, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
 
 // The messages at the top of the canvas for the setup of the library, each

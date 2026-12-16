@@ -199,15 +199,11 @@ describe('frameTitle', () => {
   const state = { invites: 'wrong email', theme: 'dark' }
 
   test('the title for the default combination, the combination for each other one', () => {
-    expect(frameTitle({ kind: 'main', state: {}, title: 'Workspace' })).toBe('Workspace')
-    expect(frameTitle({ kind: 'value', state, title: 'Workspace' })).toBe('invites: wrong email, theme: dark')
+    expect(frameTitle({ state: {}, title: 'Workspace' })).toBe('Workspace')
+    expect(frameTitle({ state, title: 'Workspace' })).toBe('invites: wrong email, theme: dark')
   })
 
   test('a pinned width of the default combination has the title: the row shows the width', () => {
-    expect(frameTitle({ kind: 'pin', state: {}, title: 'Workspace' })).toBe('Workspace')
-  })
-
-  test('the frame of the view of one frame has no main frame next to it: the title and the combination', () => {
-    expect(frameTitle({ kind: 'one', state, title: 'Workspace' })).toBe('Workspace · invites: wrong email, theme: dark')
+    expect(frameTitle({ state: {}, title: 'Workspace' })).toBe('Workspace')
   })
 })

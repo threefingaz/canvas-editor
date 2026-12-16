@@ -293,7 +293,6 @@ describe('statusText and nextStep', () => {
     openspec: { kind: 'missing', install: 'npm install x' },
     handoff: { kind: 'ok', newest: null },
     check: { findings: 0, kinds: {} },
-    agent: { setting: 'clipboard', way: { kind: 'clipboard' } },
     dev: null,
     tool: '1.0.0',
     guide: { version: '1.0.0', changes: 0, error: null },
@@ -305,7 +304,7 @@ describe('statusText and nextStep', () => {
     expect(text).not.toContain('Library skill')
     expect(text).toContain('Screens: 0 screens in 0 flows')
     expect(text).toContain('Check: no finding')
-    expect(text).toContain("Agent: the clipboard: Copy for the agent copies the sentence (agent 'clipboard')")
+    expect(text).not.toContain('Agent:')
     expect(text).toContain('Guide: canvas/AGENTS.md, written by canvas-editor 1.0.0; up to date')
     expect(text).toContain(connectSentence)
   })
@@ -374,17 +373,7 @@ describe('statusText and nextStep', () => {
     expect(statusText({ ...base, dev: { url: 'http://localhost:5173/' } })).toContain('Dev server: http://localhost:5173/ (running)')
   })
 
-  test('the agent command, and no copy of the guide', () => {
-    const line = { command: 'code', args: ['chat'] }
-    const text = statusText({ ...base, agent: { setting: line, way: { kind: 'command', line, preset: null } }, guide: null })
-    expect(text).toContain('Agent: the command code chat (agent { command, args })')
-    expect(text).toContain('Guide: no copy: run canvas init')
-  })
-
-  test('agent auto names the way and says where it is decided', () => {
-    const way = { kind: 'command' as const, line: { command: 'code', args: ['chat'] }, preset: 'vscode' as const }
-    expect(statusText({ ...base, agent: { setting: 'auto', way } })).toContain(
-      "Agent: the preset vscode, code chat (agent 'auto', in this terminal; the dev server decides it in its own)",
-    )
+  test('no copy of the guide', () => {
+    expect(statusText({ ...base, guide: null })).toContain('Guide: no copy: run canvas init')
   })
 })

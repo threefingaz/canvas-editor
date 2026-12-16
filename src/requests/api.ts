@@ -4,7 +4,8 @@
 // module, thus it has no imports and reads no DOM.
 
 // `GET` and `PUT` on `/__canvas/requests/<screen id>`, `PUT` on
-// `/__canvas/issues/<screen id>`, and the screen actions below. A `PUT` of a
+// `/__canvas/issues/<screen id>`, `GET` on `/__canvas/requests` (the counts),
+// and the screen actions below. A `PUT` of a
 // request needs `If-Match` with the hash of its base: 428 with none, 409 with
 // the current file when the base is not the file on the disk.
 export const apiPrefix = '/__canvas/'
@@ -30,29 +31,25 @@ export function hashOfHeader(header: string | null | undefined): string | null {
   return match ? match[1] : null
 }
 
-// The event of the dev server to the editor when a request file changes, is
-// added or is removed, with `{ id }`: the screen id.
+// `GET` on this address gives the counts of the open changes of all screens,
+// as a `RequestCounts`: same origin only (403 else). The panel of the page of
+// the prototype shows them on "Copy for the agent".
+export const requestsAddress = `${apiPrefix}requests`
+
+// `changes`: each edit of each request file of a screen of the list, as the
+// button of the canvas counts them; `replied`: the ones with a reply of the
+// agent.
+export type RequestCounts = { changes: number; replied: number }
+
+// The event of the dev server to the editor and to the page of the app when a
+// request file changes, is added or is removed, with `{ id }`: the screen id.
+// A frame of the canvas gets it too and does nothing with it.
 export const requestChangedEvent = 'canvas:request-changed'
 
 // The event of the dev server to the editor when a file of the app changes,
 // with `{ ids, file }`: the screens whose frames load again, or null for each one,
 // and the path of the file from the root of the app.
 export const framesChangedEvent = 'canvas:frames-changed'
-
-// `GET` on this address gives the way of "Send to the agent" (an
-// `AgentWayAnswer`). `POST` starts the command that opens the chat of the
-// agent with the fixed sentence (`tools/agent-plugin.ts`). The call carries
-// no content: the command and the sentence are fixed on the server.
-export const agentAddress = `${apiPrefix}agent`
-
-// The way of "Send to the agent": the clipboard (the one button "Copy for the
-// agent"), or a command of the dev server, with the name of its preset, or
-// null for a command of the user.
-export type AgentWayAnswer = { way: 'clipboard' } | { way: 'command'; preset: string | null }
-
-// The answer of `agentAddress`, with the status 200 in the two cases.
-// `reason` is a short text for the user: why the command did not start.
-export type AgentAnswer = { started: true } | { started: false; reason: string }
 
 // `POST` on this address does one screen action (`tools/screen-ops.ts`) with a
 // `ScreenAction` as JSON. The answer is 200 with an `ActionAnswer` when the

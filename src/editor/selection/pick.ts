@@ -172,8 +172,19 @@ export function picksByLoc(document: FrameDocument): Map<string, Picked[]> {
 // The first DOM node of each copy of each place of the document, by location,
 // in one walk of the document: `nodesAt` for all places at once.
 export function nodesByLoc(document: FrameDocument): Map<string, Element[]> {
-  const result = new Map<string, Element[]>()
-  for (const [loc, picks] of picksByLoc(document)) result.set(loc, picks.map((picked) => picked.node))
+  return nodesOfEntries(sitesIn(document))
+}
+
+// `nodesByLoc` from the entries of a walk that is there (`sitesIn`): the node
+// of each copy of each place, by location, in the sequence of their indexes.
+export function nodesOfEntries<N>(entries: readonly { node: N; site: { loc: string }; index: number | null }[]): Map<string, N[]> {
+  const result = new Map<string, N[]>()
+  for (const { node, site, index } of entries) {
+    if (index === null) continue
+    const found = result.get(site.loc)
+    if (found) found.push(node)
+    else result.set(site.loc, [node])
+  }
   return result
 }
 

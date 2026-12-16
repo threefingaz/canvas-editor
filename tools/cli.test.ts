@@ -74,12 +74,13 @@ describe('commandOf', () => {
     expect(commandOf(['export', '--', '--port'])).toEqual(command('export', { args: ['--port'] }))
     expect(commandOf(['export', '--port', '1', '--', 'x']).kind).toBe('error')
     expect(commandOf(['check', '--project', 'p', '--', 'a'])).toEqual(command('check', { project: 'p', args: ['a'] }))
+    // The token entry that the dev server gives.
+    expect(commandOf(['tokens', '--project', 'p', '--', './src/tokens.ts'])).toEqual(command('tokens', { project: 'p', args: ['./src/tokens.ts'] }))
   })
 
   test('an unknown option, and arguments for a command that takes none, are errors', () => {
     expect(commandOf(['status', '--strictPort']).kind).toBe('error')
     expect(commandOf(['status', 'x']).kind).toBe('error')
-    expect(commandOf(['tokens', '--', 'x']).kind).toBe('error')
     expect(commandOf(['agents', 'x']).kind).toBe('error')
     expect(commandOf(['restart', 'x']).kind).toBe('error')
     expect(commandOf(['restart', '--', '--yes']).kind).toBe('error')

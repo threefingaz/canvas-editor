@@ -1,4 +1,4 @@
-import type { Target } from '../../requests/format.ts'
+import { labelOf, type Target } from '../../requests/format.ts'
 import { cached } from '../lists.ts'
 import { locOf, sameTarget, type Place } from './model.ts'
 
@@ -43,6 +43,13 @@ export type ScreenElement = { file: string; line: number; column: number; tag: s
 
 // A line and a column in a screen file.
 export type LineColumn = { line: number; column: number }
+
+// The screen element of a place in the code (`Site`) with the text of its
+// node (`codeText`): the frames of the canvas and the page of the prototype
+// read their elements with it.
+export function screenElementOf(site: LineColumn & { file: string; tag: string }, text: string): ScreenElement {
+  return { file: site.file, line: site.line, column: site.column, tag: site.tag, label: labelOf(text) }
+}
 
 // What the check reads of a target: its place, its tag name and its label.
 type Look = Place & Pick<Target, 'tag' | 'label'>

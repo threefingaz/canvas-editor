@@ -13,9 +13,8 @@ import { frameIdOf, framePartsOf } from './frame-id.ts'
 // - `main`: the default combination at the width of the screen;
 // - `value`: one control has a different value;
 // - `pin`: pinned by the user;
-// - `visit`: on the canvas only for now;
-// - `one`: the one frame of the view of one frame.
-export type FrameKind = 'main' | 'value' | 'pin' | 'visit' | 'one'
+// - `visit`: on the canvas only for now.
+export type FrameKind = 'main' | 'value' | 'pin' | 'visit'
 
 // An entry of the list of screens as a frame: `id` is the id of the frame, and
 // `screenId` the one of the screen. `width` is the width at which the app
@@ -114,7 +113,7 @@ function valueStates(known: KnownControls | undefined): State[] {
 
 function entryOf(screen: ScreenEntry, state: State, width: number, kind: FrameKind): FrameEntry {
   const ownWidth = width === screen.width
-  const id = kind === 'main' ? screen.id : frameIdOf(screen.id, state, { width: ownWidth ? null : width })
+  const id = kind === 'main' ? screen.id : frameIdOf(screen.id, state, ownWidth ? null : width)
   return { ...screen, id, screenId: screen.id, state, width, kind }
 }
 
@@ -145,14 +144,6 @@ export function framesOfScreens(
   visits: ReadonlyMap<string, readonly FramePin[]>,
 ): FrameEntry[] {
   return screens.flatMap((screen) => framesOf(screen, controls.get(screen.id), visits.get(screen.id)))
-}
-
-// The frame of the view of one frame: at the width of the screen and not of
-// the window (`oneSize` places it there), thus an edit made in it is an edit of
-// the frame with the same combination on the canvas, at each size of the
-// window.
-export function oneFrame(screen: ScreenEntry, state: State): FrameEntry {
-  return { ...screen, id: frameIdOf(screen.id, state, { one: true }), screenId: screen.id, state, kind: 'one' }
 }
 
 // The entry of a frame from its id, for a part that has the id only; undefined

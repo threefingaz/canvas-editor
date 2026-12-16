@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { ScreenEntry } from 'virtual:canvas-screens'
-import { oneFrame } from './frame-controls.ts'
+import type { FrameEntry } from './frame-controls.ts'
+import { frameIdOf } from './frame-id.ts'
 import type { State } from '../../runtime/state.ts'
 import { cropOf } from './part.ts'
 import {
@@ -16,6 +17,7 @@ import {
   measureHeight,
   probeHeight,
   partsSelector,
+  scrollCandidates,
   optionGap,
   rowGap,
   shownRect,
@@ -57,13 +59,13 @@ describe('layoutFrames', () => {
     ])
   })
 
-  test('places the one frame of the view of one frame, whose main frame is not in the list', () => {
+  test('places a frame whose main frame is not in the list', () => {
     const base: ScreenEntry = { id: 'a/one', flow: 'a', name: 'one', title: 'One', width: 1440, file: 'src/screens/a/one.tsx', links: [] }
     for (const entry of [base, { ...base, id: 'a/two', optionOf: 'a/one' }]) {
       for (const shown of [{}, { list: 'empty' }] as State[]) {
-        const frame = oneFrame(entry, shown)
-        expect(frame.id).not.toBe(entry.id)
-        expect(layoutFrames([frame], none).frames).toEqual([{ screen: frame, x: 0, y: 0, width: 1440, height: defaultFrameHeight }])
+        const id = frameIdOf(entry.id, shown, 390)
+        const frame: FrameEntry = { ...entry, id, screenId: entry.id, state: shown, kind: 'pin', width: 390 }
+        expect(layoutFrames([frame], none).frames).toEqual([{ screen: frame, x: 0, y: 0, width: 390, height: defaultFrameHeight }])
       }
     }
   })
@@ -622,22 +624,30 @@ describe('keepKeys', () => {
   })
 })
 
-describe('hidingParts', () => {
-  const element = (clientHeight: number, scrollHeight: number, overflowY: string) => ({ clientHeight, scrollHeight, overflowY })
-  const parts = (list: ReturnType<typeof element>[]) => hidingParts(list, (item) => item)
+describe('scrollCandidates', () => {
+  const element = (overflowY: string) => ({ overflowY })
+  const candidates = (list: ReturnType<typeof element>[]) => scrollCandidates(list, (item) => item)
 
-  test('gives an element that is shorter than its content and that a person can scroll', () => {
-    const list = [element(100, 300, 'auto'), element(100, 300, 'scroll'), element(100, 300, 'overlay')]
-    expect(parts(list)).toEqual(list)
+  test('gives each element that a person can scroll, whether its content fits or not', () => {
+    const list = [element('auto'), element('scroll'), element('overlay')]
+    expect(candidates(list)).toEqual(list)
   })
 
   test('leaves an element that shows or clips the rest', () => {
-    expect(parts([element(100, 300, 'visible'), element(100, 300, 'hidden'), element(100, 300, 'clip')])).toEqual([])
+    expect(candidates([element('visible'), element('hidden'), element('clip')])).toEqual([])
+  })
+})
+
+describe('hidingParts', () => {
+  const element = (clientHeight: number, scrollHeight: number) => ({ clientHeight, scrollHeight })
+
+  test('gives a candidate that is shorter than its content', () => {
+    const list = [element(100, 300), element(100, 101)]
+    expect(hidingParts(list)).toEqual(list)
   })
 
-  test('leaves an element that hides nothing, less than one px, or has no height', () => {
-    expect(parts([element(100, 100, 'auto'), element(100, 100.5, 'auto'), element(0, 50, 'scroll')])).toEqual([])
-    expect(parts([element(100, 101, 'auto')])).toHaveLength(1)
+  test('leaves a candidate that hides nothing, less than one px, or has no height', () => {
+    expect(hidingParts([element(100, 100), element(100, 100.5), element(0, 50)])).toEqual([])
   })
 })
 

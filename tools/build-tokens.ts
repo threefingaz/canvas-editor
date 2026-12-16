@@ -2,7 +2,8 @@
 // of the plugin): `canvas tokens`. The command (`tools/cli.ts`) loads this
 // file through the module runner of Vite, which strips the types. The dev
 // server runs the command too, at its start and after a change of the library
-// (`tokens-plugin.ts`).
+// (`tokens-plugin.ts`), with the token entry of its option as the argument
+// (`tokenEntry`).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
@@ -10,13 +11,13 @@ import { pathToFileURL } from 'node:url'
 import { formatTokens, messageOf, parseTokens, type Token } from '../src/tokens/format.ts'
 import { appSettings } from './app-config.ts'
 import { currentProject, readText, tokensFile } from './project.ts'
-import { entryTokens, unknownField } from './token-state.ts'
+import { entryTokens, tokenEntry, unknownField } from './token-state.ts'
 
 // Not `process.exit`: the command sets the exit code, and the module runner
 // of the command closes its work first.
 async function main(): Promise<number> {
   const root = currentProject()
-  const { tokens: entryFile } = await appSettings(root)
+  const entryFile = await tokenEntry(process.argv.slice(2), () => appSettings(root))
   if (entryFile === null) {
     console.log('the plugin has no option `tokens`: no token file is written')
     return 0

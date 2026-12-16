@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { repliedCount } from '../src/editor/edits/model.ts'
 import { formatIssues, formatRequest, type IssuesFile, type RequestFile } from '../src/requests/format.ts'
 import {
   acceptBody,
@@ -11,6 +12,8 @@ import {
   sameOrigin,
   screensRouteOf,
   workPath,
+  isCountsCall,
+  requestCounts,
 } from './requests.ts'
 import { defaultSettings, type Settings } from './options.ts'
 
@@ -286,6 +289,49 @@ describe('screensRouteOf', () => {
     expect(screensRouteOf('POST', '/__canvas/trash')).toBeNull()
     expect(screensRouteOf('POST', '/__canvas/screens/a')).toBeNull()
     expect(screensRouteOf(undefined, undefined)).toBeNull()
+  })
+})
+
+describe('isCountsCall', () => {
+  test('GET on the address of the requests with no screen id, and no other call', () => {
+    expect(isCountsCall('GET', '/__canvas/requests')).toBe(true)
+    expect(isCountsCall('GET', '/__canvas/requests?t=1')).toBe(true)
+    for (const [method, url] of [
+      ['PUT', '/__canvas/requests'],
+      ['GET', '/__canvas/requests/'],
+      ['GET', '/__canvas/requests/a'],
+      ['GET', '/__canvas/issues'],
+      [undefined, undefined],
+    ]) {
+      expect(isCountsCall(method, url), `${method} ${url}`).toBe(false)
+    }
+  })
+})
+
+describe('requestCounts', () => {
+  const replied = { ...request.edits[0], id: 'r1', reply: { status: 'unclear' as const, text: 'Which one?' } }
+  const text = (edits: RequestFile['edits']) => formatRequest({ ...request, edits })
+
+  test('counts each edit of each file, and the ones with a reply', () => {
+    expect(requestCounts([text(request.edits), null, text([...request.edits, replied])])).toEqual({
+      changes: request.edits.length * 2 + 1,
+      replied: 1,
+    })
+  })
+
+  test('no file is no change; a file that is not a valid request counts nothing', () => {
+    expect(requestCounts([])).toEqual({ changes: 0, replied: 0 })
+    expect(requestCounts([null, '{ edits', JSON.stringify({ version: 2, edits: [] })])).toEqual({ changes: 0, replied: 0 })
+  })
+
+  test('the counts are the ones of the button of the canvas: each item of each screen, and the items with a reply', () => {
+    const screens = { 'onboarding/welcome': [...request.edits, replied], settings: [{ ...replied, id: 'r2' }, { ...request.edits[0], id: 'e9' }] }
+    // The rule of `RequestsButton`: the lengths of the lists of the edits store, and `repliedCount`.
+    const items = Object.fromEntries(Object.entries(screens).map(([screen, edits]) => [screen, edits.map((edit) => ({ edit }))]))
+    expect(requestCounts(Object.values(screens).map(text))).toEqual({
+      changes: Object.values(items).reduce((sum, list) => sum + list.length, 0),
+      replied: repliedCount(items),
+    })
   })
 })
 

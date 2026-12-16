@@ -1,3 +1,4 @@
+import type { Point } from './canvas/viewport.ts'
 import type { Arrow } from './selection/move.ts'
 
 // True when the focus is in a field that takes text: an input, a text area, a
@@ -105,6 +106,38 @@ export function focusOnCanvas(element: { tagName: string; closest(selector: stri
 // the selection: Shift, Ctrl or Cmd is down.
 export function addsToSelection(event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): boolean {
   return event.shiftKey || event.ctrlKey || event.metaKey
+}
+
+// True for the context menu of a click of the main button with Ctrl, and no
+// Cmd: macOS gives such a click as a context menu and no click, thus a
+// selection takes it as a click that adds. A context menu of the second
+// button has the button 2 on each platform.
+export function controlClick(event: { button: number; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.button === 0 && event.ctrlKey && !event.metaKey
+}
+
+// Such a context menu comes at the press, before the pointer moves: the click
+// that it stands for is at the release of its press, as a click comes after
+// its release. Thus a press with Ctrl that starts the rectangle of a
+// selection (its release goes to the pointer capture of the canvas, not to
+// the element) or the drag of an element picks nothing. `pending` is the
+// point of such a context menu; `menu` with `control` false (a context menu
+// of the second button, or on a part of the tool) changes nothing. `cancel`
+// (a lost pointer, a blur of the window, Escape, the release of a different
+// button) ends the press with no click, and so does a new press. The comment
+// layer of the page and a frame of the canvas share it.
+export type ClickStep = { type: 'press' } | { type: 'menu'; point: Point; control: boolean } | { type: 'release' } | { type: 'cancel' }
+
+export function pendingAfter(pending: Point | null, step: ClickStep): { pending: Point | null; click: Point | null } {
+  switch (step.type) {
+    case 'press':
+    case 'cancel':
+      return { pending: null, click: null }
+    case 'menu':
+      return { pending: step.control ? step.point : pending, click: null }
+    case 'release':
+      return { pending: null, click: pending }
+  }
 }
 
 // What Escape does, in this order: it cancels the rectangle of a selection,

@@ -3,8 +3,7 @@ import { valueOf, type State } from '../../runtime/state.ts'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/components/primitives'
 
 // The switcher of one control of a screen: its name and a select of its values.
-// The toolbar has them in the view of one frame, and the dialog of a new
-// frame.
+// The dialog of a new frame has them.
 type Props = {
   control: Control
   state: State

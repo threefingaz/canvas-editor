@@ -244,6 +244,54 @@ function pinnedBy(flows: readonly Flow[]): (entry: ScreenEntry) => ScreenEntry {
   }
 }
 
+// What one screen file gives the list: its entry with its links, and the
+// facts of its part (none for a file with an error).
+type FileResult = { entry: ScreenEntry; facts?: PartFacts }
+
+// The result of each screen file by its path, with what it was read from: a
+// file is parsed again only when its text, the widths or the folder changed.
+// A save of one file thus parses that file only. It keeps the files of the
+// last list only.
+export type ScreenFileCache = Map<string, { code: string; widths: string; folder: string; result: FileResult }>
+
+export function createScreenFileCache(): ScreenFileCache {
+  return new Map()
+}
+
+// The cache of the lists of the dev server and the commands, which read the
+// files of one app; a test gives its own.
+const sharedFileCache = createScreenFileCache()
+
+function readScreenFile(
+  fileCache: ScreenFileCache,
+  file: string,
+  code: string,
+  widths: readonly number[],
+  folder: string,
+): FileResult {
+  const widthsKey = widths.join(',')
+  const kept = fileCache.get(file)
+  if (kept !== undefined && kept.code === code && kept.widths === widthsKey && kept.folder === folder) return kept.result
+  let result: FileResult
+  try {
+    const entry = screenEntry(file, readScreenMeta(code, file, widths), folder)
+    // The links do not depend on the library.
+    const links = linkIds(screenFacts(code, file, null))
+    result = { entry: { ...entry, links }, facts: partFacts(code, file) }
+  } catch (error) {
+    const fallback = screenEntry(file, { title: '', width: widths[0] }, folder)
+    result = { entry: { ...fallback, title: fallback.name, error: messageOf(error) } }
+  }
+  fileCache.set(file, { code, widths: widthsKey, folder, result })
+  return result
+}
+
+// Drops the files that the last list does not have.
+function forgetOthers(fileCache: ScreenFileCache, files: readonly ScreenFile[]): void {
+  const listed = new Set(files.map(({ file }) => file))
+  for (const file of fileCache.keys()) if (!listed.has(file)) fileCache.delete(file)
+}
+
 // The list of the virtual module. A file with an error gives an entry with
 // the error text, thus one broken screen does not break the editor. A broken
 // relation gives an entry with `relationError`, not an error: the screen
@@ -254,27 +302,25 @@ function pinnedBy(flows: readonly Flow[]): (entry: ScreenEntry) => ScreenEntry {
 // `flow.json` of each flow (`flows`; a file that is not valid counts as no
 // file), then by name.
 // An app with its own router has no screen files: its list is in the options.
+// `cache` keeps the result of each file between two lists.
 export function screenList(
   files: readonly ScreenFile[],
   settings: Settings,
   flows: readonly Flow[] = [],
+  cache: ScreenFileCache = sharedFileCache,
 ): ScreenEntry[] {
   const { screens, widths } = settings
   if (screens.kind === 'list') return orderScreens(screens.list.map(listedEntry).map(pinnedBy(flows)), flows)
   const { folder } = screens
   const parts = new Map<string, PartFacts>()
   const entries = files.map(({ file, code }) => {
-    try {
-      const entry = screenEntry(file, readScreenMeta(code, file, widths), folder)
-      // The links do not depend on the library.
-      const links = linkIds(screenFacts(code, file, null))
-      parts.set(entry.id, partFacts(code, file))
-      return { ...entry, links }
-    } catch (error) {
-      const fallback = screenEntry(file, { title: '', width: widths[0] }, folder)
-      return { ...fallback, title: fallback.name, error: messageOf(error) }
-    }
+    const { entry, facts } = readScreenFile(cache, file, code, widths, folder)
+    if (facts !== undefined) parts.set(entry.id, facts)
+    // A copy of the entry of the cache, with its own list of links: a caller
+    // that changes its list changes no later list.
+    return { ...entry, links: [...entry.links] }
   })
+  forgetOthers(cache, files)
   const problems = relationProblems(entries)
   const related = entries.map((entry) => {
     const problem = problems.get(entry.id)

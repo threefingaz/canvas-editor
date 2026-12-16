@@ -5,6 +5,7 @@
 // size of an arrow head and the distance from the title row of a frame are
 // the same at each zoom.
 
+import type { LinkPair } from '../../related/links.ts'
 import { toScreen, type Point, type Rect, type View } from './viewport.ts'
 import { readStored, writeStored } from '../stored.ts'
 
@@ -353,4 +354,31 @@ export function readLinksShown(): boolean {
 
 export function writeLinksShown(shown: boolean) {
   writeStored(storageKey, shown ? null : 'off')
+}
+
+// The distance in px between the highest arc above a row and the row above.
+export const arcMargin = 4
+
+// The arrows of the layer, with the view at the origin at `scale`, in the
+// order of their drawing: the arrows of the listed screen last, above the
+// weak ones. The layer translates their group by the view, thus a pan
+// computes no arrow. `clearance` is the distance of an arrow from the top
+// edge of a frame; the room for the arcs above a row is the space between two
+// rows (`rowGap`, at the scale) less `clearance` and `arcMargin`, thus an arc
+// does not touch the row above. The layer gives the two distances (the title
+// row and the layout): this module imports neither.
+export function arrowsAt(
+  frames: readonly FlowBox[],
+  pairs: readonly LinkPair[],
+  rects: ReadonlyMap<string, ReadonlyMap<string, Rect>>,
+  scale: number,
+  listed: string | null,
+  clearance: number,
+  rowGap: number,
+): FlowArrow[] {
+  const origin = { x: 0, y: 0, scale }
+  const room = rowGap * scale - clearance - arcMargin
+  const drawn = flowArrows(flowFrames(frames, origin), pairs, clearance, room, flowLinks(frames, origin, rects), listed)
+  const strong = (arrow: FlowArrow) => arrow.focus === 'out' || arrow.focus === 'in'
+  return [...drawn.filter((arrow) => !strong(arrow)), ...drawn.filter(strong)]
 }

@@ -1,17 +1,20 @@
-import { WarningCircleIcon, XIcon } from '@phosphor-icons/react'
+import { TrashIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { screens } from 'virtual:canvas-screens'
 import { optionsOf } from '../../related/groups.ts'
 import type { Reply, Target } from '../../requests/format.ts'
+import { stateLabel } from '../../runtime/state.ts'
 import { openPin } from '../comments/bubble-store.ts'
 import { lostPin, pinOfComment, screenPin } from '../comments/pins.ts'
 import { pinsSourceOf, useFramePins } from '../comments/use-pins.ts'
+import { QuoteLine } from '../comments/QuoteLine.tsx'
 import { frameEntryOf, homeFrame } from '../canvas/frame-controls.ts'
-import { screenIdOf, stateLabel } from '../canvas/frame-id.ts'
+import { screenIdOf } from '../canvas/frame-id.ts'
 import { framePages, screenControls, shownFrames } from '../canvas/frame-stores.ts'
+import { mutedDiscard } from '../discard.ts'
 import { staleKeep } from '../edits/keep.ts'
 import { atPlace, isLive, isPlaced, locOf, type Item } from '../edits/model.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
-import { replyText, summaryOf, waitsText } from '../edits/summary.ts'
+import { quoteText, replyText, summaryOf, waitsText } from '../edits/summary.ts'
 import { useSelectionList } from '../selection/store.ts'
 import { PanelIconButton } from '../ui'
 import { cn } from '../ui/lib/utils.ts'
@@ -90,11 +93,13 @@ const staleText = 'Not found in the code. The element changed or is gone; no pre
 const goneText = 'The option is gone from the list of screens. It can only be discarded.'
 
 // The closed form of an item: the name of its element, the summary of the
-// change, the text of a comment, the stale warning and the reply of the agent.
+// change, the quote and the text of a comment, the stale warning and the reply
+// of the agent.
 
 function ItemButton({ item, title, clickable, onClick, comment, warning }: ItemButtonProps) {
   const { edit } = item
   const shown = warning ?? (item.stale ? staleText : item.waits ? waitsText : undefined)
+  const quote = quoteText(edit)
   return (
     <button
       type="button"
@@ -115,6 +120,11 @@ function ItemButton({ item, title, clickable, onClick, comment, warning }: ItemB
         <span className="w-full truncate text-[11px] text-[color:var(--muted-foreground)]" data-change-controls="">
           {stateLabel(edit.controls)}
         </span>
+      )}
+      {quote !== null && (
+        <QuoteLine lines={2} className="w-full" data-change-quote="">
+          {quote}
+        </QuoteLine>
       )}
       {comment !== undefined && (
         <span className="line-clamp-3 w-full break-words whitespace-pre-wrap" data-change-comment="">
@@ -143,7 +153,8 @@ type CommentItemProps = {
 // text changes.
 function CommentItem({ item, text, onOpen }: CommentItemProps) {
   const { edit } = item
-  const title = `${placeOf(edit.target)}: ${summaryOf(edit)}: ${text}. Click to open its pin.`
+  const quote = quoteText(edit)
+  const title = `${placeOf(edit.target)}: ${summaryOf(edit)}: ${quote === null ? '' : `${quote} `}${text}. Click to open its pin.`
   return <ItemButton item={item} title={title} clickable onClick={onOpen} comment={text} />
 }
 
@@ -238,7 +249,7 @@ export function Changes({ frameId, document, empty, onShowScreen, onOpenFrame, o
             return (
               <li
                 key={edit.id}
-                className={cn('flex items-start gap-1 px-1.5', mine && 'bg-[color:var(--muted)] shadow-[inset_2px_0_0_var(--accent)]')}
+                className={cn('group flex items-start gap-1 px-1.5', mine && 'bg-[color:var(--muted)] shadow-[inset_2px_0_0_var(--accent)]')}
                 data-change={edit.id}
                 data-change-mine={mine ? '' : undefined}
               >
@@ -250,8 +261,12 @@ export function Changes({ frameId, document, empty, onShowScreen, onOpenFrame, o
                   <EditItem frameId={frameId} item={item} document={document} onReveal={onReveal} />
                 )}
                 <span className="shrink-0" data-change-discard="">
-                  <PanelIconButton label="Discard the change" onClick={() => edits.discard(screenId, edit.id)}>
-                    <XIcon />
+                  <PanelIconButton
+                    label="Discard the change"
+                    className={mutedDiscard}
+                    onClick={() => edits.discard(screenId, edit.id)}
+                  >
+                    <TrashIcon />
                   </PanelIconButton>
                 </span>
               </li>

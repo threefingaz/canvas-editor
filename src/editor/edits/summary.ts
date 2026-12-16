@@ -107,6 +107,18 @@ export function summaryOf(edit: Edit): string {
   }
 }
 
+// A quote in quotation marks, as the bubble, the Changes list and the comment
+// layer of the page show it.
+export function quoted(quote: string): string {
+  return `“${quote}”`
+}
+
+// The quote of a comment in quotation marks, shown above the text; null for an
+// edit with no quote.
+export function quoteText(edit: Edit): string | null {
+  return edit.change.kind === 'comment' && edit.change.quote !== undefined ? quoted(edit.change.quote) : null
+}
+
 // The note of an item that waits for a frame of its combination and its width
 // (`waits` of `Item`).
 export const waitsText = 'The code changed. The place of this item is checked when a frame of its state and its width shows.'

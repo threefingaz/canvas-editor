@@ -47,9 +47,10 @@ export type Command = {
 
 export type Parsed = { kind: 'command'; command: Command } | { kind: 'help' } | { kind: 'error'; message: string }
 
-// The commands that take arguments: the screens to check, the folder of the
-// export, the arguments of OpenSpec.
-const takesArgs: readonly CommandName[] = ['check', 'openspec', 'export']
+// The commands that take arguments: the screens to check, the token entry
+// (which the dev server gives), the folder of the export, the arguments of
+// OpenSpec.
+const takesArgs: readonly CommandName[] = ['check', 'tokens', 'openspec', 'export']
 // The commands that read a project. `export` works on the tool itself.
 const takesProject: readonly CommandName[] = commands.filter((name) => name !== 'export')
 
@@ -136,7 +137,8 @@ Commands:
                         tokens, the screens, the stories, OpenSpec, the check,
                         the guide, and the next step
   check [<screen>…]     check the screen files; with no screen, all
-  tokens                write .canvas/tokens.json from the token entry
+  tokens [<entry>]      write .canvas/tokens.json from the token entry; with
+                        no entry, the one of the plugin in the Vite config
   sync                  copy the guide again, and write the stubs and the block
   agents                write the stubs of the skills
   openspec <arguments>  run OpenSpec, the tool of the specifications, in the

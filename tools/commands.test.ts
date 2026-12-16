@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 import { configCode, screenCode, temporaryApp, tokensCode, type TemporaryApp } from './app-fixtures.ts'
@@ -16,7 +16,11 @@ afterEach(() => {
 })
 
 function canvas(...args: string[]) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [join(toolRoot, 'bin/canvas.js'), ...args, '--project', app!.root], {
+  return run([...args, '--project', app!.root])
+}
+
+function run(args: string[]) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(toolRoot, 'bin/canvas.js'), ...args], {
     cwd: app!.root,
     encoding: 'utf8',
     timeout: 60_000,
@@ -36,6 +40,17 @@ describe('canvas tokens', () => {
     expect(canvas('tokens')).toEqual({ status: 0, stdout: '.canvas/tokens.json: 1 tokens, no change', stderr: '' })
     expect(statSync(file).mtimeMs).toBe(mtimeMs)
   }, 120_000)
+
+  test('takes the entry as its argument, as the dev server starts it, with no option in the config', () => {
+    // The arguments of `tokens-plugin.ts`: the config of the app is not read.
+    app = temporaryApp({ 'vite.config.js': configCode('{}'), [entry]: tokensCode('space-2') })
+    expect(run(['tokens', '--project', app.root, '--', `./${entry}`])).toEqual({
+      status: 0,
+      stdout: '.canvas/tokens.json: 1 tokens',
+      stderr: '',
+    })
+    expect(readFileSync(join(app.root, '.canvas/tokens.json'), 'utf8')).toContain('space-2')
+  }, 60_000)
 
   test('with no token entry it says so and is no failure', () => {
     app = temporaryApp({ 'vite.config.js': configCode('{}') })

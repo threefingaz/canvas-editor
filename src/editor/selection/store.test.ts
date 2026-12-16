@@ -318,7 +318,7 @@ describe('a selection of more than one element', () => {
   })
 
   test('dropScreens takes out the elements of each frame of a screen', () => {
-    const { store } = withListener({ ...a, screenId: frameIdOf('onboarding/welcome', { list: 'empty' }) }, mobile, { ...b, screenId: frameIdOf('onboarding/welcome', {}, { width: 390 }) })
+    const { store } = withListener({ ...a, screenId: frameIdOf('onboarding/welcome', { list: 'empty' }) }, mobile, { ...b, screenId: frameIdOf('onboarding/welcome', {}, 390) })
     store.dropScreens(new Set(['onboarding/welcome']))
     expect(store.list()).toEqual([mobile])
   })

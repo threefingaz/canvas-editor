@@ -235,7 +235,7 @@ The decisions above are fixed. The details in this section are proposals, apart 
 
 - **Canvas.** It fills the window and has a dot pattern. Each screen is a frame with an edge and its title row above it. The root and each layer above the frames have `overflow: clip`: with `overflow: hidden` they were scroll containers, and a focus on a button of a title row outside the view (with Tab) scrolled the root by up to 1008 px.
 - **Pan and zoom.** The wheel or the trackpad moves the canvas. Space and drag also moves it; Space in a text field, and on a control that has the focus from the keyboard (`:focus-visible`), is left to it, thus a pin, a button of the bar or of the bubble works with Space. Ctrl or Cmd with the wheel, or a pinch, changes the zoom at the pointer position. The zoom buttons and the zoom to 100 % zoom at the middle of the selection when it is in the view, else at the middle of the canvas (`zoomAnchor`). A double click on a frame title fits that frame with its title row. Keys, matched by `event.code` with no Ctrl, Cmd or Alt and not in a text field (`viewKey`): `Shift+1` fits all frames, `Shift+2` fits the frame of the selection or the listed frame, `Shift+0` is 100 %. A fit leaves free strips for the title row and the toolbar (`centerOn` with `Strips`). A new size of the canvas keeps the middle of the view (`resized`).
-- **Toolbar.** A small floating bar at the bottom center: the Preview switch with "Preview is on" next to it while it is on, undo, redo, the button "Send to the agent" with the count of changes as a badge and the small button "Copy for the agent" next to it (both off with no change; see "The four needs"), a warning when a load or a save of a file fails, the switch for the markers, the switch for the arrows of the links, zoom out, the zoom value, zoom in, "Fit all frames", and the light and dark switch. The error of the token file shows at the top of the canvas, thus it shows with Preview on too.
+- **Toolbar.** (No longer true since 0.5.0: Preview is an icon button with no text, and the toolbar has one button "Copy for the agent".) A small floating bar at the bottom center: the Preview switch with "Preview is on" next to it while it is on, undo, redo, the button "Send to the agent" with the count of changes as a badge and the small button "Copy for the agent" next to it (both off with no change; see "The four needs"), a warning when a load or a save of a file fails, the switch for the markers, the switch for the arrows of the links, zoom out, the zoom value, zoom in, "Fit all frames", and the light and dark switch. The error of the token file shows at the top of the canvas, thus it shows with Preview on too.
 - **Inspector.** The panel at the right, approximately 300px wide, with the tabs Design and Changes (see "The panel"). It has its own space and does not cover the canvas. It has sections; each section has a title and a collapse button. Controls are compact: approximately 28px high, with text of 12px to 13px.
 - **Minimum width.** The editor is for desktop use, with a window of 1024px or more.
 - **Isolation of styles.** The editor styles must never change a screen, and the screen styles must never change the editor. A reset rule of the editor that reaches the content of a screen breaks the screen and makes the inspector read incorrect values. The iframes give this isolation. Test: the computed styles of a screen element are the same with the editor open and with the screen as a full page.
@@ -946,7 +946,7 @@ Facts from the documentation of ten coding agents, read on 2026-11-23 (the notes
 
 **The prompt files go.** They did not work at work, and their format is for one agent.
 
-**"Send to the agent"** has three levels, and the first always works:
+**"Send to the agent"** (gone in 0.5.0) has three levels, and the first always works:
 
 1. **The clipboard is the base.** With no command, the one button copies the sentence and says "Copied: paste it in the chat of the agent".
 2. **A preset or a command of the user.** `agent` in `canvas.config.ts` is `'auto'`, `'clipboard'`, the name of a preset, or `{ command, args }`. The one preset of the start is `vscode`, the command of today with its search. `'auto'`, the default, takes `vscode` when the dev server runs in a terminal of VS Code, else the clipboard. A user of an agent that runs in a terminal can write a command of his own there, as today; that is a choice of the user, with the permission flags of that agent, never a default. A view of such a run in the editor is not in this plan.
@@ -1229,11 +1229,11 @@ The plan is `docs/plans/completed/20261213-one-prototype.md`.
 
 ### A decision of the design: Preview
 
-With Preview on, the pointer goes through the overlay of each frame, on the canvas and in the view of one frame, and the app works there: its links, fields, buttons and hover. Before, the overlay stayed, and a click on a link moved the canvas, because a link was the only behavior of a screen. The cost: the wheel over a frame is of the app in it, thus the canvas pans and zooms only with the pointer next to the frames, and the keys go to the app while the focus is in a frame. When Preview goes off, a frame of the canvas that went to a different screen or state loads its own again, and what the person typed there is gone; a frame that did not go away stays as it is.
+With Preview on, the pointer goes through the overlay of each frame (in 0.4.0 also in the view of one frame, which went on 2026-12-15), and the app works there: its links, fields, buttons and hover. Before, the overlay stayed, and a click on a link moved the canvas, because a link was the only behavior of a screen. The cost: the wheel over a frame is of the app in it, thus the canvas pans and zooms only with the pointer next to the frames, and the keys go to the app while the focus is in a frame. When Preview goes off, a frame of the canvas that went to a different screen or state loads its own again, and what the person typed there is gone; a frame that did not go away stays as it is.
 
 ### A decision of the design: the width of the view of one frame
 
-The one frame has the width of its screen (`meta.width`), in the middle of the window or made smaller to fit, and not the width of the window. Before, the app rendered at the width of the window and an edit got the width of the screen. A screen with a different layout at the two widths then gave the request file a wrong width, and the check could move an edit to an element of the other layout. The other way was the real width of the window in each edit. But only a frame of the width of an edit can decide it, thus each size of the window would put one more frame of an odd width on the canvas. The cost: the view does not show the layout at the width of the window, as the prototype does; a frame with that width on the canvas shows it.
+The one frame has the width of its screen (`meta.width`), in the middle of the window or made smaller to fit, and not the width of the window. Before, the app rendered at the width of the window and an edit got the width of the screen. A screen with a different layout at the two widths then gave the request file a wrong width, and the check could move an edit to an element of the other layout. The other way was the real width of the window in each edit. But only a frame of the width of an edit can decide it, thus each size of the window would put one more frame of an odd width on the canvas. The cost: the view does not show the layout at the width of the window, as the prototype does; a frame with that width on the canvas shows it. The view went on 2026-12-15 ("Comments on the page" below); a comment of the page keeps this rule and gets the width of the screen.
 
 ### What was built
 
@@ -1257,6 +1257,50 @@ The one frame has the width of its screen (`meta.width`), in the middle of the w
 
 **Not checked:** a person with a mouse, the measurements with a heavy app, Vite 6, pnpm and yarn, an app with a `base` or on https, and Windows. The plan has each with its mark.
 
+## Comments on the page (2026-12-15)
+
+The plan is `docs/plans/completed/20261215-comment-on-the-page.md`. Version 0.5.0.
+
+### Decisions of the user
+
+- The test of version 0.4.0 at work worked, with one misunderstanding: Comment on the prototype opened the editor with one frame, and the user expected to comment on the page itself. Comment now does that: the page stays as it is, a click on an element opens a small box, and numbered marks stay on the page.
+- Of three ways (a small layer in the page; the editor as a transparent cover of the page; the editor with a frame that fills the window), the user chose the small layer. It is plain DOM in the page, in the dev server only, and uses the pure rules of the editor (the element of a point, the place in the code, the rectangle, the numbers of the marks), thus a comment is the same thing on the page and on the canvas: the same edit in the same request file.
+- The view of one frame goes: the layer replaces it. Preview stays on the canvas, as a button with an icon only. "Send to the agent" goes, and "Copy for the agent" stays, on the canvas and on the panel; the option `agent` does nothing, and the dev server says so in one line.
+- The panel is a small floating toolbar that a person drags where it does not cover the work.
+- Out of scope: a pause of the animations, "Ask for options" on the page, and design edits on the page (they stay on the canvas).
+
+### A decision of the design: the width of a comment of the page
+
+A comment of the page gets the width of its screen (`meta.width`), not the width of the window, as the view of one frame did: each size of a window would else add a frame to the canvas. The cost is in "Open issues".
+
+### A decision of the design: the hold of the app
+
+While Comment is on, listeners of the window in the capture phase stop each event of the pointer, the mouse, the touch and the keys before the app gets it; only a click, a submit and a few more also lose their default, thus the browser still selects text and scrolls. A drag on a text selects it, and the box opens with that text as its quote: one new optional field of a comment, `quote`, which the guide explains to the agent. A drag from a place with no text draws a rectangle; with Shift, Ctrl or Cmd it starts on a text too, and selects no text. The button Comment is pressed only once the layer is loaded, thus the app is held exactly while the button is pressed.
+
+### What was built
+
+| Part | How |
+|---|---|
+| The comment layer | `src/runtime/comment/`, loaded with `import()` inside a literal `if (import.meta.env.DEV)`: one element, several elements (Shift, Ctrl or Cmd), a rectangle, a quote, the marks, the threads with the replies of the agent, Alt+C and Escape |
+| The panel | A floating toolbar in two forms, with its place kept in the browser; Comment with the count and the list of the comments; "Copy for the agent" with the counts of all screens |
+| The server | `GET /__canvas/requests` with the counts; `canvas:request-changed` also to the page of the app; the width of each screen in the dev list of `virtual:canvas-prototype` |
+| The format | `quote` of a comment, 500 characters at most; the bubble and the Changes list show it |
+| The canvas | No view of one frame; Preview as an icon button; one button "Copy for the agent"; Ctrl-click on macOS adds to the selection (`controlClick`) |
+
+### The proof
+
+| Check | Result |
+|---|---|
+| Tests | 165 files, 3452 tests; a real server (the page gets the event of a request file, the counts, the widths) and a real build (no module of the layer and none of `src/editor/`) |
+| The browser, the sample app, real clicks | A comment on one element, on three with Ctrl-click, with a rectangle and with a quote, each with the right place, state and width (1440 in a window of about 1000 px); a comment of a state that is not the default is a pin in that frame on the canvas, and a comment of the canvas is a mark on the page; a reply written into the file turns the mark orange with no reload; a link, a button and a submit of the app do nothing while Comment is on, and work after Escape |
+| An app with its own router | Comments on two routes of the list, each with its own width; a route that is not in the list has no Comment |
+| The build | No code of the layer; 495 kB, 2.6 kB more than at the start of the plan (the floating panel) |
+| A fresh agent | Given only the fixed sentence, it applied a comment with a quote to exactly the quoted words, and removed the item |
+
+**Not checked:** a person with a mouse at work, the keyboard layouts in use with Alt+C, a page with a modal, a menu in a portal and a fixed header.
+
+The polish after a look at the sample (2026-12-15, `docs/plans/completed/20261215-panel-and-thread-polish.md`): a discard has a trash icon, apart from the "×" of Close, on the page and on the canvas; the thread of a mark opens at the mark; the bar of the panel keeps one line, with one button "States (N)" and its popover from three controls on; "Copied" is a tooltip and the button keeps its size, and a refused copy is a popover at the button.
+
 ## Open issues
 
 The issues of the structure of 0.4.0 come first. In the older ones below them, "the host" is the app, "an own component" a component of the app, and "a state" a value of a control.
@@ -1267,7 +1311,14 @@ The issues of the structure of 0.4.0 come first. In the older ones below them, "
 - **Many frames of a heavy app** cost more than static screens. Twenty frames of the sample app are measured, a heavy app is not. (The first real prototype)
 - **The check does not follow an import through an alias** (`@/components/…`): the component is then not named in a note. (When an app uses one)
 - **A change of an installed copy of the tool by hand stays invisible in the browser** until the lock file changes, because Vite gives a file below `node_modules` a cache key from it. Only a developer of the tool meets it.
-- **The code of the two dev buttons is in a build,** with no button shown. (When the size matters)
+- **The floating panel is in a build:** the drag, the two forms and the place, about 2.6 kB more than the panel of 0.4.0 when it came (the build of the sample then: 495 kB); since the polish of 2026-12-15 also the popover of the states with its Escape (the build of the sample on 2026-12-15, after the review of the polish: 501.5 kB, 159.7 kB with gzip). Each part that only the dev server has is out of the build since 2026-12-15. (When the size matters)
+- **With Comment on, a press outside the panel that closes its popover also picks the element under it** and opens the box of a new comment: the listener of the press outside never stops the press. The layer could leave alone a press that closed a popover. (When it gets in the way)
+- **The comment layer reads the page at the width of the window,** and the canvas reads the same comment at the width of the screen: a label or a count of copies that differs by width makes the comment stale on the canvas, and an element that the app shows only at the width of the window is in the pin of the lost comments there. The comment reaches the agent all the same. (When it gets in the way)
+- **The top layer of the browser is above the comment layer:** a modal `dialog` or a `popover` of the app can cover the box of a comment. (When a page has one)
+- **The marks of the page and the pins of the canvas can have different numbers:** the page numbers the comments of each width of its combination together, and the canvas numbers the pins of each frame, thus of one width. A screen with comments at two widths has the same comments with other numbers. (When it gets in the way)
+- **A listener of the app on the window in the capture phase, made before the hold,** runs before the hold of the comment mode and is not held: the hold is made when Comment goes on, and the browser calls the listeners of one target in the sequence in which they were made. (When an app has one)
+- **The events of the panel reach a listener of the app in the capture phase:** the panel stops them at its host, thus a menu of the app that listens there can close at a click on the panel. (When it gets in the way)
+- **A comment of the page takes the undo steps of its screen in an open canvas,** because the sync replaces the list, as after a write of the agent. (When it gets in the way)
 
 - **Fifty new edits in one step** (2026-12-08). A token change of a group of 50 elements, in a host with a large stylesheet, gives one task of 57 to 71 ms. It is not the Design tab: 50 new edits of one screen that go into the edits store with nothing selected give the same task, and 25 edits give none. It is the way of many new edits through the preview and the measure of the marks of the canvas; Remove of a group takes it too, and has no limit of elements. Possible fix: the preview and the measure of the marks in slices. (When a group change is slow at work) **Fixed on 2026-12-10:** the preview found the nodes of each target with a walk of the whole document for each target; it now walks the document one time for all targets (`applyPreview`), and an edit no longer renders the frame (`FramePreview`). Measured in a copy of that host (the dev build, the browser pane visible, 50 color edits of one screen put into the edits store with nothing selected, 5 rounds, the pauses of the event loop over 8 ms counted with a message loop): before, each change blocked the page for 58 to 61 ms in one task (the `longtask` entries 50 to 68 ms), and its undo for 11 to 19 ms; after, the change blocks it for 14 to 18 ms and the undo for 10 to 11 ms, with no task over 50 ms. The 10 to 20 ms pauses after it are the slices of the Issues lists, as before.
 - **The rectangle selects an element that the page hides.** A candidate of the rectangle is each element with a size, also one with `visibility: hidden` or `opacity: 0`, or one that a parent clips in a frame with no crop; a click cannot pick such an element. "Select all the same" takes them too. (When it gets in the way)
@@ -1278,7 +1329,7 @@ The issues of the structure of 0.4.0 come first. In the older ones below them, "
 
 Each item is for a later step. The step is in brackets. Seven items left this list on 2026-11-22 with the work for the four needs: the states after a change of their screen, the link of a new state, a comment with an `options` item, a comment that asks for a state that exists, and the fixed values of library components in the Issues list.
 
-- **`code chat` is not checked.** The preset `vscode` starts `code chat --mode agent --reuse-window "<sentence>"`; `'auto'` takes it when the dev server runs in a terminal of VS Code. The command is not on the machine of the development, thus the options, the window that it takes and its exit code are from the documentation only. At work the command was not on the path (2026-11-23); the search for it in the folder of VS Code is built and has tests, and the user tries it next with `'auto'`. When it does not start, the button copies the sentence. On Windows a command that is not there gives an exit code of the shell, and the reason then reads "ended with the code 1". (The test at work)
+- **`code chat` is not checked.** (Moot since 0.5.0: "Send to the agent" and the option `agent` are gone.) The preset `vscode` starts `code chat --mode agent --reuse-window "<sentence>"`; `'auto'` takes it when the dev server runs in a terminal of VS Code. The command is not on the machine of the development, thus the options, the window that it takes and its exit code are from the documentation only. At work the command was not on the path (2026-11-23); the search for it in the folder of VS Code is built and has tests, and the user tries it next with `'auto'`. When it does not start, the button copies the sentence. On Windows a command that is not there gives an exit code of the shell, and the reason then reads "ended with the code 1". (The test at work)
 - **The stubs are not checked with the agent at work.** Whether it loads `canvas-screen` and `canvas-apply` from the stubs in `.github/skills/`, and which skill folder it reads in a host, is not known. The table of `AGENTS.md` is the way that needs no loading. (The test at work)
 - **An install from a Git address is not checked at work.** It worked here with npm 11 from a local bare repository; npm before version 11, the registry of the company and its rules for a Git dependency are not tried. The clone next to the host is the other way. React 17 in a host is not tried either. (The test at work)
 - **A number of pixels under a short key of a library** (`p: 3` in a library where `p` is pixels) is not found: the tool knows only the keys of a size as CSS names them, and the pack names which of them take a scale. (When a library needs it)
@@ -1350,7 +1401,6 @@ Each item is for a later step. The step is in brackets. Seven items left this li
 
 The plans of the done steps are in `docs/plans/completed/`.
 
-1. The checks in a browser that the plan of "One prototype" names, then the plan goes to `completed/`.
-2. The user, with his own mouse and trackpad: the panel, Comment, Canvas, the pins, and Preview with the app that works in a frame.
-3. A real prototype of the user with the internal library: the setup from an empty folder, the tokens, the single file, and the agent there with the new guide.
-4. A new export into the clean repository with a new tag, when the user asks.
+1. The user, with his own mouse and trackpad at work: the floating panel, Comment on the page (the hold, a text selection against a rectangle, Alt+C), Canvas, the pins, and Preview with the app that works in a frame.
+2. A real prototype of the user with the internal library: the setup from an empty folder, the tokens, the single file, and the agent there with the new guide.
+3. A new export into the clean repository with a new tag, when the user asks.

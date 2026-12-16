@@ -20,6 +20,9 @@ export type PrototypeScreen = {
   path?: string
   // The base of an option: the index leaves it out.
   optionOf?: string
+  // The own width of the screen (`meta.width`, or the first of `widths`): in
+  // the dev server only, for the comments of the page.
+  width?: number
 }
 
 // True for the second form of the list: the routes of the app are the screens,
@@ -131,27 +134,24 @@ export function screenAt<S extends { id: string; path?: string }>(screens: reado
   return found.sort((a, b) => b.path!.length - a.path!.length)[0] ?? null
 }
 
-// The address of the editor for a page of the app: the canvas with all the
-// frames, or (`one`) the view of one frame with the comment tools. The screen
-// and the state go with it, thus the way back finds them.
+// The address of the editor for a page of the app: the canvas at the screen
+// and the state of the page, thus the way back finds them.
 export const editorBase = '/__canvas/'
 
-export type EditorPlace = { screen: string | null; state: State; view: 'all' | 'one' }
+export type EditorPlace = { screen: string | null; state: State }
 
-export function editorAddress({ screen, state, view }: EditorPlace): string {
+export function editorAddress({ screen, state }: EditorPlace): string {
   const parameters = new URLSearchParams()
   if (screen !== null) parameters.set('screen', screen)
-  if (view === 'one') parameters.set('view', 'one')
   const search = searchOf(state, parameters.toString())
   return `${editorBase}${search}`
 }
 
-// The place that an address of the editor names. The view of one frame needs
-// a screen.
+// The place that an address of the editor names. An older address can have
+// `view=one`, of a view that is gone: it names the same place on the canvas.
 export function editorPlaceOf(search: string): EditorPlace {
   const parameters = new URLSearchParams(search)
-  const screen = parameters.get('screen') || null
-  return { screen, state: stateOf(search), view: screen !== null && parameters.get('view') === 'one' ? 'one' : 'all' }
+  return { screen: parameters.get('screen') || null, state: stateOf(search) }
 }
 
 // The titles of the index and of the page for an unknown id.

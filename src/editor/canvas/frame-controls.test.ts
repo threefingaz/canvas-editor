@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import type { ScreenEntry } from 'virtual:canvas-screens'
 import type { FramePin } from '../../related/pins.ts'
-import { cleanState, frameEntryOf, frameState, framesOf, framesOfScreens, homeFrame, knownControls, oneFrame, showsEdit, type FramePage } from './frame-controls.ts'
+import { cleanState, frameEntryOf, frameState, framesOf, framesOfScreens, homeFrame, knownControls, showsEdit, type FrameEntry, type FramePage } from './frame-controls.ts'
 import { frameIdOf } from './frame-id.ts'
 import type { Control } from '../../runtime/controls.ts'
+import type { State } from '../../runtime/state.ts'
 
 const screen = (id: string, fields: Partial<ScreenEntry> = {}): ScreenEntry => ({
   id,
@@ -74,7 +75,7 @@ describe('a control that is there only in some combination', () => {
 })
 
 describe('the combination that a frame shows', () => {
-  const id = frameIdOf('a/one', { list: 'empty' }, { one: true })
+  const id = frameIdOf('a/one', { list: 'empty' }, 390)
   const page = (state: FramePage['state'], ...controls: Control[]): FramePage => ({ state, controls })
   const controls = (state: FramePage['state']) => ({ controls: state })
 
@@ -117,7 +118,7 @@ describe('framesOf', () => {
     const pins = [{ state: { list: 'empty', theme: 'dark' }, width: 390 }]
     expect(brief(framesOf(screen('a/one', { pins }), undefined))).toEqual([
       ['a/one', 'main'],
-      [frameIdOf('a/one', { list: 'empty', theme: 'dark' }, { width: 390 }), 'pin'],
+      [frameIdOf('a/one', { list: 'empty', theme: 'dark' }, 390), 'pin'],
     ])
   })
 
@@ -131,7 +132,7 @@ describe('framesOf', () => {
       ['a/one', 'main'],
       [frameIdOf('a/one', { list: 'empty' }), 'value'],
       [frameIdOf('a/one', { list: 'error' }), 'value'],
-      [frameIdOf('a/one', {}, { width: 390 }), 'pin'],
+      [frameIdOf('a/one', {}, 390), 'pin'],
     ])
   })
 
@@ -167,21 +168,18 @@ test('framesOfScreens reads the controls and the visits by the screen', () => {
 })
 
 describe('the width of an edit', () => {
-  test('is the one of its frame; the one frame has the width of the screen, as its frame on the canvas', () => {
-    const pinned = framesOf(screen('a/one', { pins: [{ state: {}, width: 390 }] }), known())[1]
-    expect(pinned.width).toBe(390)
-    const one = oneFrame(screen('a/one'), { list: 'empty' })
-    expect([one.width, one.kind]).toEqual([1440, 'one'])
+  test('is the one of its frame', () => {
+    const [main, pinned] = framesOf(screen('a/one', { pins: [{ state: {}, width: 390 }] }), known())
+    expect([main.width, pinned.width]).toEqual([1440, 390])
   })
 
   test('frameEntryOf gives the same from the id of the frame, with no kind: the id does not say it', () => {
     const screens = [screen('a/one')]
-    expect(frameEntryOf(screens, frameIdOf('a/one', { list: 'empty' }, { width: 390 }))).toMatchObject({
+    expect(frameEntryOf(screens, frameIdOf('a/one', { list: 'empty' }, 390))).toMatchObject({
       screenId: 'a/one',
       state: { list: 'empty' },
       width: 390,
     })
-    expect(frameEntryOf(screens, oneFrame(screens[0], {}).id)).toMatchObject({ screenId: 'a/one', width: 1440 })
     expect(frameEntryOf(screens, 'a/one')).not.toHaveProperty('kind')
     expect(frameEntryOf(screens, 'a/gone')).toBeUndefined()
   })
@@ -190,9 +188,11 @@ describe('the width of an edit', () => {
 describe('homeFrame', () => {
   const frames = framesOf(screen('a/one', { pins: [{ state: { list: 'empty' }, width: 390 }] }), known(list))
   const empty = { list: 'empty' }
+  // A frame of a combination that the canvas shows only for now.
+  const visitOf = (state: State): FrameEntry => ({ ...screen('a/one'), id: frameIdOf('a/one', state), screenId: 'a/one', state, kind: 'visit' })
 
   test('the frame of the combination at the width of the edit, else the first one of the combination', () => {
-    expect(homeFrame({ width: 390, controls: empty }, 'a/one', frames, undefined, known(list))).toBe(frameIdOf('a/one', empty, { width: 390 }))
+    expect(homeFrame({ width: 390, controls: empty }, 'a/one', frames, undefined, known(list))).toBe(frameIdOf('a/one', empty, 390))
     expect(homeFrame({ width: 1440, controls: empty }, 'a/one', frames, undefined, known(list))).toBe(frameIdOf('a/one', empty))
     expect(homeFrame({ width: 1024, controls: empty }, 'a/one', frames, undefined, known(list))).toBe(frameIdOf('a/one', empty))
   })
@@ -204,21 +204,21 @@ describe('homeFrame', () => {
 
   test('a value that the screen no longer has, and a default that is written, count as the default', () => {
     expect(homeFrame({ width: 1440, controls: { list: 'gone' } }, 'a/one', frames, undefined, known(list))).toBe('a/one')
-    const visit = oneFrame(screen('a/one'), { list: 'full' })
+    const visit = visitOf({ list: 'full' })
     expect(homeFrame({ width: 1440 }, 'a/one', [visit], undefined, known(list))).toBe(visit.id)
   })
 
-  test('in the view of one frame, each edit of its combination is in it', () => {
-    const one = oneFrame(screen('a/one'), empty)
-    expect(homeFrame({ width: 1440, controls: empty }, 'a/one', [one], undefined, known(list))).toBe(one.id)
-    expect(homeFrame({ width: 1440 }, 'a/one', [one], undefined, known(list))).toBe('a/one')
+  test('with no frame of the main combination, each edit of the combination of a frame is in it', () => {
+    const shown = visitOf(empty)
+    expect(homeFrame({ width: 1440, controls: empty }, 'a/one', [shown], undefined, known(list))).toBe(shown.id)
+    expect(homeFrame({ width: 1440 }, 'a/one', [shown], undefined, known(list))).toBe('a/one')
   })
 
   test('a frame is at home with what its page shows, not with its id', () => {
     const pages = new Map([['a/one', { state: empty, controls: [list] }]])
-    expect(homeFrame({ width: 390, controls: empty }, 'a/one', frames, pages, known(list))).toBe(frameIdOf('a/one', empty, { width: 390 }))
+    expect(homeFrame({ width: 390, controls: empty }, 'a/one', frames, pages, known(list))).toBe(frameIdOf('a/one', empty, 390))
     expect(homeFrame({ width: 1440, controls: empty }, 'a/one', frames.slice(0, 1), pages, known(list))).toBe('a/one')
-    const one = oneFrame(screen('a/one'), { gone: 'x' })
-    expect(homeFrame({ width: 1440 }, 'a/one', [one], new Map([[one.id, { state: {}, controls: [list] }]]), known(list))).toBe(one.id)
+    const gone = visitOf({ gone: 'x' })
+    expect(homeFrame({ width: 1440 }, 'a/one', [gone], new Map([[gone.id, { state: {}, controls: [list] }]]), known(list))).toBe(gone.id)
   })
 })

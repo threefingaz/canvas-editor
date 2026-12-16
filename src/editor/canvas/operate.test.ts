@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { createOperateStore } from './operate.ts'
+import { createOperateStore, previewLabel } from './operate.ts'
 
 describe('createOperateStore', () => {
   test('the switch starts off', () => {
@@ -30,5 +30,12 @@ describe('createOperateStore', () => {
     const two = createOperateStore()
     one.toggle()
     expect(two.get()).toBe(false)
+  })
+})
+
+describe('previewLabel', () => {
+  test('the words of the button with an icon only, in the two states', () => {
+    expect(previewLabel(false)).toBe('Use the app in the frames')
+    expect(previewLabel(true)).toBe('Stop')
   })
 })

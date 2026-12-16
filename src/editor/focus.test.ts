@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { addsToSelection, arrowsFree, barKey, escapeAction, focusOnCanvas, historyKey, submitKey, typingIn, viewKey } from './focus.ts'
+import { addsToSelection, arrowsFree, controlClick, barKey, escapeAction, focusOnCanvas, historyKey, pendingAfter, submitKey, typingIn, viewKey } from './focus.ts'
 
 describe('typingIn', () => {
   test('true for an input, a text area, a select, and an element that can be edited', () => {
@@ -259,5 +259,42 @@ describe('addsToSelection', () => {
 
   test('false with none of them', () => {
     expect(addsToSelection(none)).toBe(false)
+  })
+})
+
+describe('controlClick', () => {
+  test('true for the main button with Ctrl, as macOS gives a Ctrl click', () => {
+    expect(controlClick({ button: 0, ctrlKey: true, metaKey: false })).toBe(true)
+  })
+
+  test('false for the second button, no Ctrl, or Ctrl with Cmd', () => {
+    expect(controlClick({ button: 2, ctrlKey: true, metaKey: false })).toBe(false)
+    expect(controlClick({ button: 2, ctrlKey: false, metaKey: false })).toBe(false)
+    expect(controlClick({ button: 0, ctrlKey: false, metaKey: false })).toBe(false)
+    expect(controlClick({ button: 0, ctrlKey: true, metaKey: true })).toBe(false)
+  })
+})
+
+describe('pendingAfter: a click with Ctrl on macOS', () => {
+  const point = { x: 10, y: 20 }
+
+  test('a press, its context menu with Ctrl and the release give a click that adds at the release', () => {
+    let state = pendingAfter(null, { type: 'press' })
+    state = pendingAfter(state.pending, { type: 'menu', point, control: true })
+    expect(state).toEqual({ pending: point, click: null })
+    expect(pendingAfter(state.pending, { type: 'release' })).toEqual({ pending: null, click: point })
+  })
+
+  test('a context menu of the second button gives no click, and a new press drops an old menu', () => {
+    expect(pendingAfter(null, { type: 'menu', point, control: false })).toEqual({ pending: null, click: null })
+    expect(pendingAfter(point, { type: 'press' })).toEqual({ pending: null, click: null })
+    expect(pendingAfter(null, { type: 'release' })).toEqual({ pending: null, click: null })
+  })
+
+  test('a lost pointer, a blur, Escape or the release of a different button end the press with no click', () => {
+    const state = pendingAfter(null, { type: 'menu', point, control: true })
+    const cancelled = pendingAfter(state.pending, { type: 'cancel' })
+    expect(cancelled).toEqual({ pending: null, click: null })
+    expect(pendingAfter(cancelled.pending, { type: 'release' })).toEqual({ pending: null, click: null })
   })
 })

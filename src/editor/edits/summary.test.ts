@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { Change, Edit, Target } from '../../requests/format.ts'
-import { summaryOf } from './summary.ts'
+import { quoteText, summaryOf } from './summary.ts'
 
 const target: Target = {
   file: 'screens/onboarding/welcome.tsx',
@@ -107,6 +107,12 @@ describe('summaryOf', () => {
 
   test('a comment gives its kind; the text shows below the summary', () => {
     expect(summaryOf(edit({ kind: 'comment', text: 'Make this a table.' }))).toBe('Comment')
+  })
+
+  test('the quote of a comment is in quotation marks; no quote is null', () => {
+    expect(quoteText(edit({ kind: 'comment', text: 'Shorter.', quote: 'Get started now' }))).toBe('“Get started now”')
+    expect(quoteText(edit({ kind: 'comment', text: 'Shorter.' }))).toBeNull()
+    expect(quoteText(edit({ kind: 'remove' }))).toBeNull()
   })
 
   test('a comment on the screen has the same summary', () => {

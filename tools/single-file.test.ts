@@ -157,8 +157,31 @@ createRoot(document.getElementById('root')).render(createElement(Prototype))
   }
 
   // The editor and the places in the code are for the dev server. The panel of
-  // a build has no button into the editor (`panel-model.test.ts`).
-  const devOnly = ['data-loc-', '/@fs/', '/@vite/', 'src/editor/', 'src/screens/a/one.tsx', 'virtual:canvas']
+  // a build has no button into the editor (`panel-model.test.ts`). The comment
+  // layer and its client are loaded only in a literal `if
+  // (import.meta.env.DEV)`: a text of each (the tag of the layer, the error of
+  // a conflict of the client, the sentence for the agent and the address of
+  // the counts of "Copy for the agent"); `data-loc-` is also the text of the
+  // locate step of the editor (`fiber.ts`), which the layer imports. The parts
+  // of the panel that only the dev server shows are gone too: the titles of
+  // Comment and Canvas, the list of the comments and its styles, the keys of
+  // the comment mode, the tooltip of a copy and the popover of a refused copy.
+  const devOnly = [
+    'data-loc-', '/@fs/', '/@vite/', 'src/editor/', 'src/screens/a/one.tsx', 'virtual:canvas',
+    'canvas-comment-layer', 'times during the write', 'Apply the canvas requests', '/__canvas/requests',
+    'Comment on this screen', 'All screens and their states', 'comment-replied', 'count.replied', 'Default state', 'KeyC',
+    'isContentEditable', 'copy-tip', 'Cannot copy to the clipboard', 'Not copied',
+  ]
+
+  // What a build must keep of the panel outside the dev server: the popover
+  // of the states (its id, its name, its attributes), which is outside each
+  // `if (import.meta.env.DEV)` block of `panel.ts`. The dev server has these
+  // texts too.
+  const buildKeeps = ['canvas-states', 'The states of the screen', 'data-popover', 'data-anchor']
+
+  // And its Escape: the body of `escapeKey`, as the minifier writes it. Not
+  // the bare `isComposing`: a library of the app can read it too.
+  const escapeBody = /\.key===[`'"]Escape[`'"]&&!\w+\.isComposing&&!\w+\.repeat/
 
   test('with `singleFile` it is one HTML file, with each screen and nothing of the dev server', async () => {
     const files = await built(true)
@@ -168,11 +191,15 @@ createRoot(document.getElementById('root')).render(createElement(Prototype))
     expect(parts.filter((part) => !text.includes(part))).toEqual([])
     expect(inlined(text, [], './').left).toEqual([])
     expect(devOnly.filter((part) => text.includes(part))).toEqual([])
+    expect(buildKeeps.filter((part) => !text.includes(part))).toEqual([])
+    expect(text).toMatch(escapeBody)
   }, 60_000)
 
   test('with no option it is a usual build, with nothing of the dev server either', async () => {
     const files = await built(false)
     expect(files.length).toBeGreaterThan(2)
     expect(devOnly.filter((part) => files.some((file) => file.text.includes(part)))).toEqual([])
+    expect(buildKeeps.filter((part) => !files.some((file) => file.text.includes(part)))).toEqual([])
+    expect(files.some((file) => escapeBody.test(file.text))).toBe(true)
   }, 60_000)
 })

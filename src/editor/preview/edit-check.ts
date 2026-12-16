@@ -24,7 +24,7 @@ import { isPlaced, locOf, type Item, type PlacedEdit } from '../edits/model.ts'
 //    that its element is gone, when each of them is read. Until then an edit
 //    with no certain place has the mark `waits`. The canvas has such a frame
 //    for each open edit (`statesOfEdits`, `withEditStates`), thus no edit waits
-//    for good; the view of one frame has only one, and the others wait there.
+//    for good.
 //
 // The result is for the worst case first: an edit is never on a different
 // element with no mark; then it is not marked stale when its element is there;

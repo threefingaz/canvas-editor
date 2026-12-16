@@ -188,8 +188,9 @@ export function createEditsStore(stateOf: (frameId: string) => State = (frameId)
   }
 }
 
-// The edits of the editor. The address of the view of one frame can
-// name a control that its screen does not have there: the edit leaves it out.
+// The edits of the editor. An edit takes the combination that the page of its
+// frame shows (`shownStateOf`): a control that the screen does not have there
+// is left out.
 export const edits = createEditsStore(shownStateOf)
 
 export function useEditScreens(): Screens {

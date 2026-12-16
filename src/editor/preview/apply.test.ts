@@ -6,14 +6,13 @@ import {
   marks,
   orderOf,
   ownTextNode,
-  previewAttribute,
   textOf,
   textOps,
   writePreview,
   type ElementLike,
   type TextLike,
 } from './apply.ts'
-import { editAttribute } from './css.ts'
+import { editAttribute, previewAttribute } from './css.ts'
 
 const target: Target = {
   file: 'screens/onboarding/welcome.tsx',

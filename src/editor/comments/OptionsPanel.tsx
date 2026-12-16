@@ -1,4 +1,3 @@
-import { useEffect, useReducer } from 'react'
 import type { Target } from '../../requests/format.ts'
 import type { FrameEntry } from '../canvas/frame-controls.ts'
 import type { FrameBox } from '../canvas/layout.ts'
@@ -6,14 +5,14 @@ import type { View } from '../canvas/viewport.ts'
 import { editBlock, optionsBlock } from '../edits/keep.ts'
 import { edits, useScreenEdits } from '../edits/store.ts'
 import { optionsEdit } from '../inspector/edit.ts'
-import { onPreviewApplied } from '../preview/use-preview.ts'
 import { useSelection } from '../selection/store.ts'
 import { selectionTarget } from '../selection/target.ts'
+import { useFrameRect } from '../selection/use-frame-rect.ts'
 import { PanelSurface } from '../ui'
 import { bubble } from './bubble-store.ts'
 import { optionsDraftKey, type BubbleTarget } from './bubble.ts'
 import { FloatingHeader } from './FloatingHeader.tsx'
-import { elementAnchor, rowAnchor, targetSite, titleAnchor, usePanelPlace } from './floating.ts'
+import { elementAnchor, rowAnchor, targetSite, usePanelPlace, useTitleAnchor } from './floating.ts'
 import { OptionsBox } from './OptionsBox.tsx'
 
 // The options panel: one floating panel in the layer of the bubble
@@ -40,18 +39,17 @@ export function OptionsPanel({ target, live, view, box, document }: OptionsPanel
   // The element of the options and its place in the code.
   const { node, site } = targetSite(live ? target : null, document, selected, items)
 
-  // A preview can move the element (an edit of the inspector while the panel
-  // is open): the anchor is read again after it.
-  const [, remeasure] = useReducer((count: number) => count + 1, 0)
-  useEffect(() => onPreviewApplied(remeasure), [])
+  // The rectangle of the element in its frame document, kept for a pan: read
+  // again for a new node, a new layout, after a preview (an edit of the
+  // inspector while the panel is open) and after a change of the frame.
+  const nodeRect = useFrameRect(screenId, node, box)
 
   // The anchor on the canvas: the top right corner of the element. Null: the
-  // button in the title row, or the title.
-  const anchor = elementAnchor(null, node, view, box)
-  const panel = usePanelPlace((layer) => {
-    const id = CSS.escape(screenId)
-    return anchor ?? rowAnchor(titleAnchor(layer, [`[data-frame-ask-options="${id}"]`, `[data-frame-title="${id}"]`]))
-  })
+  // button in the title row, or the title, kept for a pan (`useTitleAnchor`).
+  const anchor = elementAnchor(null, nodeRect, view, box)
+  const id = CSS.escape(screenId)
+  const rowRect = useTitleAnchor([`[data-frame-ask-options="${id}"]`, `[data-frame-title="${id}"]`], box, view)
+  const panel = usePanelPlace((layer, canvas) => anchor ?? rowAnchor(rowRect(layer, canvas)))
 
   const blocked = optionsBlock({
     screen: box.screen,

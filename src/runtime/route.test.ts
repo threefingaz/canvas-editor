@@ -147,11 +147,11 @@ describe('screenAt', () => {
 })
 
 describe('the address of the editor', () => {
-  test('keeps the screen, the state and the view in the two directions', () => {
+  test('keeps the screen and the state in the two directions', () => {
     const places: EditorPlace[] = [
-      { screen: 'onboarding/welcome', state: { size: 'large' }, view: 'one' },
-      { screen: 'home', state: {}, view: 'all' },
-      { screen: null, state: {}, view: 'all' },
+      { screen: 'onboarding/welcome', state: { size: 'large' } },
+      { screen: 'home', state: {} },
+      { screen: null, state: {} },
     ]
     for (const given of places) {
       const address = editorAddress(given)
@@ -160,8 +160,13 @@ describe('the address of the editor', () => {
     }
   })
 
-  test('the view of one frame needs a screen', () => {
-    expect(editorPlaceOf('?view=one')).toEqual({ screen: null, state: {}, view: 'all' })
+  test('an older address of the view of one frame names the same place on the canvas', () => {
+    expect(editorPlaceOf('?screen=onboarding%2Fwelcome&view=one&state=size%3Alarge')).toEqual({
+      screen: 'onboarding/welcome',
+      state: { size: 'large' },
+    })
+    expect(editorPlaceOf('?view=one')).toEqual({ screen: null, state: {} })
+    expect(editorAddress(editorPlaceOf('?screen=a%2Fone&view=one'))).toBe('/__canvas/?screen=a%2Fone')
   })
 })
 

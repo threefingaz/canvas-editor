@@ -213,7 +213,7 @@ describe('viewAfter', () => {
     expect(frameAfter(changes, 'a/other?state=people%3Anone')).toBe('a/other?state=people%3Anone')
   })
 
-  test('the view of one frame and the frames for now follow the new id; a deleted one goes', () => {
+  test('the frames for now follow the new id; a deleted one goes', () => {
     expect(['a/one', 'a/gone', 'a/other'].map((id) => idAfter(changes, id))).toEqual(['a/two', null, 'a/other'])
     const visits = new Map([['a/one', 1], ['a/gone', 2], ['a/other', 3]])
     expect([...keysAfter(changes, visits)]).toEqual([['a/two', 1], ['a/other', 3]])

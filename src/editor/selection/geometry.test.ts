@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'vitest'
-import { canvasCropOf, canvasRectOf, shownUnion, toEditorRect, toFramePoint, unionOf } from './geometry.ts'
+import {
+  canvasCropOf,
+  canvasRectOf,
+  pointIn,
+  projectedRect,
+  shownUnion,
+  toEditorRect,
+  toFramePoint,
+  unionOf,
+} from './geometry.ts'
 
 // The frame shows at (100, 40) in the editor.
 const frameRect = { x: 100, y: 40 }
@@ -84,6 +93,49 @@ describe('canvasCropOf', () => {
     const box = { x: -376, y: 1084, crop: { x: 376, y: 276, width: 648, height: 248 } }
     // The crop starts at the world point (0, 1360).
     expect(canvasCropOf(view, box)).toEqual({ x: 30, y: 40 + 680, width: 324, height: 124 })
+  })
+})
+
+describe('projectedRect', () => {
+  const kept = { x: 20, y: 10, width: 200, height: 48 }
+  const box = { x: 100, y: 200 }
+
+  test('a pan moves the kept rectangle by the view, with its size', () => {
+    const before = projectedRect({ x: 0, y: 0, scale: 1 }, box, kept)
+    const after = projectedRect({ x: -35, y: 12, scale: 1 }, box, kept)
+    expect(before).toEqual({ x: 120, y: 210, width: 200, height: 48 })
+    expect(after).toEqual({ x: 85, y: 222, width: 200, height: 48 })
+  })
+
+  test('a zoom scales the kept rectangle as canvasRectOf does', () => {
+    const view = { x: 30, y: 40, scale: 0.5 }
+    expect(projectedRect(view, box, kept)).toEqual(canvasRectOf(view, box, kept))
+  })
+
+  test('a crop cuts the rectangle, and hides one out of it', () => {
+    const view = { x: 0, y: 0, scale: 1 }
+    const cropped = { ...box, crop: { x: 0, y: 0, width: 120, height: 30 } }
+    expect(projectedRect(view, cropped, kept)).toEqual({ x: 120, y: 210, width: 100, height: 20 })
+    expect(projectedRect(view, cropped, { x: 300, y: 300, width: 10, height: 10 })).toBeNull()
+  })
+
+  test('no kept rectangle gives null', () => {
+    expect(projectedRect({ x: 0, y: 0, scale: 1 }, box, null)).toBeNull()
+  })
+})
+
+describe('pointIn', () => {
+  const rect = { x: 10, y: 20, width: 30, height: 40 }
+
+  test('a point inside and on the edges is in the rectangle', () => {
+    expect(pointIn(rect, { x: 20, y: 30 })).toBe(true)
+    expect(pointIn(rect, { x: 10, y: 20 })).toBe(true)
+    expect(pointIn(rect, { x: 40, y: 60 })).toBe(true)
+  })
+
+  test('a point outside is not', () => {
+    expect(pointIn(rect, { x: 9, y: 30 })).toBe(false)
+    expect(pointIn(rect, { x: 20, y: 61 })).toBe(false)
   })
 })
 

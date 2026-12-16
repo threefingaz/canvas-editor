@@ -12,15 +12,18 @@ import {
   apiPrefix,
   fileKinds,
   hashOfHeader,
+  requestsAddress,
   screensAddress,
   trashAddress,
   type FileKind,
+  type RequestCounts,
   type ScreenAction,
 } from '../src/requests/api.ts'
 import {
   fileText,
   formatRequest,
   formatVersion,
+  hasReply,
   parseIssues,
   parseRequest,
   type Edit,
@@ -164,6 +167,31 @@ export function screensRouteOf(method: string | undefined, url: string | undefin
   if (method === 'POST' && path === screensAddress) return 'action'
   if (method === 'GET' && path === trashAddress) return 'trash'
   return null
+}
+
+// True for the call of the counts of the open changes (`GET` on
+// `requestsAddress`, with no screen id).
+export function isCountsCall(method: string | undefined, url: string | undefined): boolean {
+  return method === 'GET' && url?.split(/[?#]/, 1)[0] === requestsAddress
+}
+
+// The counts of the edits of the texts of the request files (null for a screen
+// with no file), and of the ones with a reply of the agent. A file that is not
+// a valid request counts nothing: the editor does not load it either.
+export function requestCounts(texts: readonly (string | null)[]): RequestCounts {
+  const counts: RequestCounts = { changes: 0, replied: 0 }
+  for (const text of texts) {
+    if (text === null) continue
+    let edits: Edit[]
+    try {
+      edits = parseRequest(JSON.parse(text)).edits
+    } catch {
+      continue
+    }
+    counts.changes += edits.length
+    counts.replied += edits.filter(hasReply).length
+  }
+  return counts
 }
 
 function field(data: Record<string, unknown>, key: string, kind: 'string' | 'number'): string | number {

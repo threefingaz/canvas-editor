@@ -1,8 +1,7 @@
 import type { OrderChange, Target } from '../../requests/format.ts'
 import type { Token } from '../../tokens/format.ts'
 import { liveItems, locOf, type Item } from '../edits/model.ts'
-import { nodesByLoc } from '../selection/pick.ts'
-import { editAttribute, previewRules } from './css.ts'
+import { editAttribute, previewAttribute, previewRules } from './css.ts'
 
 // The preview of the edits of one screen in its frame document. The editor
 // writes only these things into a frame:
@@ -24,8 +23,6 @@ import { editAttribute, previewRules } from './css.ts'
 // is that of a frame, thus this module uses no `instanceof` with the classes of
 // the editor window, and creates nodes with the frame document.
 
-// The attribute of the style element of the preview.
-export const previewAttribute = 'data-canvas-preview'
 
 // The first DOM node of each copy of a target.
 export type NodesOf<N> = (target: Target) => readonly N[]
@@ -229,15 +226,17 @@ function setText(element: Element, text: string): boolean {
 // Writes the preview of the items of a screen into its frame document, and
 // takes out what is no longer in the list. It writes nothing when nothing
 // changed, thus a watch of the document that applies it again ends.
-// The nodes of all places come from one walk of the document, made at the
-// first target (`nodesByLoc`): a walk for each target cost about 40 ms for 50
-// elements of a large screen. A list with no target walks nothing.
-export function applyPreview(document: Document, items: readonly Item[], tokens: readonly Token[]): PreviewResult {
-  let places: Map<string, Element[]> | null = null
-  const nodesOf: NodesOf<Element> = (target) => {
-    places ??= nodesByLoc(document)
-    return places.get(locOf(target)) ?? []
-  }
+// The nodes of all places come from one walk of the document, read at the
+// first target (`places`, the walk that the readers of the document share,
+// `walkOf` of `document-walk.ts`): a walk for each target cost about 40 ms for
+// 50 elements of a large screen. A list with no target reads nothing.
+export function applyPreview(
+  document: Document,
+  items: readonly Item[],
+  tokens: readonly Token[],
+  places: () => ReadonlyMap<string, Element[]>,
+): PreviewResult {
+  const nodesOf: NodesOf<Element> = (target) => places().get(locOf(target)) ?? []
   return writePreview(document, items, tokens, nodesOf)
 }
 

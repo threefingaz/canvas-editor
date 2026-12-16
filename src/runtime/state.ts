@@ -72,3 +72,12 @@ export function valueOf<T extends string>(state: State, name: string, values: re
   const value = Object.hasOwn(state, name) ? state[name] : undefined
   return values.find((entry) => entry === value) ?? values[0]
 }
+
+// The combination in words: 'invites: wrong email, theme: dark'; '' for the
+// default one. The canvas and the list of the comments of the panel name a
+// combination with it.
+export function stateLabel(state: State): string {
+  return Object.entries(state)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join(', ')
+}

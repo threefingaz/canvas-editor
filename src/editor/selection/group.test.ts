@@ -40,7 +40,7 @@ function style(at: Target, properties: string[], value: string, id: string): Edi
 
 describe('the frames of one screen', () => {
   const empty = frameIdOf('onboarding/welcome', { list: 'empty' })
-  const narrow = frameIdOf('onboarding/welcome', {}, { width: 390 })
+  const narrow = frameIdOf('onboarding/welcome', {}, 390)
   const inFrame = (frameId: string, at: Target) => member(frameId, welcomeFile, 1280, at)
 
   test('an element in two combinations is one place with one edit', () => {

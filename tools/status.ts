@@ -2,9 +2,8 @@
 // agent read. It is the proof of the setup that needs no page: the plugin in
 // the Vite config, the library and its level, the tokens by group, the
 // guidance of the library, the input material, the context, the screens, the
-// stories, OpenSpec, the handoff, the findings of the check, the way to the
-// agent, the dev server, and the version of the tool that wrote the copy of
-// the guide.
+// stories, OpenSpec, the handoff, the findings of the check, the dev server,
+// and the version of the tool that wrote the copy of the guide.
 //
 // `readStatus` reads the project from the disk; `statusText` (pure) gives the
 // text.
@@ -15,7 +14,6 @@ import { guidePath } from '../src/editor/requests/agent-sentence.ts'
 import { counted } from '../src/words.ts'
 import { connectSentence, librarySetupSkill, tokensSentence } from '../src/library-setup.ts'
 import { isRecord, messageOf, parseTokens, tokenGroups, type TokenGroup } from '../src/tokens/format.ts'
-import { agentOf, settingText, wayText, type AgentWay } from './agent.ts'
 import { noPluginText, readAppSettings, type AppSettings } from './app-config.ts'
 import { checkProject, type FindingKind } from './check.ts'
 import { devRecordName, readDevServer } from './dev-record.ts'
@@ -23,7 +21,7 @@ import { contentOf, contextPresence, diskOf, filesBelow, handoffDocuments, type 
 import { guideVersion, hasCopy, inputOf, openspecStubs, syncPlan, toolVersionOf } from './init.ts'
 import { levelOf, type Level } from './library-info.ts'
 import { installStep, setupOf } from './openspec.ts'
-import { defaultSettings, type AgentSetting, type Settings } from './options.ts'
+import { defaultSettings, type Settings } from './options.ts'
 import { contextFile, guideHome, guideName, handoffDocument, handoffFolder, openspecFolder, sourcesFolder, storiesFolder, tokensFile, workFolder } from './project.ts'
 import { readScreenList } from './screen-files.ts'
 
@@ -81,8 +79,6 @@ export type Status = {
   openspec: OpenspecState
   handoff: HandoffState
   check: { findings: number; kinds: Partial<Record<FindingKind, number>> }
-  // The option `agent` and its way in the environment of this command.
-  agent: { setting: AgentSetting; way: AgentWay }
   // The dev server of the app that runs (`dev-record.ts`), or null.
   dev: { url: string } | null
   tool: string
@@ -269,7 +265,6 @@ export async function readStatus(project: string, tool: string): Promise<Status>
     openspec: openspecState(strict, tool, project),
     handoff: handoffState(strict, project),
     check: { findings: result.findings.length, kinds: count(result.findings.map((finding) => finding.kind)) },
-    agent: { setting: settings.agent, way: agentOf(settings.agent, process.env) },
     dev: dev === null ? null : { url: dev.url },
     tool: toolVersionOf(disk.read(posix.join(tool, 'package.json'))),
     guide,
@@ -362,10 +357,6 @@ export function statusText(status: Status): string {
     .map(([kind, n]) => `${kind} ${n}`)
     .join(', ')
   lines.push(`Check: ${status.check.findings === 0 ? 'no finding' : `${counted(status.check.findings, 'finding')} (${kinds}); canvas check lists them`}`)
-  // `'auto'` is decided in the terminal of the dev server, which can be a
-  // different one.
-  const auto = status.agent.setting === 'auto' ? ', in this terminal; the dev server decides it in its own' : ''
-  lines.push(`Agent: ${wayText(status.agent.way)} (agent ${settingText(status.agent.setting)}${auto})`)
   lines.push(`Dev server: ${status.dev === null ? `no record of a running one (${posix.join(workFolder, devRecordName)})` : `${status.dev.url} (running)`}`)
   if (status.guide === null) lines.push('Guide: no copy: run canvas init')
   else {

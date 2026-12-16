@@ -1,7 +1,6 @@
-// The parts of an answer of the dev server that the file API
-// (`requests-plugin.ts`) and the agent (`agent-plugin.ts`) share: the type of
-// a handler, a plain text answer, and the middleware that turns an error of a
-// handler into 500.
+// The parts of an answer of the dev server for the file API
+// (`requests-plugin.ts`): the type of a handler, a plain text answer, and the
+// middleware that turns an error of a handler into 500.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { messageOf } from '../src/tokens/format.ts'

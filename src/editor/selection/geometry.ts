@@ -7,6 +7,7 @@
 // editor can be those of the window (a pointer event) or of the canvas (the
 // selection layer); the two functions do not depend on which.
 
+import { inCrop } from '../canvas/part.ts'
 import { meets, toScreen, type Point, type Rect, type Size, type Strips, type View } from '../canvas/viewport.ts'
 
 // `frameRect` is the place of a frame in the editor: only its top left corner
@@ -37,6 +38,18 @@ export function canvasRectOf(view: View, box: Point, nodeRect: Rect): Rect {
 // (`inCrop` in `canvas/part.ts`).
 export function canvasCropOf(view: View, box: Point & { crop?: Rect }): Rect | null {
   return box.crop ? canvasRectOf(view, box, box.crop) : null
+}
+
+// A kept rectangle of a frame document (`frameRectOf`) in canvas
+// coordinates at a view, cut to the crop of the frame (`inCrop`): null for
+// no rectangle, and for one that the crop does not show.
+export function projectedRect(view: View, box: Point & { crop?: Rect }, rect: Rect | null): Rect | null {
+  return rect && inCrop(canvasRectOf(view, box, rect), canvasCropOf(view, box))
+}
+
+// True when `point` is in `rect`, its edges too.
+export function pointIn(rect: Rect, point: Point): boolean {
+  return point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height
 }
 
 // The rectangle around the rectangles that are known; null with none.

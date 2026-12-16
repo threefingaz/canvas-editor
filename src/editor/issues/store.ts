@@ -81,9 +81,7 @@ export function mergedIssues(frames: readonly { id: string; issues: readonly Iss
 
 export type ScreenIssuesStore = Pick<IssuesStore, 'screens' | 'subscribe' | 'drop'>
 
-// The issues store by screen, for the issues files and the Project tab. The
-// frame of the view of one frame does not count: it shows one combination, and the
-// canvas reads each of them, thus the file keeps what the canvas wrote.
+// The issues store by screen, for the issues files and the Project tab.
 export function createScreenIssues(store: ScreenIssuesStore): ScreenIssuesStore {
   let from: IssueScreens | null = null
   let merged: IssueScreens = {}
@@ -92,7 +90,7 @@ export function createScreenIssues(store: ScreenIssuesStore): ScreenIssuesStore 
     const frames = store.screens()
     if (frames === from) return merged
     from = frames
-    const shown = Object.entries(frames).flatMap(([id, issues]) => (framePartsOf(id).one ? [] : [{ id, issues }]))
+    const shown = Object.entries(frames).map(([id, issues]) => ({ id, issues }))
     const byScreen = groupBy(shown, ({ id }) => screenIdOf(id))
     const entries: [string, Issue[]][] = []
     let changed = byScreen.size !== Object.keys(merged).length

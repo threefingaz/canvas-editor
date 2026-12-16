@@ -86,7 +86,7 @@ export function useButtonLoadingState<TElement extends HTMLElement>({
   compactHeight = false,
   disabled,
   iconOnly = false,
-  loading = false,
+  loading: loadingProp,
   loadingHeight,
   loadingIndicatorClassName,
   loadingWidth,
@@ -104,6 +104,7 @@ export function useButtonLoadingState<TElement extends HTMLElement>({
   buttonStyle: ButtonStyle | undefined;
   dataLoading: "true" | undefined;
 } {
+  const loading = loadingProp ?? false;
   const buttonElementRef = React.useRef<TElement | null>(null);
   const stableInlineSizeRef = React.useRef<number | null>(null);
   const loadingInsetX = iconOnly
@@ -123,7 +124,8 @@ export function useButtonLoadingState<TElement extends HTMLElement>({
   );
 
   React.useLayoutEffect(() => {
-    if (loading) {
+    // A button with no loading state never needs its width: skip the forced layout.
+    if (loadingProp === undefined || loading) {
       return;
     }
 
@@ -136,7 +138,7 @@ export function useButtonLoadingState<TElement extends HTMLElement>({
     if (measuredInlineSize > 0) {
       stableInlineSizeRef.current = measuredInlineSize;
     }
-  }, [children, className, loading, measurementKey, style]);
+  }, [children, className, loading, loadingProp, measurementKey, style]);
 
   return {
     buttonAriaBusy: loading || undefined,

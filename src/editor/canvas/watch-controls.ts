@@ -1,10 +1,7 @@
 import { controlsKey, declaredState, type Control, type ControlStore } from '../../runtime/controls.ts'
-import { readyAttribute, renderErrorAttribute } from '../../runtime/marks.ts'
-import { screenAt } from '../../runtime/route.ts'
+import { renderErrorAttribute } from '../../runtime/marks.ts'
 import { stateOf, type State } from '../../runtime/state.ts'
-import { watchAddress } from '../../runtime/watch-address.ts'
 import { frameWindowOf, type FrameWindow } from '../frame-window.ts'
-import { screenRendered } from '../selection/pick.ts'
 import type { FramePage } from './frame-controls.ts'
 import { placeIn, shownIn } from './frame-place.ts'
 
@@ -101,53 +98,4 @@ export function watchPage(document: Document, screenId: string, report: (page: F
     report({ state: declaredState(state, controls), controls: sure ? controls : null })
     return sure
   })
-}
-
-// A screen of the list and a combination of it.
-export type AppPlace = { screen: string; state: State }
-
-// Where the app in a frame is, at each screen of the list; null at a page that
-// is no screen of it.
-export function appPlace(frameWindow: FrameWindow, screens: readonly { id: string; path?: string }[], base: string): AppPlace | null {
-  const screen = screenAt(screens, frameWindow.location, base)
-  return screen && { screen: screen.id, state: pageState(frameWindow) }
-}
-
-// Reads the place of the app in a frame (`read`, `appPlace`) now and after each
-// change of it: the view of one frame follows the app with Preview on. Nothing
-// while the next screen loads, thus its combination is there with its first
-// place: the nodes of the screen read the place again. Nothing at a page that is
-// no screen of the list either: the last place holds. The result stops the watch.
-export function watchPlace(document: Document, read: (frameWindow: FrameWindow) => AppPlace | null, report: (place: AppPlace) => void): () => void {
-  const frameWindow = frameWindowOf(document)
-  if (!frameWindow) return () => {}
-  let pending = false
-  let live = true
-  let last: string | undefined
-  const schedule = () => {
-    if (pending) return
-    pending = true
-    queueMicrotask(() => {
-      pending = false
-      if (!live || frameWindowOf(document) === null) return
-      const place = read(frameWindow)
-      const named = document.documentElement.getAttribute(readyAttribute)
-      if (place === null || !screenRendered(document) || (named !== null && named !== place.screen)) return
-      const text = JSON.stringify(place)
-      if (text === last) return
-      last = text
-      report(place)
-    })
-  }
-  const unsubscribe = storeOf(frameWindow)?.subscribe(schedule)
-  const observer = new frameWindow.MutationObserver(schedule)
-  observer.observe(document.documentElement, { childList: true, subtree: true })
-  const stopAddress = watchAddress(frameWindow, schedule)
-  schedule()
-  return () => {
-    live = false
-    unsubscribe?.()
-    observer.disconnect()
-    stopAddress()
-  }
 }

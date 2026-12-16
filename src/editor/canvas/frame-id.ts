@@ -10,17 +10,13 @@
 
 import { searchOf, stateOf, type State } from '../../runtime/state.ts'
 
-// `one`: the frame of the view of one frame (`view-mode.ts`); its width is the
-// one of the screen, thus it is not in the id.
-export type FrameParts = { screenId: string; state: State; width: number | null; one: boolean }
+export type FrameParts = { screenId: string; state: State; width: number | null }
 
 const widthParameter = 'w'
-const viewParameter = 'view'
 
-export function frameIdOf(screenId: string, state: State, { width = null, one = false }: { width?: number | null; one?: boolean } = {}): string {
+export function frameIdOf(screenId: string, state: State, width: number | null = null): string {
   const parameters = new URLSearchParams()
   if (width !== null) parameters.set(widthParameter, String(width))
-  if (one) parameters.set(viewParameter, 'one')
   return `${screenId}${searchOf(state, parameters.toString())}`
 }
 
@@ -34,13 +30,5 @@ export function framePartsOf(frameId: string): FrameParts {
   const search = frameId.slice(screenId.length)
   const parameters = new URLSearchParams(search)
   const width = Number(parameters.get(widthParameter))
-  return { screenId, state: stateOf(search), width: width > 0 ? width : null, one: parameters.get(viewParameter) === 'one' }
-}
-
-// The combination in words: 'invites: wrong email, theme: dark'; '' for the
-// default one.
-export function stateLabel(state: State): string {
-  return Object.entries(state)
-    .map(([name, value]) => `${name}: ${value}`)
-    .join(', ')
+  return { screenId, state: stateOf(search), width: width > 0 ? width : null }
 }

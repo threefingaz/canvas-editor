@@ -1,12 +1,12 @@
-import { stateLabel } from './frame-id.ts'
+import { stateLabel } from '../../runtime/state.ts'
 import type { FrameEntry } from './frame-controls.ts'
 
 // The text of the title row: the title of the screen for a frame of the default
 // combination, else the combination (the main frame with the title is at its
 // left).
-export function frameTitle({ kind, state, title }: Pick<FrameEntry, 'kind' | 'state' | 'title'>): string {
+export function frameTitle({ state, title }: Pick<FrameEntry, 'state' | 'title'>): string {
   const label = stateLabel(state)
-  return label === '' ? title : kind === 'one' ? `${title} · ${label}` : label
+  return label === '' ? title : label
 }
 
 // The parts of the title row of a frame that fit its width on the screen. The

@@ -450,6 +450,11 @@ describe('replaceComment', () => {
     expect(replaceComment([{ edit: { ...comment('c1', 'A'), controls } }], 'c1', 'B')).toEqual([{ edit: { ...comment('c1', 'B'), controls } }])
   })
 
+  test('a comment with a quote keeps its quote', () => {
+    const quoted: Item = { edit: { ...comment('c1', 'A'), change: { kind: 'comment', text: 'A', quote: 'Get started' } } }
+    expect(replaceComment([quoted], 'c1', 'B')[0].edit.change).toEqual({ kind: 'comment', text: 'B', quote: 'Get started' })
+  })
+
   test('an empty text discards the comment', () => {
     expect(ids(replaceComment(list, 'c1', '   '))).toEqual(['e1', 'c2'])
   })

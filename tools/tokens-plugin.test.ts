@@ -62,7 +62,7 @@ describe('a run of the token script', () => {
     serve()
     expect(start).toHaveBeenCalledTimes(1)
     const [file, args, options] = start.mock.calls[0]
-    expect([file, args.slice(1), options]).toEqual([process.execPath, ['tokens', '--project', root], { cwd: root }])
+    expect([file, args.slice(1), options]).toEqual([process.execPath, ['tokens', '--project', root, '--', './src/library/tokens.ts'], { cwd: root }])
     expect(args[0]).toMatch(/\/bin\/canvas\.js$/)
     processes[0].stdout.emit('data', Buffer.from('first\n.canvas/tokens.json: 3 tokens\n'))
     processes[0].emit('close', 0, null)

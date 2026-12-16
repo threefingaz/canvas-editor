@@ -18,6 +18,20 @@ export function watchedFolders(settings: Settings, root: string): string[] {
   return [posix.join(root, entry), ...libraryFolders(settings, root)]
 }
 
+// The token entry of a run of the script (`build-tokens.ts`), relative to the
+// root of the app, null with none. The dev server gives the one of its option
+// as the argument (`tokens-plugin.ts`): the script then does not load the Vite
+// config of the app a second time, which takes most of a run. With no
+// argument (the command by hand), `readSettings` reads it from the config.
+export async function tokenEntry(args: readonly string[], readSettings: () => Promise<Pick<Settings, 'tokens'>>): Promise<string | null> {
+  if (args.length > 1) throw new Error(`the command tokens takes one token entry at most, not ${args.length}: ${args.join(' ')}`)
+  if (args.length === 1) {
+    if (args[0] === '') throw new Error('the token entry of the command tokens is empty')
+    return args[0]
+  }
+  return (await readSettings()).tokens
+}
+
 // The tokens from the module of a token entry, which a dynamic import gives
 // with no type. The function `tokens` may also give a promise of the list. An
 // error names the entry when the module has no function `tokens`.

@@ -11,7 +11,12 @@ import { failure } from '../answer-text.ts'
 
 // The calls of the editor to the local file API of the dev server
 // (`tools/requests-plugin.ts`). A call never throws: an error of the network,
-// of the server or of the content gives a result with the error text.
+// of the server or of the content gives a result with the error text. The
+// comment layer of the page of the prototype uses the same client
+// (`src/runtime/comment/requests-client.ts`).
+
+// `fetch` of the window; an argument, thus a test or the page gives its own.
+export type Fetch = (address: string, init?: RequestInit) => Promise<Response>
 
 export type Loaded = { status: 'loaded'; file: RequestFile; hash: string } | { status: 'error'; error: string }
 
@@ -31,7 +36,7 @@ export type RequestsClient = {
   saveIssues: (file: IssuesFile) => Promise<IssuesSaved>
 }
 
-const addressOf = (kind: 'requests' | 'issues', id: string) => `${apiPrefix}${kind}/${encodeURIComponent(id)}`
+export const addressOf = (kind: 'requests' | 'issues', id: string) => `${apiPrefix}${kind}/${encodeURIComponent(id)}`
 
 // The request file and its hash in an answer with content.
 async function content(response: Response): Promise<{ file: RequestFile; hash: string }> {
@@ -40,42 +45,46 @@ async function content(response: Response): Promise<{ file: RequestFile; hash: s
   return { file: parseRequest(JSON.parse(await response.text())), hash }
 }
 
-function put(address: string, body: string, headers: Record<string, string> = {}): Promise<Response> {
-  return fetch(address, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body,
-    cache: 'no-store',
-  })
+// The client over `fetch`.
+export function createRequestsClient(fetch: Fetch): RequestsClient {
+  const put = (address: string, body: string, headers: Record<string, string> = {}): Promise<Response> =>
+    fetch(address, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body,
+      cache: 'no-store',
+    })
+  return {
+    loadRequest: async (id) => {
+      try {
+        const response = await fetch(addressOf('requests', id), { cache: 'no-store' })
+        if (!response.ok) return { status: 'error', error: await failure(response) }
+        return { status: 'loaded', ...(await content(response)) }
+      } catch (error) {
+        return { status: 'error', error: messageOf(error) }
+      }
+    },
+    saveRequest: async (file, base) => {
+      try {
+        const response = await put(addressOf('requests', file.screen), formatRequest(file), { 'If-Match': quotedHash(base) })
+        if (response.status === 409) return { status: 'conflict', ...(await content(response)) }
+        if (!response.ok) return { status: 'error', error: await failure(response) }
+        return { status: 'saved', ...(await content(response)) }
+      } catch (error) {
+        return { status: 'error', error: messageOf(error) }
+      }
+    },
+    saveIssues: async (file) => {
+      try {
+        const response = await put(addressOf('issues', file.screen), formatIssues(file))
+        if (!response.ok) return { status: 'error', error: await failure(response) }
+        return { status: 'saved' }
+      } catch (error) {
+        return { status: 'error', error: messageOf(error) }
+      }
+    },
+  }
 }
 
-export const requestsClient: RequestsClient = {
-  loadRequest: async (id) => {
-    try {
-      const response = await fetch(addressOf('requests', id), { cache: 'no-store' })
-      if (!response.ok) return { status: 'error', error: await failure(response) }
-      return { status: 'loaded', ...(await content(response)) }
-    } catch (error) {
-      return { status: 'error', error: messageOf(error) }
-    }
-  },
-  saveRequest: async (file, base) => {
-    try {
-      const response = await put(addressOf('requests', file.screen), formatRequest(file), { 'If-Match': quotedHash(base) })
-      if (response.status === 409) return { status: 'conflict', ...(await content(response)) }
-      if (!response.ok) return { status: 'error', error: await failure(response) }
-      return { status: 'saved', ...(await content(response)) }
-    } catch (error) {
-      return { status: 'error', error: messageOf(error) }
-    }
-  },
-  saveIssues: async (file) => {
-    try {
-      const response = await put(addressOf('issues', file.screen), formatIssues(file))
-      if (!response.ok) return { status: 'error', error: await failure(response) }
-      return { status: 'saved' }
-    } catch (error) {
-      return { status: 'error', error: messageOf(error) }
-    }
-  },
-}
+// The client of the editor, over the `fetch` of its window at each call.
+export const requestsClient: RequestsClient = createRequestsClient((address, init) => fetch(address, init))

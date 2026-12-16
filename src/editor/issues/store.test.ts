@@ -152,14 +152,8 @@ describe('createScreenIssues', () => {
     expect(screens.screens()['a/one']).toBe(before['a/one'])
     const now = screens.screens()
     // The frame adds nothing to the list of its screen.
-    frames.set(frameIdOf('a/one', {}, { width: 390 }), [gap])
+    frames.set(frameIdOf('a/one', {}, 390), [gap])
     expect(screens.screens()).toBe(now)
-  })
-
-  test('the frame of the view of one frame gives no list: the canvas reads each combination', () => {
-    const { frames, screens } = setup()
-    frames.set(frameIdOf('a/one', {}, { one: true }), [gap])
-    expect(screens.screens()).toEqual({})
   })
 
   test('drop takes each frame of the screen out', () => {

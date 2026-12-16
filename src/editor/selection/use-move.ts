@@ -102,7 +102,7 @@ export function useMove(selected: Selected, items: readonly Item[], width: numbe
   // the read here forces the layout (`getBoundingClientRect`), thus it needs
   // no wait.
   useEffect(() => {
-    const stop = onPreviewApplied(remeasure)
+    const stop = onPreviewApplied(screenId, remeasure)
     const parent = node.parentElement
     const view = frameWindowOf(node.ownerDocument)
     const observer = parent && view && inLiveFrame(node) ? new view.ResizeObserver(remeasure) : null
@@ -112,7 +112,7 @@ export function useMove(selected: Selected, items: readonly Item[], width: numbe
       stop()
       observer?.disconnect()
     }
-  }, [node])
+  }, [node, screenId])
 
   return useMemo(() => {
     if (!read || width === null) return null

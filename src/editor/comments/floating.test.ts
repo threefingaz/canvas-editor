@@ -5,7 +5,7 @@ import { loc, record } from '../locate/fiber-fixtures.ts'
 import type { Fiber } from '../locate/fiber.ts'
 import type { FrameDocument } from '../selection/pick.ts'
 import { bubbleAfter, liveTarget, newBoxOf, type OpenBubble } from './bubble.ts'
-import { nodeOf, panelPlace, targetSite } from './floating.ts'
+import { anchorAt, elementAnchor, nodeOf, panelPlace, targetSite } from './floating.ts'
 
 const chipLoc = 'screens/a.tsx:12:9'
 const screenId = 'onboarding/welcome'
@@ -200,5 +200,76 @@ describe('panelPlace', () => {
       x: 8,
       y: 8,
     })
+  })
+})
+
+describe('anchorAt', () => {
+  const button = { x: 140, y: 60, width: 24, height: 24 }
+  const key = ['[data-frame-title="a"]', 1, 1200, 800]
+
+  test('a pan moves a kept anchor with the corner of its frame, with no read', () => {
+    let reads = 0
+    const read = () => {
+      reads += 1
+      return button
+    }
+    const first = anchorAt(null, key, { x: 100, y: 80 }, read)
+    expect(first.rect).toEqual(button)
+    const panned = anchorAt(first.kept, [...key], { x: 70, y: 130 }, read)
+    expect(panned.rect).toEqual({ x: 110, y: 110, width: 24, height: 24 })
+    expect(reads).toBe(1)
+  })
+
+  test('a new key reads the anchor again', () => {
+    let reads = 0
+    const read = () => {
+      reads += 1
+      return button
+    }
+    const first = anchorAt(null, key, { x: 0, y: 0 }, read)
+    anchorAt(first.kept, ['[data-frame-title="a"]', 0.5, 1200, 800], { x: 0, y: 0 }, read)
+    expect(reads).toBe(2)
+  })
+
+  test('an anchor that is not found is not kept', () => {
+    let reads = 0
+    const missing = anchorAt(null, key, { x: 0, y: 0 }, () => {
+      reads += 1
+      return null
+    })
+    expect(missing).toEqual({ kept: null, rect: null })
+    anchorAt(missing.kept, key, { x: 0, y: 0 }, () => {
+      reads += 1
+      return button
+    })
+    expect(reads).toBe(2)
+  })
+})
+
+describe('elementAnchor from a kept rectangle', () => {
+  const box = { screen: { id: screenId }, x: 100, y: 200, width: 400, height: 600 } as never
+  const kept = { x: 20, y: 10, width: 200, height: 48 }
+
+  test('the kept rectangle of the frame document is projected at the view', () => {
+    const anchor = elementAnchor(null, kept, { x: -10, y: 5, scale: 1 }, box)
+    expect(anchor?.element).toEqual({ x: 110, y: 215, width: 200, height: 48 })
+    const panned = elementAnchor(null, kept, { x: 40, y: 5, scale: 1 }, box)
+    expect(panned?.element).toEqual({ x: 160, y: 215, width: 200, height: 48 })
+  })
+
+  test('the rectangle of the pins wins over the kept one', () => {
+    const pinRect = { x: 1, y: 2, width: 3, height: 4 }
+    expect(elementAnchor(pinRect, kept, { x: 0, y: 0, scale: 1 }, box)?.element).toEqual(pinRect)
+  })
+
+  test('a kept rectangle with no size, or none, gives no anchor', () => {
+    const view = { x: 0, y: 0, scale: 1 }
+    expect(elementAnchor(null, { x: 0, y: 0, width: 0, height: 0 }, view, box)).toBeNull()
+    expect(elementAnchor(null, null, view, box)).toBeNull()
+  })
+
+  test('an element out of the crop of its frame has no anchor', () => {
+    const cropped = { ...(box as object), crop: { x: 300, y: 300, width: 50, height: 50 } } as never
+    expect(elementAnchor(null, kept, { x: 0, y: 0, scale: 1 }, cropped)).toBeNull()
   })
 })

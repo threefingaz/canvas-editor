@@ -349,7 +349,7 @@ function Button({
   children,
   className,
   disabled,
-  loading = false,
+  loading,
   loadingHeight,
   loadingIndicatorClassName,
   loadingWidth,

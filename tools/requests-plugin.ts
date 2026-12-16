@@ -13,15 +13,18 @@
 //   the row, a new title, a rename, a delete into the trash, or a restore. The
 //   answer has the plan that ran, or the refusals with 409.
 // - `GET /__canvas/trash`: the deleted screens in the trash.
+// - `GET /__canvas/requests`: the counts of the open changes of all screens,
+//   for the panel of the page of the prototype.
 //
 // Each answer with content has the hash of the content in the header `ETag`.
 // A file is written to a temporary file in the work folder and then renamed,
 // thus an agent never reads half a file.
 //
 // An agent changes the request files too. The plugin sends the event
-// `canvas:request-changed` with the screen id to the editor when a request
-// file changes, is added or is removed. A change in the work folder never
-// reloads the editor or a frame.
+// `canvas:request-changed` with the screen id to the editor, and through
+// `onRequestChanged` to the page of the app, when a request file changes, is
+// added or is removed. A change in the work folder never reloads the editor,
+// a frame or the page.
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -33,6 +36,7 @@ import {
   requestChangedEvent,
   type ActionAnswer,
   type FileKind,
+  type RequestCounts,
   type TrashAnswer,
 } from '../src/requests/api.ts'
 import { messageOf } from '../src/tokens/format.ts'
@@ -41,6 +45,8 @@ import {
   baseMatches,
   emptyRequest,
   hashOf,
+  isCountsCall,
+  requestCounts,
   requestIdOf,
   parseScreenAction,
   routeOf,
@@ -79,7 +85,7 @@ function sendContent(res: ServerResponse, status: number, text: string) {
   res.end(text)
 }
 
-function sendJson(res: ServerResponse, status: number, value: ActionAnswer | TrashAnswer) {
+function sendJson(res: ServerResponse, status: number, value: ActionAnswer | TrashAnswer | RequestCounts) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(`${JSON.stringify(value)}\n`)
 }
@@ -186,18 +192,23 @@ export type HandlerDeps = {
 
 export type { Handler }
 
+// A call of a different origin gets 403: true when the call is refused.
+function refusedOrigin(req: IncomingMessage, res: ServerResponse): boolean {
+  if (sameOrigin({ origin: req.headers.origin, host: req.headers.host })) return false
+  sendText(res, 403, otherOriginText)
+  return true
+}
+
 // The middleware of the file API. The checks of a call come in this sequence:
 // the address (404), the origin (403), the screen (404), and for a `PUT` the
 // content type (415), the size (413), the content (400), and for a request
 // the header `If-Match` (428) and the base (409). A screen action has the
 // address (404), the origin (403), the content type (415), the size (413), the
-// action (400), the screen (404), and the refusals of its plan (409).
+// action (400), the screen (404), and the refusals of its plan (409). The
+// counts have the origin (403) only.
 export function createRequestsHandler({ root, settings, screenIds, now = () => new Date() }: HandlerDeps): Handler {
   const screens = async (req: IncomingMessage, res: ServerResponse, kind: 'action' | 'trash') => {
-    if (!sameOrigin({ origin: req.headers.origin, host: req.headers.host })) {
-      sendText(res, 403, otherOriginText)
-      return
-    }
+    if (refusedOrigin(req, res)) return
     const reader = diskReader(root)
     if (kind === 'trash') {
       sendJson(res, 200, { items: trashItems(reader) })
@@ -262,7 +273,19 @@ export function createRequestsHandler({ root, settings, screenIds, now = () => n
     })
   }
 
+  // The counts of the open changes of all screens.
+  const counts = (req: IncomingMessage, res: ServerResponse) => {
+    if (refusedOrigin(req, res)) return
+    const ids = screenIds()
+    const paths = ids.map((id) => workPath('requests', id, ids, root))
+    sendJson(res, 200, requestCounts(paths.map((path) => (path === null ? null : readText(path)))))
+  }
+
   return async function handle(req, res, next) {
+    if (isCountsCall(req.method, req.url)) {
+      counts(req, res)
+      return
+    }
     const screensRoute = screensRouteOf(req.method, req.url)
     if (screensRoute !== null) {
       await screens(req, res, screensRoute)
@@ -274,18 +297,18 @@ export function createRequestsHandler({ root, settings, screenIds, now = () => n
       next()
       return
     }
-    if (!sameOrigin({ origin: req.headers.origin, host: req.headers.host })) {
-      sendText(res, 403, otherOriginText)
-      return
-    }
-    const path = workPath(route.kind, route.id, screenIds(), root)
-    if (path === null) {
-      sendText(res, 404, `no screen "${route.id}"`)
-      return
+    if (refusedOrigin(req, res)) return
+    // The path of the screen; for an id that is not in the list it answers
+    // 404 and gives null, and the caller sends nothing more.
+    const pathOrNotFound = () => {
+      const found = workPath(route.kind, route.id, screenIds(), root)
+      if (found === null) sendText(res, 404, `no screen "${route.id}"`)
+      return found
     }
 
     if (route.action === 'read') {
-      sendContent(res, 200, readText(path) ?? emptyRequest(route.id, settings))
+      const path = pathOrNotFound()
+      if (path !== null) sendContent(res, 200, readText(path) ?? emptyRequest(route.id, settings))
       return
     }
 
@@ -295,13 +318,11 @@ export function createRequestsHandler({ root, settings, screenIds, now = () => n
     }
     const body = await readBody(req, res)
     if (body === null) return
-    // A screen action (a delete, a rename) can take the screen while the body
-    // comes in: a write for it then would leave a file of an old id, which
-    // stops a later restore.
-    if (workPath(route.kind, route.id, screenIds(), root) === null) {
-      sendText(res, 404, `no screen "${route.id}"`)
-      return
-    }
+    // The list is read once, after the body: a screen action (a delete, a
+    // rename) can take the screen while the body comes in, and a write for it
+    // then would leave a file of an old id, which stops a later restore.
+    const path = pathOrNotFound()
+    if (path === null) return
     const accepted = acceptBody(route.kind, body, route.id, settings, root)
     if ('error' in accepted) {
       sendText(res, 400, accepted.error)
@@ -337,9 +358,12 @@ export function createRequestsHandler({ root, settings, screenIds, now = () => n
 }
 
 // The root of the app (with `/` between the parts) and its settings.
-export type RequestsOptions = { root: string; settings: Settings }
+// `onRequestChanged` gets the screen id of each request file that changed,
+// after the editor got it: the editor server gives the page of the app the
+// event through it.
+export type RequestsOptions = { root: string; settings: Settings; onRequestChanged?: (id: string) => void }
 
-export function requestsPlugin({ root, settings }: RequestsOptions): Plugin {
+export function requestsPlugin({ root, settings, onRequestChanged }: RequestsOptions): Plugin {
   const handle = createRequestsHandler({ root, settings, screenIds: () => screenIds(root, settings) })
 
   return {
@@ -352,7 +376,9 @@ export function requestsPlugin({ root, settings }: RequestsOptions): Plugin {
       server.watcher.on('all', (event, file) => {
         if (!fileEvent(event)) return
         const id = requestIdOf(normalizePath(file), requestsFolder)
-        if (id !== null) server.environments.client.hot.send(requestChangedEvent, { id })
+        if (id === null) return
+        server.environments.client.hot.send(requestChangedEvent, { id })
+        onRequestChanged?.(id)
       })
     },
     hotUpdate: {

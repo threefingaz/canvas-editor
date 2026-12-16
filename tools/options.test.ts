@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { appPath, defaultSettings, optionsErrorText, optionsOf } from './options.ts'
+import { appPath, defaultSettings, optionNotes, optionsErrorText, optionsOf } from './options.ts'
 
 const settings = (options: unknown) => {
   const result = optionsOf(options)
@@ -26,7 +26,6 @@ describe('optionsOf', () => {
         scaleKeys: ['gap'],
         screens: './src/pages/',
         widths: [1280, 390],
-        agent: 'clipboard',
         singleFile: true,
       }),
     ).toEqual({
@@ -35,14 +34,20 @@ describe('optionsOf', () => {
       scaleKeys: ['gap'],
       screens: { kind: 'folder', folder: 'src/pages' },
       widths: [1280, 390],
-      agent: 'clipboard',
       singleFile: true,
     })
   })
 
-  test('takes one name of a library and a command of the user', () => {
+  test('takes one name of a library', () => {
     expect(settings({ library: '@lib/core' }).library).toEqual(['@lib/core'])
-    expect(settings({ agent: { command: 'my-agent', args: ['--now'] } }).agent).toEqual({ command: 'my-agent', args: ['--now'] })
+  })
+
+  test('reads the option `agent`, which is gone, and does nothing with it', () => {
+    for (const agent of ['auto', 'clipboard', 'vscode', { command: 'my-agent', args: ['--now'] }, 'other']) {
+      expect(settings({ agent })).toEqual(defaultSettings)
+    }
+    expect(settings({ agent: 'clipboard', widths: [390] }).widths).toEqual([390])
+    expect(defaultSettings).not.toHaveProperty('agent')
   })
 
   test('gives each screen of a list the first width', () => {
@@ -62,7 +67,6 @@ describe('optionsOf', () => {
     expect(problems({ scaleKeys: 'gap' })).toHaveLength(1)
     expect(problems({ widths: [] })).toHaveLength(1)
     expect(problems({ widths: [390.5] })).toHaveLength(1)
-    expect(problems({ agent: 'other' })).toHaveLength(1)
     expect(problems({ singleFile: 'yes' })).toHaveLength(1)
     expect(problems({ screens: '/etc' })).toHaveLength(1)
     expect(problems({ screens: 4, singleFile: 1 })).toHaveLength(2)
@@ -71,6 +75,9 @@ describe('optionsOf', () => {
 
   test('names an option that does not exist', () => {
     expect(problems({ pack: 'x' })[0]).toContain('there is no option `pack`')
+    expect(problems({ pack: 'x' })[0]).not.toContain('agent')
+    // A name of the prototype of an object is no option either.
+    for (const name of ['constructor', 'toString', 'hasOwnProperty']) expect(problems({ [name]: 1 })[0]).toContain(`there is no option \`${name}\``)
   })
 
   test('refuses an entry of the list that cannot be a screen', () => {
@@ -97,4 +104,20 @@ describe('appPath', () => {
 
 test('the text of the problems names the place', () => {
   expect(optionsErrorText(['a', 'b'])).toBe('canvas options in the Vite config: a; b')
+})
+
+describe('optionNotes', () => {
+  test('one line for the option `agent`, which is gone', () => {
+    const notes = optionNotes({ agent: 'auto', widths: [390] })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatch(/^canvas: the option `agent` does nothing since version 0\.5\.0/)
+    expect(notes[0]).toContain('Take the option out of the Vite config.')
+  })
+
+  test('no line with no such option, with no options, and for options that are not an object', () => {
+    expect(optionNotes({ widths: [390] })).toEqual([])
+    expect(optionNotes({ agent: undefined })).toEqual([])
+    expect(optionNotes(undefined)).toEqual([])
+    expect(optionNotes('agent')).toEqual([])
+  })
 })

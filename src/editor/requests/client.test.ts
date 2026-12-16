@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { formatRequest, type IssuesFile, type RequestFile } from '../../requests/format.ts'
-import { requestsClient } from './client.ts'
+import { createRequestsClient, requestsClient } from './client.ts'
 
 const request: RequestFile = {
   version: 1,
@@ -82,5 +82,19 @@ describe('requestsClient', () => {
     expect(await requestsClient.saveIssues(issues)).toEqual({ status: 'saved' })
     expect(calls[0]).toMatchObject({ address: '/__canvas/issues/onboarding%2Fwelcome', method: 'PUT' })
     expect(calls[0].headers).toEqual({ 'Content-Type': 'application/json' })
+  })
+})
+
+describe('createRequestsClient', () => {
+  test('calls the fetch that it gets, not the one of the window', async () => {
+    const window = answer(() => Promise.reject(new Error('the fetch of the window')))
+    const asked: string[] = []
+    const client = createRequestsClient(async (address) => {
+      asked.push(address)
+      return content(200, formatRequest(request))
+    })
+    expect(await client.loadRequest('onboarding/welcome')).toEqual({ status: 'loaded', file: request, hash: 'h1' })
+    expect(asked).toEqual(['/__canvas/requests/onboarding%2Fwelcome'])
+    expect(window).toEqual([])
   })
 })

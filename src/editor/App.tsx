@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flowErrors, library, project, screens } from 'virtual:canvas-screens'
-import { declaredState } from '../runtime/controls.ts'
-import type { State } from '../runtime/state.ts'
 import type { AppliedAction } from '../requests/api.ts'
 import { optionTotals } from '../related/groups.ts'
 import { linkPairs } from '../related/links.ts'
@@ -10,11 +8,11 @@ import { EditMarks } from './canvas/EditMarks.tsx'
 import { readLinksShown, writeLinksShown } from './canvas/flow.ts'
 import { FlowLayer } from './canvas/FlowLayer.tsx'
 import { Frame, type KeepBase } from './canvas/Frame.tsx'
-import { controlsAt, framesOfScreens, oneFrame, type FrameEntry } from './canvas/frame-controls.ts'
+import { framesOfScreens, type FrameEntry } from './canvas/frame-controls.ts'
 import { frameIdOf, framePartsOf, screenIdOf } from './canvas/frame-id.ts'
-import { elsewhereOf, leftHome } from './canvas/frame-place.ts'
-import { shownFrames, shownStateOf, useScreenControls } from './canvas/frame-stores.ts'
-import { defaultFrameHeight, keepKeys, layoutFrames, shownRect, type FrameBox } from './canvas/layout.ts'
+import { elsewhereOf } from './canvas/frame-place.ts'
+import { shownFrames, useScreenControls } from './canvas/frame-stores.ts'
+import { keepKeys, layoutFrames, shownRect, type FrameBox } from './canvas/layout.ts'
 import { readMarkersShown, writeMarkersShown } from './canvas/markers.ts'
 import { Markers } from './canvas/Markers.tsx'
 import { NoLibrary, NoTokens } from './canvas/NoLibrary.tsx'
@@ -22,26 +20,16 @@ import { operate, useOperate } from './canvas/operate.ts'
 import { croppedParts, inCrop, partRects, wholeShown } from './canvas/part.ts'
 import { titleRowHeight } from './canvas/title.ts'
 import { Toolbar } from './canvas/Toolbar.tsx'
-import { useAppPlace } from './canvas/use-app-place.ts'
-import { appPlace } from './canvas/watch-controls.ts'
 import {
   changedAddress,
-  firstOne,
-  inList,
   listedFrame,
   noVisits,
-  oneAfterPreview,
-  oneFrom,
-  oneSize,
-  oneView,
   placeOf,
   prototypeAddress,
-  renamedOne,
   withEditStates,
   withVisit,
-  type OneView,
   type Visits,
-} from './canvas/view-mode.ts'
+} from './canvas/canvas-place.ts'
 import {
   centerOn,
   overlayStrips,
@@ -65,7 +53,7 @@ import { Pins } from './comments/Pins.tsx'
 import { useEditStates } from './edits/edit-states.ts'
 import { edits } from './edits/store.ts'
 import { escapeAction, historyKey, typingInActive, viewKey } from './focus.ts'
-import { frameWindowOf, inLiveFrame, type FrameWindow } from './frame-window.ts'
+import { inLiveFrame } from './frame-window.ts'
 import { minEditorWidth, narrowQuery, useStableCallback, useWindowKeys } from './hooks.ts'
 import { Inspector } from './inspector/Inspector.tsx'
 import { clearsSelection, tabAfter, type Tab, type TabEvent } from './inspector/tabs.ts'
@@ -74,7 +62,7 @@ import { useMediaQuery } from './media-query.ts'
 import { hiddenIn } from './preview/css.ts'
 import { RequestSync } from './requests/RequestSync.tsx'
 import { ScreenDialogs } from './screens/ScreenMenu.tsx'
-import { frameAfter, idAfter, keysAfter, viewAfter } from './screens/screen-actions.ts'
+import { frameAfter, keysAfter, viewAfter } from './screens/screen-actions.ts'
 import { moveDrag } from './selection/drag-store.ts'
 import { canvasCropOf, canvasRectOf } from './selection/geometry.ts'
 import { hover } from './selection/hover-store.ts'
@@ -100,11 +88,9 @@ import { Alert, AlertDescription, AlertTitle, PanelSurface } from './ui'
 // (`frame-controls.ts`): the frames of a screen say which controls it has,
 // and the canvas shows one frame for each other value. The selection, the
 // documents and the rectangles are by the id of the frame, the edits by the
-// screen. The editor has two views (`view-mode.ts`): the canvas, and one frame
-// with the window for itself, where the button Comment of the prototype leads,
-// with the switchers of its controls in the toolbar and no inspector. The
-// address of the editor keeps the place. The list of screens comes from the
-// virtual module; a new screen file updates it with no reload of the editor.
+// screen. The address of the editor keeps the place (`canvas-place.ts`). The
+// list of screens comes from the virtual module; a new screen file updates it
+// with no reload of the editor.
 // With no library, the canvas shows a message with the sentence for the agent;
 // with a library whose tokens are not set up (the level `connected`), a message
 // with the sentence of that step. The editor imports nothing of the app.
@@ -202,29 +188,16 @@ const revealMargin = 48
 // of the title row (`fitStrips.top`).
 const titleRowWidth = 320
 
-const noParts: ReadonlyMap<string, Rect> = new Map()
-
-// Where the app in a frame is, in the list of now.
-const placeOfApp = (frameWindow: FrameWindow) => appPlace(frameWindow, screens, project.base)
-
-// The heights with the least one for a frame.
-function withLeast(heights: ReadonlyMap<string, number>, id: string, least: number): ReadonlyMap<string, number> {
-  return new Map([[id, Math.max(heights.get(id) ?? 0, least)]])
-}
-
 // The box of a frame in a layout.
 const boxIn = (boxes: readonly FrameBox<FrameEntry>[], id: string | null) => boxes.find((box) => box.screen.id === id)
 
 export default function App() {
   const { theme, toggle } = useEditorTheme()
   const narrow = useMediaQuery(narrowQuery)
-  // The view of the canvas, and how far the one frame is scrolled.
-  const [canvasView, setCanvasView] = useState(startView)
-  const [oneScroll, setOneScroll] = useState(startView)
+  // The view of the canvas.
+  const [view, setCanvasView] = useState(startView)
   const size = useRef<Size | null>(null)
   const [canvasSize, setCanvasSize] = useState<Size>(noSize)
-  // The view of one frame, or null for the canvas.
-  const [one, setOne] = useState<OneView | null>(() => firstOne(firstPlace))
   const [visits, setVisits] = useState<Visits>(() =>
     firstPlace.screen === null ? noVisits : withVisit(noVisits, screens, firstPlace.screen, firstPlace.state),
   )
@@ -235,8 +208,6 @@ export default function App() {
   // canvas keeps the frames in the middle, also while they get their heights
   // and the frames of the controls come.
   const touched = useRef(false)
-  // The frame that the canvas shows when it is back from the view of one frame.
-  const showLater = useRef<string | null>(null)
   // The measured height of each frame, by frame id.
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
   // The current document of each frame, for the selection. A reload of a
@@ -263,34 +234,17 @@ export default function App() {
   const whole = useSyncExternalStore(wholeShown.subscribe, wholeShown.get)
   const controls = useScreenControls()
   const editStates = useEditStates()
-  const oneScreen = one === null ? undefined : screens.find((screen) => screen.id === one.screen)
-  const oneListed = one && inList(one, oneScreen !== undefined)
-  if (oneListed !== one) setOne(oneListed)
-  const oneEntry = useMemo(() => (one && oneScreen && one.listed !== false ? oneFrame(oneScreen, one.state) : null), [one, oneScreen])
-  const oneLeast = oneEntry ? oneSize(canvasSize, oneEntry.width).height : 0
   // A hot update of the virtual module renders the editor again with the new
   // list, and computes each memo again.
-  const canvasFrames = useMemo(
+  const frames: readonly FrameEntry[] = useMemo(
     () => framesOfScreens(screens, controls, withEditStates(visits, screens, editStates)),
     [controls, visits, editStates],
   )
-  // The controls of the one frame in its combination; while it loads, each one
-  // that a frame of the screen had.
-  const oneKnown = oneEntry ? controls.get(oneEntry.screenId) : undefined
-  const oneControls = oneEntry ? (controlsAt(oneKnown, oneEntry.state) ?? oneKnown?.controls) : undefined
-  const frames: readonly FrameEntry[] = useMemo(() => (oneEntry ? [oneEntry] : canvasFrames), [oneEntry, canvasFrames])
-  const layout = useMemo(
-    () => layoutFrames(frames, oneEntry ? withLeast(heights, oneEntry.id, oneLeast) : heights, oneEntry ? noParts : croppedParts(parts, whole)),
-    [frames, heights, parts, whole, oneEntry, oneLeast],
-  )
-  const oneBox: Size = oneEntry ? layout.frames[0] : noSize
-  const view = oneEntry ? oneView(oneScroll, canvasSize, oneBox) : canvasView
-  // A change of the view: in the view of one frame it only scrolls the frame.
+  const layout = useMemo(() => layoutFrames(frames, heights, croppedParts(parts, whole)), [frames, heights, parts, whole])
+  // A change of the view by the user.
   const setView = (change: View | ((current: View) => View)) => {
-    const next = (current: View) => (typeof change === 'function' ? change(current) : change)
     touched.current = true
-    if (oneEntry) setOneScroll((current) => oneView(next(oneView(current, canvasSize, oneBox)), canvasSize, oneBox))
-    else setCanvasView(next)
+    setCanvasView(change)
   }
   // The ids of the list, for the links. One array for each list, thus the
   // Issues list of a frame is read again only when the list changes.
@@ -329,23 +283,10 @@ export default function App() {
     keepFrames(issues, live)
   }, [frames, live])
 
-  // What the one frame shows: with Preview on the app in it can go to a
-  // different screen or combination, and the title row, the button Prototype,
-  // the button Canvas and the address of the editor go with it. The frame keeps
-  // its entry until Preview goes off (`toggleOperate`), because a new one loads
-  // the app again.
-  const appAt = useAppPlace(operating && oneEntry ? (frameDocuments.get(oneEntry.id) ?? null) : null, placeOfApp)
-  const oneShown = useMemo(() => {
-    const screen = appAt && screens.find((entry) => entry.id === appAt.screen)
-    return screen ? oneFrame(screen, appAt.state) : oneEntry
-  }, [appAt, oneEntry])
-
   // The place of the editor, in its address: a reload and the way back of the
   // browser keep it, and the button Prototype leads to it.
   const listedParts = listedId === null ? null : framePartsOf(listedId)
-  const place = oneShown
-    ? { screen: oneShown.screenId, state: oneShown.state, view: 'one' as const }
-    : { screen: listedParts?.screenId ?? null, state: listedParts?.state ?? {}, view: 'all' as const }
+  const place = { screen: listedParts?.screenId ?? null, state: listedParts?.state ?? {} }
   useEffect(() => {
     const address = changedAddress(place, window.location)
     if (address !== null) window.history.replaceState(window.history.state, '', address)
@@ -425,7 +366,6 @@ export default function App() {
   // place when it is in the view, else the middle of the canvas, also with
   // more than one selected element (`zoomAnchor`).
   const zoomBy = (zoom: (current: View, anchor: Point) => View) => {
-    if (oneEntry) return
     const place = selectedPlace()
     const canvas = size.current ?? noSize
     setView((current) => zoom(current, zoomAnchor(canvas, place ? selectedRect(current, place) : null)))
@@ -544,9 +484,6 @@ export default function App() {
     setListed((current) => (current === null ? null : frameAfter(plan.screens, current)))
     if (after.dropSelection.length > 0) selection.dropScreens(new Set(after.dropSelection))
     if (after.closeBubble) bubble.send({ type: 'close' })
-    // The view of one frame follows its screen, and a deleted one gives the
-    // canvas: a later screen with the old id must not open it again.
-    setOne((current) => current && renamedOne(current, idAfter(plan.screens, current.screen)))
     setVisits((current) => keysAfter(plan.screens, current))
   }
 
@@ -564,12 +501,11 @@ export default function App() {
   )
   // The frames stay in the middle until the user moves the view: the ones of
   // the place of the address, else all of them.
-  const canvasShown = oneEntry === null
   useLayoutEffect(() => {
-    if (touched.current || !canvasShown || canvasSize.width <= 0 || canvasSize.height <= 0) return
+    if (touched.current || canvasSize.width <= 0 || canvasSize.height <= 0) return
     const target = boxIn(layout.frames, firstPlace.screen === null ? null : listedId)
     setCanvasView(target ? centerOn(shownRect(target), canvasSize, fitStrips) : centerOn(bounds, canvasSize, fitStrips, fitAllPadding))
-  }, [layout, bounds, canvasSize, canvasShown, listedId])
+  }, [layout, bounds, canvasSize, listedId])
 
   const toggleMarkers = () => {
     setMarkers(!markers)
@@ -582,67 +518,13 @@ export default function App() {
   }
 
   // The selection, the outline and the bubble go away when the Preview switch
-  // turns on.
+  // turns on. The frames go back to their screens when it turns off
+  // (`Frame.tsx`).
   const toggleOperate = () => {
     operate.toggle()
-    clearMarks()
-    // The app can be at a different screen or state now: the view of one frame
-    // goes with it. The frames of the canvas go back to theirs (`Frame.tsx`).
-    if (!operating || !one || !oneEntry) return
-    const frameDocument = frameDocuments.get(oneEntry.id)
-    if (!frameDocument) return
-    // No window: the frame has a page of a different origin now, or it loads.
-    // There, and at a page that is no screen, the last screen of the app holds.
-    const frameWindow = frameWindowOf(frameDocument)
-    if (frameWindow && !leftHome(frameDocument)) return
-    setOne(oneAfterPreview(one, (frameWindow && placeOfApp(frameWindow)) ?? appAt))
-  }
-
-  // The selection, the outline and the bubble of the frames that go away.
-  const clearMarks = () => {
     selection.clear()
     bubble.send({ type: 'close' })
     hover.set(null)
-  }
-
-  // From the one frame to the canvas, at the frame of the combination that it
-  // shows. Preview stays as it is: the switch is of the two views.
-  const showCanvas = () => {
-    if (!oneEntry || !oneShown) return
-    clearMarks()
-    const { screenId } = oneShown
-    const state = oneShown === oneEntry ? shownStateOf(oneEntry.id) : oneShown.state
-    setVisits((current) => withVisit(current, screens, screenId, state))
-    setListed(frameIdOf(screenId, state))
-    setTab(tabAfter('title'))
-    setOne(null)
-    showLater.current = frameIdOf(screenId, state)
-  }
-  useLayoutEffect(() => {
-    const id = showLater.current
-    if (id === null || !canvasShown || canvasSize.width <= 0) return
-    showLater.current = null
-    const box = boxIn(layout.frames, id)
-    if (!box) return
-    touched.current = true
-    setCanvasView(centerOn(shownRect(box), canvasSize, fitStrips))
-  }, [layout, canvasShown, canvasSize])
-
-  // From the canvas to the view of one frame: the frame of the selection or the
-  // listed one; with none, the first screen.
-  const showOne = () => {
-    const next = oneFrom(selection.list()[0]?.screenId, listedId, frames)
-    if (next === null) return
-    clearMarks()
-    setOneScroll(startView)
-    setOne(next)
-  }
-
-  // A switcher of the toolbar in the view of one frame.
-  const setOneState = (state: State) => {
-    if (!one) return
-    clearMarks()
-    setOne({ ...one, state: oneControls ? declaredState(state, oneControls) : state })
   }
 
   // The one Escape of the editor (`escapeAction`): it cancels the rectangle
@@ -679,7 +561,6 @@ export default function App() {
     }
     const key = viewKey(event)
     if (key === null || typingInActive() || screenDialogOpen()) return
-    if (oneEntry) return
     if (key === 'fit-all') fitAll()
     else if (key === 'actual') zoomReset()
     else {
@@ -723,9 +604,6 @@ export default function App() {
     onFitAll: useStableCallback(fitAll),
     onToggleMarkers: useStableCallback(toggleMarkers),
     onToggleLinks: useStableCallback(toggleLinks),
-    onShowCanvas: useStableCallback(showCanvas),
-    onShowOne: useStableCallback(showOne),
-    onState: useStableCallback(setOneState),
   }
   const setAnyView = useStableCallback(setView)
   const panel = {
@@ -750,7 +628,7 @@ export default function App() {
                 view={view}
                 frames={layout.frames}
                 pairs={pairs}
-                arrows={links && canvasShown}
+                arrows={links}
                 listed={operating || listedId === null ? null : screenIdOf(listedId)}
                 flowErrors={flowFileErrors}
               />
@@ -772,8 +650,8 @@ export default function App() {
               <CommentBubble view={view} frames={layout.frames} documents={frameDocuments} shown={!operating} />
               <div className="pointer-events-none absolute inset-x-4 top-4 flex flex-col items-center gap-2" role="status">
                 {library !== null && <TokenFileError />}
-                {canvasShown && library === null && <NoLibrary />}
-                {canvasShown && library?.level === 'connected' && <NoTokens />}
+                {library === null && <NoLibrary />}
+                {library?.level === 'connected' && <NoTokens />}
               </div>
               <Toolbar
                 operate={operating}
@@ -789,25 +667,16 @@ export default function App() {
                 onToggleLinks={toolbar.onToggleLinks}
                 theme={theme}
                 onToggleTheme={toggle}
-                one={oneEntry !== null}
-                onShowCanvas={toolbar.onShowCanvas}
-                onShowOne={toolbar.onShowOne}
                 prototype={prototypeAddress(place, screens, project.base)}
-                controls={oneControls}
-                state={oneEntry?.state}
-                onState={toolbar.onState}
               />
             </>
           }
         >
           {layout.frames.map((box) => (
             <Frame
-              key={oneEntry ? `${box.screen.id} ${one?.load}` : box.screen.id}
+              key={box.screen.id}
               box={box}
-              shown={oneShown ?? box.screen}
               base={project.base}
-              leastHeight={oneEntry ? oneLeast : defaultFrameHeight}
-              fixed={oneEntry !== null && operating}
               screenIds={screenIds}
               elsewhereAt={elsewhereAt}
               scale={view.scale}
@@ -818,7 +687,7 @@ export default function App() {
               onTitle={frameTitle}
               onTitleFit={frameFit}
               marked={marked === box.screen.id}
-              listed={canvasShown && !operating && listedId === box.screen.id}
+              listed={!operating && listedId === box.screen.id}
               optionCount={box.screen.kind === 'main' ? (totals.get(box.screen.screenId) ?? 0) : 0}
               keepBase={box.screen.kind === 'main' ? (keepBases.get(box.screen.screenId) ?? null) : null}
               operating={operating}
@@ -827,7 +696,7 @@ export default function App() {
           ))}
         </Canvas>
       </div>
-      {!operating && canvasShown && (
+      {!operating && (
         <Inspector
           screenId={listedId}
           documents={frameDocuments}
