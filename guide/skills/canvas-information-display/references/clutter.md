@@ -48,7 +48,7 @@ A cleaner form is not put in the place of a form that people read by habit in wo
 
 - **Do not decorate a table or a chart because the data look dull.** The reader cannot tell decoration from data: does a darker shade mean a higher degree of something? Each decoration is a false signal.
 - **No picture behind a chart**, and no map behind a list of towns unless each town stands at its place on the map.
-- **No pictograms for counts** (ten birds for ten thousand messages). Numbers say it themselves, and a row of equal pictures is a regular pattern.
+- **No pictograms for counts** (ten birds for ten thousand messages). Numbers say it themselves, and a row of equal pictures is a regular pattern. A picture that stands for one item and carries its properties is a different thing; see "A picture as a mark" in [Marks and axes](./marks-and-axes.md).
 - **A sheet of unrelated numbers with illustrations is not a display of information.** If the numbers have no common unit, source or question, the picture has no content. Write a clear text with the numbers that matter.
 - **A process drawn as colored steps must have a process in it.** If the first step is the whole task and the second holds all that is hard, an arrow that points at the thing says the same with less.
 - **Clutter can hide a thing on purpose**: a warning in a heavy frame, in narrow capital letters, underlined, is seen and not read. Do not set important text in this way: no capitals for running text, no tight frame, normal letter spacing.

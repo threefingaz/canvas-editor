@@ -23,7 +23,7 @@ A picture of data, a diagram or a map must say what each of its parts is. The ea
 
 ## No labels that show on hover
 
-A label that shows when the pointer is on a part is a legend that also needs a movement of the hand: the person cannot even look to find out what is there. Label the parts in the picture. A hover can add detail to a part that already has its name.
+A label that shows when the pointer is on a part is a legend that also needs a movement of the hand: the person cannot even look to find out what is there. Label the parts in the picture. A hover can add detail to a part that already has its name, and it can give the detail of one item among many; see "The detail of one item" in [Controls on data](./controls-on-data.md).
 
 ## Arrange the labels as the things
 

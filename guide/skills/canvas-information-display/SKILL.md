@@ -21,6 +21,11 @@ Add these to the three items of `canvas-screen-design` at the start of your repl
 
 Choose the simplest form that carries the answer: a sentence for a few numbers, a table for values that the person looks up or ranks, a chart only for a shape or a relation.
 
+Only when the form is a chart or a larger visualisation, add two items more, as [The items of the data](./references/data-items.md) says, and then decide the picture by its parts, as [Marks and axes](./references/marks-and-axes.md) says. A sentence, a table and a row of key numbers do not need them.
+
+4. **The process** behind the data, in one or two short paragraphs: who does what, with what, where and when.
+5. **The item**: the smallest thing that the data are made of, in one word, and then the mark that stands for one item, and the property on each axis.
+
 ## 2. The floor
 
 These rules hold for each picture of data.
@@ -43,6 +48,16 @@ Each row names a file and, after the colon, the sections to read. Read the secti
 | The screen has | Read |
 |---|---|
 | data to show, before a form is chosen | [The choice of the form](./references/format.md): The ladder |
+| data for a chart or a larger visualisation, before its type is chosen | [The items of the data](./references/data-items.md): The process behind the data · The item · The items in the file |
+| many records of one kind (payments, orders, visits); a dashboard of separate charts | [The items of the data](./references/data-items.md): The item · The whole and the detail |
+| a chart whose type is not decided; a property to put on a color, a size or a form | [Marks and axes](./references/marks-and-axes.md): The mark · The axes · Three ways to use one axis · The combinations |
+| a heat map, a scatter, strips of dots, bars built from their items | [Marks and axes](./references/marks-and-axes.md): Three ways to use one axis · The combinations |
+| pictograms, photos, flags or drawings as the marks of a chart | [Marks and axes](./references/marks-and-axes.md): A picture as a mark |
+| a chart that exists, or that a tool made, to change it | [Marks and axes](./references/marks-and-axes.md): Read a picture by its parts |
+| filters, a choice of a period, a switch of an axis or of the type of a chart | [Controls on data](./references/controls-on-data.md): Two kinds of controls · Where a control stands |
+| a chart that filters a second one; a selection in a chart | [Controls on data](./references/controls-on-data.md): A picture that filters a picture |
+| a tooltip; the detail of one point among many | [Controls on data](./references/controls-on-data.md): The detail of one item<br>[Labels on data](./references/labels-on-data.md): No labels that show on hover |
+| a slider of the time; a picture computed from values that the person enters | [Controls on data](./references/controls-on-data.md): A slider of the time · Values that the person enters |
 | a few key numbers, tiles of numbers, a summary | [The choice of the form](./references/format.md): A sentence |
 | a ranking, or bars in the sequence of their value | [The choice of the form](./references/format.md): A table |
 | several kinds of data about one thing or one time | [The choice of the form](./references/format.md): A visualisation that joins several kinds of data |
